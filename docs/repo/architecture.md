@@ -331,7 +331,7 @@ repo root, filtered by `.dockerignore`).
   `DREAM_BUILD_SHA` (short hash) and `DREAM_BUILD_DATE` (commit date, UTC)
   become environment variables for the cargo build, for
   `crates/dream/build.rs` to read. `just docker` and CI pass them from git.
-- The image is about 7 MB (target: under 30 MB). CI reports the size in the
+- The image is about 10.7 MB (target: under 30 MB). CI reports the size in the
   job summary.
 
 `just docker-test` runs the container e2e tests (`tests/e2e/tests/container.rs`)
