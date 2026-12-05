@@ -90,6 +90,21 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(resumed.json.resumed).toBe(true);
     expect(resumed.json.results.map((r) => [r.output, r.status])).toEqual([["/home/notes", "ok"], ["", "ok"]]);
 
+    // restart --kill crashes dream and starts it on the same DREAM_HOME:
+    // files and the folder persist, /tmp is emptied, variables are gone.
+    helper(dir, "run", "\"keep me\" | save a.txt", "\"scratch\" | save /tmp/s.txt", "let y = 1");
+    const restart = helper(dir, "restart", "--kill");
+    expect(restart.code, JSON.stringify(restart.json)).toBe(0);
+    expect(restart.json.pid).not.toBe(up.json.pid);
+    expect(restart.json.home).toBe(up.json.home);
+    const after = helper(dir, "run", "pwd", "cat a.txt", "ls /tmp | length", "$y");
+    expect(after.json.results.map((r) => [r.output.split("\n")[0], r.status])).toEqual([
+      ["/home/notes", "ok"],
+      ["keep me", "ok"],
+      ["0", "ok"],
+      ["Error: drsh::shell::variable_not_found", "error"],
+    ]);
+
     // A missing --expect fails the run, and a stuck line times out.
     const missing = helper(dir, "run", "echo hello", "sleep 10sec", "echo after", "--expect", "goodbye", "--timeout", "2");
     expect(missing.code).toBe(1);
@@ -108,11 +123,11 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(down.json.checks.map((c) => [c.name, c.ok])).toEqual([["process", true], ["port", true], ["home", true]]);
 
     // Nothing is left: no process, port, DREAM_HOME or state.
-    expect(await portOpen(up.json.port)).toBe(false);
+    expect(await portOpen(restart.json.port)).toBe(false);
     expect(existsSync(up.json.home)).toBe(false);
     expect(existsSync(join(dir, "current.json"))).toBe(false);
     let running = true;
-    try { process.kill(up.json.pid, 0); } catch { running = false; }
+    try { process.kill(restart.json.pid, 0); } catch { running = false; }
     expect(running).toBe(false);
 
     // The evidence survived the cleanup.
@@ -124,6 +139,7 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(transcript).toContain("[error drsh::parser::unknown_command]");
     expect(transcript).toContain("❯ pwd\n/home/notes\n[ok]");
     expect(transcript).toContain("## shot 1:");
+    expect(transcript).toContain("## restart 1: stopped pid");
     expect(transcript).toContain("ok   home");
     expect(readFileSync(join(runDir, "dream.log"), "utf8")).toContain("DREAM v");
     expect(JSON.parse(readFileSync(join(runDir, "summary.json"), "utf8")).ok).toBe(true);
@@ -147,5 +163,5 @@ test("verify-dream says what to do when Dream is not up", () => {
   expect(usage.json.error).toBe("no line to run");
   const unknown = helper(dir, "start");
   expect(unknown.code).toBe(2);
-  expect(unknown.json.hint).toContain("up, doctor, run, shot, down");
+  expect(unknown.json.hint).toContain("up, doctor, run, shot, restart, down");
 });

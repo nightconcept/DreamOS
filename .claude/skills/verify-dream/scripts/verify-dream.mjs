@@ -41,6 +41,8 @@ Commands:
   doctor   Check that Dream is healthy (process, HTTP) and ready (a prompt)
   run      Type lines into the terminal socket; print each line's output
   shot     Open the page in a browser, type, and save a screenshot
+  restart  Stop dream (Ctrl-C, or --kill for a crash) and start it again
+           on the same DREAM_HOME: to check what persists
   down     Stop dream, remove its DREAM_HOME, check nothing is left
   help     Show this, or the help of one command: ${ME} help run
 
@@ -118,6 +120,17 @@ session: its folder starts at ~, and it shares files and history.
   --wait-for <t>   Wait up to 10 s for this text on the screen.
 
 Needs Playwright: cd tests/browser && npm ci && npx playwright install chromium`,
+  restart: `Usage: ${ME} restart [--kill] [--json]
+
+Stops the dream that \`up\` started and starts it again on the same
+DREAM_HOME and, if it is free, the same port. Use it to check what
+persists: files and history stay, /tmp is emptied, variables are gone.
+
+  --kill   Stop it with SIGKILL, as a crash or power cut would, not Ctrl-C.
+           (On Windows every stop is a kill: TerminateProcess.)
+
+The next run goes on with the saved session. Its output is appended to
+dream.log.`,
   down: `Usage: ${ME} down [--json]
 
 Stops the dream that \`up\` started (Ctrl-C first, a kill after ${STOP_MS / 1000} s),
@@ -367,6 +380,77 @@ async function runLine(term, line, timeoutMs) {
 
 // ---------------------------------------------------------------- commands
 
+/**
+ * Start `dream up` in the background on `home`, its output appended to
+ * `log`, and wait for its ready line. Gives { pid, url, args }.
+ */
+async function startDream(bin, home, log, port) {
+  const offset = existsSync(log) ? readFileSync(log).length : 0;
+  const fd = openSync(log, "a");
+  const args = ["up", "--port", String(port), "--no-open", "--ready-json"];
+  const child = spawn(bin, args, {
+    env: { ...process.env, DREAM_HOME: home },
+    stdio: ["ignore", fd, fd],
+    detached: true,
+    windowsHide: true,
+  });
+  closeSync(fd);
+  let spawnError = null;
+  child.once("error", (e) => (spawnError = e));
+  const output = () => readFileSync(log).subarray(offset).toString("utf8");
+
+  const deadline = Date.now() + READY_MS;
+  let url = null;
+  while (Date.now() < deadline) {
+    for (const l of output().split(/\r?\n/)) {
+      try {
+        const j = JSON.parse(l);
+        if (j && j.url) { url = j.url; break; }
+      } catch {
+        // The banner, not the ready line.
+      }
+    }
+    if (url || spawnError || child.exitCode !== null || child.signalCode !== null) break;
+    await sleep(50);
+  }
+  if (!url) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    const tail = output().trim().split(/\r?\n/).slice(-5).join("\n");
+    const why = spawnError ? `cannot start ${bin}: ${spawnError.message}`
+      : child.exitCode !== null || child.signalCode !== null ? `dream exited (${child.exitCode ?? child.signalCode}) before it was ready`
+      : `dream printed no ready line in ${READY_MS / 1000} s`;
+    throw new Fail(why, `read ${rel(log)}${tail ? `; its end:\n${tail}` : ""}`);
+  }
+  child.unref();
+  return { pid: child.pid, url, args };
+}
+
+/**
+ * Stop dream: Ctrl-C (SIGINT) and a SIGKILL after STOP_MS, or SIGKILL at
+ * once with `kill`. Windows has no signals here: TerminateProcess, which is
+ * a kill. Gives { gone, how }.
+ */
+async function stopDream(pid, kill) {
+  let how = "it had already stopped";
+  if (alive(pid)) {
+    if (process.platform === "win32") {
+      process.kill(pid);
+      how = "TerminateProcess (a kill)";
+    } else if (kill) {
+      process.kill(pid, "SIGKILL");
+      how = "SIGKILL (a crash)";
+    } else {
+      process.kill(pid, "SIGINT");
+      how = "Ctrl-C (SIGINT)";
+      if (!(await waitGone(pid, STOP_MS))) {
+        process.kill(pid, "SIGKILL");
+        how = `SIGKILL, after Ctrl-C did not stop it in ${STOP_MS / 1000} s`;
+      }
+    }
+  }
+  return { gone: await waitGone(pid, STOP_MS), how };
+}
+
 async function cmdUp(argv) {
   const o = parseArgs(argv, { name: "value", bin: "value", json: "bool", help: "bool" });
   if (o.help) return help("up");
@@ -396,45 +480,16 @@ async function cmdUp(argv) {
   mkdirSync(runDir, { recursive: true });
   const home = mkdtempSync(join(tmpdir(), "dream-verify-"));
   const log = join(runDir, "dream.log");
-  const fd = openSync(log, "a");
-  const args = ["up", "--port", "0", "--no-open", "--ready-json"];
-  const child = spawn(bin, args, {
-    env: { ...process.env, DREAM_HOME: home },
-    stdio: ["ignore", fd, fd],
-    detached: true,
-    windowsHide: true,
-  });
-  closeSync(fd);
-  let spawnError = null;
-  child.once("error", (e) => (spawnError = e));
-
-  const deadline = Date.now() + READY_MS;
-  let url = null;
-  while (Date.now() < deadline) {
-    const text = readFileSync(log, "utf8");
-    for (const l of text.split(/\r?\n/)) {
-      try {
-        const j = JSON.parse(l);
-        if (j && j.url) { url = j.url; break; }
-      } catch {
-        // The banner, not the ready line.
-      }
-    }
-    if (url || spawnError || child.exitCode !== null || child.signalCode !== null) break;
-    await sleep(50);
-  }
-  if (!url) {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  let started;
+  try {
+    started = await startDream(bin, home, log, 0);
+  } catch (e) {
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });
-    const tail = readFileSync(log, "utf8").trim().split(/\r?\n/).slice(-5).join("\n");
-    const why = spawnError ? `cannot start ${bin}: ${spawnError.message}`
-      : child.exitCode !== null || child.signalCode !== null ? `dream exited (${child.exitCode ?? child.signalCode}) before it was ready`
-      : `dream printed no ready line in ${READY_MS / 1000} s`;
-    throw new Fail(why, `read ${rel(log)}${tail ? `; its end:\n${tail}` : ""}`);
+    throw e;
   }
-  child.unref();
+  const { pid, url, args } = started;
   const state = {
-    pid: child.pid, url, port: Number(new URL(url).port), home, bin,
+    pid, url, port: Number(new URL(url).port), home, bin,
     run_dir: runDir, started: new Date().toISOString(), session: null, runs: 0, shots: 0,
   };
   writeState(state);
@@ -661,21 +716,7 @@ async function cmdDown(argv) {
     return;
   }
   const checks = [];
-  let how = "it had already stopped";
-  if (alive(state.pid)) {
-    if (process.platform !== "win32") {
-      process.kill(state.pid, "SIGINT");
-      how = "Ctrl-C (SIGINT)";
-      if (!(await waitGone(state.pid, STOP_MS))) {
-        process.kill(state.pid, "SIGKILL");
-        how = `SIGKILL, after Ctrl-C did not stop it in ${STOP_MS / 1000} s`;
-      }
-    } else {
-      process.kill(state.pid);
-      how = "TerminateProcess";
-    }
-  }
-  const gone = await waitGone(state.pid, STOP_MS);
+  const { gone, how } = await stopDream(state.pid, false);
   checks.push({ name: "process", ok: gone, detail: gone ? `pid ${state.pid} stopped: ${how}` : `pid ${state.pid} still runs; stop it by hand` });
   const open = await portOpen(state.port);
   checks.push({ name: "port", ok: !open, detail: open ? `port ${state.port} still answers; find its owner and stop it` : `port ${state.port} is closed` });
@@ -707,13 +748,37 @@ function help(topic) {
 
 // ---------------------------------------------------------------- main
 
-const COMMANDS = { up: cmdUp, doctor: cmdDoctor, run: cmdRun, shot: cmdShot, down: cmdDown };
+async function cmdRestart(argv) {
+  const o = parseArgs(argv, { kill: "bool", json: "bool", help: "bool" });
+  if (o.help) return help("restart");
+  if (o._.length) throw new Fail(`unexpected argument ${o._[0]}`, `see: ${ME} help restart`, 2);
+  const state = needState();
+  const before = { pid: state.pid, url: state.url };
+  const { gone, how } = await stopDream(state.pid, o.kill);
+  if (!gone) throw new Fail(`dream (pid ${state.pid}) did not stop`, "stop it by hand, then run restart again");
+  const log = evidence(state, "dream.log");
+  // Ask for the same port, so the page's address stays; dream takes the
+  // next free one if it is still taken.
+  const { pid, url } = await startDream(state.bin, state.home, log, state.port);
+  Object.assign(state, { pid, url, port: Number(new URL(url).port), restarts: (state.restarts || 0) + 1 });
+  writeState(state);
+  appendFileSync(evidence(state, "transcript.txt"),
+    `## restart ${state.restarts}: stopped pid ${before.pid} with ${how}; pid ${pid} at ${url}, same DREAM_HOME\n\n`);
+  emit(o.json, { ok: true, stopped: before, how, pid, url, port: state.port, home: state.home },
+    `Dream restarted on the same DREAM_HOME.
+  stopped:   pid ${before.pid}, with ${how}
+  url:       ${url}${url === before.url ? " (same)" : ` (was ${before.url})`}
+  pid:       ${pid}
+The next run goes on with the saved session (folder and history, no variables).`);
+}
+
+const COMMANDS = { up: cmdUp, doctor: cmdDoctor, run: cmdRun, shot: cmdShot, restart: cmdRestart, down: cmdDown };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return help(rest[0] || "main");
   const f = COMMANDS[cmd];
-  if (!f) throw new Fail(`unknown command ${JSON.stringify(cmd)}`, `commands: up, doctor, run, shot, down (see ${ME} help)`, 2);
+  if (!f) throw new Fail(`unknown command ${JSON.stringify(cmd)}`, `commands: up, doctor, run, shot, restart, down (see ${ME} help)`, 2);
   await f(rest);
 }
 
