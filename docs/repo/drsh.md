@@ -232,11 +232,23 @@ sequence. Nothing is ever written back from a stale copy.
   session, or a closed tab.
 - A line that only marks a folder as changed (`touch`) does not conflict
   with a change to a file in it.
+- **A line that uses very many paths** (more than 256 distinct paths, a
+  path counting once however often the line reads and changes it) is
+  checked as if it used the whole filesystem: it fails if any other session
+  committed anything while it waited, and only then. With no other commit
+  it saves as usual, however many paths it used.
+- **A long wait on a busy computer.** Dream keeps the last 4,096 changed
+  paths. If more were logged while a line waited, the line fails, even when
+  none of them touched its paths.
+- A session folder that another session removes during a wait stays the
+  session folder, as in a POSIX shell: `ls` then says it does not exist.
 
 F3-02 keeps this rule with SQLite. A line that does not wait is one
 `BEGIN IMMEDIATE` transaction (SQLite has one writer, so commits keep one
 order). Each commit adds a journal row with the next sequence number and
-the paths it changed. A waiting line keeps the sequence it ran at and the
+the paths it changed, each marked as a change of the path and all below
+it or a change of its time only (a `touch` must not conflict with a write
+below it). A waiting line keeps the sequence it ran at and the
 paths it used. At the end of the wait, one `BEGIN IMMEDIATE` transaction
 reads the journal rows after that sequence, and if none changed a used
 path, makes the changes and adds its own row. Else it rolls back.

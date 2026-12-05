@@ -46,8 +46,9 @@ pub const MAX_NAME: usize = 255;
 /// The longest absolute path, in bytes (as in drsh).
 pub const MAX_PATH: usize = 4096;
 
-/// The most distinct paths a line records. A line that uses more counts as
-/// one that used the whole filesystem: any commit while it waits fails it.
+/// The most distinct paths a line records. A line that uses more is kept as
+/// one deep mark on `/` (the whole filesystem): it fails if any commit
+/// happened while it waited, and only then.
 const MAX_USED: usize = 256;
 /// The most paths one commit logs. A commit that changes more logs `/`.
 const MAX_CHANGED: usize = 256;
@@ -221,20 +222,46 @@ struct Change {
 struct LineLog {
     undo: Vec<Undo>,
     ops: Vec<Op>,
-    /// Paths the line read or changed.
-    used: BTreeSet<Mark>,
+    /// Paths the line read or changed. `true` is a deep mark (the path and
+    /// all below it); a deep mark covers a shallow one, so a path is one
+    /// entry whichever marks it got.
+    used: BTreeMap<Vec<String>, bool>,
+    /// The line used more than [`MAX_USED`] paths: it used all of `/`.
+    used_all: bool,
     /// Paths the line changed, for the commit log.
     changed: BTreeSet<Mark>,
 }
 
 impl LineLog {
     fn used(&mut self, parts: &[String], shallow: bool) {
-        if self.used.len() <= MAX_USED {
-            self.used.insert(Mark {
-                parts: parts.to_vec(),
-                shallow,
-            });
+        if self.used_all {
+            return;
         }
+        if let Some(deep) = self.used.get_mut(parts) {
+            *deep |= !shallow;
+        } else if self.used.len() >= MAX_USED {
+            self.used_all = true;
+            self.used.clear();
+        } else {
+            self.used.insert(parts.to_vec(), !shallow);
+        }
+    }
+
+    /// The marks to check at the end of a wait.
+    fn marks(&self) -> BTreeSet<Mark> {
+        if self.used_all {
+            return BTreeSet::from([Mark {
+                parts: Vec::new(),
+                shallow: false,
+            }]);
+        }
+        self.used
+            .iter()
+            .map(|(parts, deep)| Mark {
+                parts: parts.clone(),
+                shallow: !deep,
+            })
+            .collect()
     }
 
     fn changed(&mut self, parts: &[String], shallow: bool) {
@@ -255,6 +282,8 @@ pub struct Parked {
     seq: u64,
     ops: Vec<Op>,
     used: BTreeSet<Mark>,
+    /// The line used too many paths to list: any later commit fails it.
+    all: bool,
 }
 
 /// The filesystem of one computer.
@@ -573,10 +602,12 @@ impl Fs {
                     return None;
                 }
                 *self.waiting.entry(self.seq).or_default() += 1;
+                let (used, all) = (line.marks(), line.used_all);
                 Some(Parked {
                     seq: self.seq,
                     ops: line.ops,
-                    used: line.used,
+                    used,
+                    all,
                 })
             }
         }
@@ -590,12 +621,11 @@ impl Fs {
         self.unwait(parked.seq);
         self.line = LineLog::default();
         let stale = parked.seq < self.floor
-            || parked.used.len() > MAX_USED
             || self
                 .log
                 .iter()
                 .filter(|c| c.seq > parked.seq)
-                .any(|c| parked.used.iter().any(|u| c.mark.hits(u)));
+                .any(|c| parked.all || parked.used.iter().any(|u| c.mark.hits(u)));
         if stale {
             self.prune();
             return Err(FsError::Changed);

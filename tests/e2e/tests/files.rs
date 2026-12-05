@@ -656,6 +656,54 @@ fn a_waiting_line_fails_cleanly_when_its_files_changed() -> Result<(), Error> {
     Ok(())
 }
 
+/// `"f0 f1 … f<n>"`: the names of `n + 1` files.
+fn many(n: usize) -> String {
+    (0..=n)
+        .map(|i| format!("f{i}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn a_waiting_line_with_many_paths_commits_when_nothing_else_did() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    // More paths than a line tracks one by one: it still commits alone.
+    start_waiting(&mut a, &format!("touch {} | sleep 1sec", many(200)))?;
+    assert_eq!(end_of_wait(&mut a)?, "");
+    ok(&mut a, "echo (ls).name.0", "f0")?;
+    ok(&mut a, "echo (ls).name.200", "f99")?;
+    start_waiting(&mut a, &format!("rm {} | sleep 1sec", many(200)))?;
+    assert_eq!(end_of_wait(&mut a)?, "");
+    ok(&mut a, NAMES, "got []")?;
+    // Past the tracked paths too.
+    start_waiting(&mut a, &format!("touch {} | sleep 1sec", many(300)))?;
+    assert_eq!(end_of_wait(&mut a)?, "");
+    ok(&mut a, "echo (ls).name.300", "f99")?;
+    Ok(())
+}
+
+#[test]
+fn a_waiting_line_with_many_paths_fails_on_any_other_commit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut b = session(&dream)?;
+    ok(&mut b, "mkdir elsewhere", "")?;
+    // Over 256 paths: tracked as the whole filesystem.
+    start_waiting(&mut a, &format!("touch {} | sleep 2sec", many(300)))?;
+    // B commits to a path that A never used.
+    ok(&mut b, "\"x\" | save elsewhere/x.txt", "")?;
+    let got = end_of_wait(&mut a)?;
+    assert!(
+        got.starts_with(&format!("Error: drsh::shell::files_changed\n  × {CHANGED}")),
+        "{got}"
+    );
+    // Nothing of A was saved, and B's file stays.
+    ok(&mut a, NAMES, "got [\"elsewhere\"]")?;
+    ok(&mut a, "cat elsewhere/x.txt", "x")?;
+    Ok(())
+}
+
 #[test]
 fn racing_copies_moves_and_removes_of_two_sessions_never_tear() -> Result<(), Error> {
     let dream = Dream::start()?;
