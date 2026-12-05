@@ -6,3 +6,9 @@ just = "latest"
 watchexec = "latest"  # just dev: rebuild on Rust changes
 colima = "latest"     # host-only: Docker engine for the loop container
 docker-cli = "latest" # host-only
+
+[env]
+# Rust on macOS: link with Apple's cc, not a Nix gcc earlier on PATH (cannot find libiconv).
+# Only darwin targets read these, so Linux and Windows are unaffected.
+CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = "/usr/bin/cc"
+CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER = "/usr/bin/cc"
