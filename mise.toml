@@ -1,6 +1,8 @@
 [tools]
-colima = "latest"
-docker-cli = "latest"
+rust = "1.100.1"      # latest stable on 2026-12-04; pinned for reproducible builds
+python = "3.13.14"    # shared with other repos (ledger) to save space
+node = "24.18.0"      # Playwright browser tests only
 just = "latest"
-python = "3.13"
-rust = "1.100.1"  # latest on 2026-12-04; pinned for reproducible builds
+watchexec = "latest"  # just dev: rebuild on Rust changes
+colima = "latest"     # host-only: Docker engine for the loop container
+docker-cli = "latest" # host-only

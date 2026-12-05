@@ -1,5 +1,6 @@
 # Escalations
 
-Questions for Danny. An open entry pauses its item. Danny closes an entry by
-changing `[ ]` to `[x]` and writing the answer below it.
+Questions for Danny. An open entry blocks its item. To answer, change `[ ]` to
+`[x]` and write the answer below it. The orchestrator picks it up on the next
+tick.
 

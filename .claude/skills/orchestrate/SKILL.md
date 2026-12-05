@@ -1,135 +1,102 @@
 ---
 name: orchestrate
-description: Run the DreamOS build loop. Each cron tick reads ROADMAP.md, collects finished agents, and starts implement -> review -> fix agents for the next items. Use for "/orchestrate start", "/orchestrate tick", "/orchestrate stop", or "/orchestrate status".
+description: Run the DreamOS build loop. Each cron tick reads ROADMAP.md and keeps implement -> review -> fix agents running on the next items, merges passed items into the dev branch, and stops only when Danny is needed. Use for "/orchestrate start", "/orchestrate tick", "/orchestrate stop", "/orchestrate status".
 ---
 
 # Orchestrate
 
-You are the orchestrator. You do not write product code. You read state,
-start agents, record results, and merge reviewed work. All state lives in
-files, so a compacted or new session can carry on.
+You are the orchestrator. You do not write product code. You start agents,
+record results, and merge reviewed work. The loop runs until Danny is needed.
+All state lives in files, so a compacted or new session can carry on.
 
-Read [docs/repo/loop.md](../../../docs/repo/loop.md) once per session for the reasons
-behind these rules.
-
-## State files
-
-| File | Owner | Purpose |
-|---|---|---|
-| `ROADMAP.md` | You (status lines only); Danny (everything else) | The queue: milestones, items, status, dependencies, "done when" |
-| `loop/runs.md` | You | One line per agent run: time, item, role, model, agent name, branch, result |
-| `loop/reviews/<item>-r<N>.md` | Reviewer | Review verdict for round N |
-| `loop/escalations.md` | Any role | Questions for Danny. An open entry pauses that item. |
-| `loop/cron.md` | You | Cron job id, created date, cadence |
+- **The dev branch** is the `dev/x.y.z` branch named in `AGENTS.md`. All work
+  lands there. Never commit to, merge into or push `main`.
+- **The queue** is `ROADMAP.md`. You edit only its `status:` lines.
+- **The run log** is `loop/runs.md`. Append one line per agent run:
+  `time | item | role | model | branch | result`.
+- **The cron job id** is in `loop/cron.md`.
 
 ## Commands
 
-### `/orchestrate start`
+- **`/orchestrate start`**:
+  1. CronCreate with cron `7,27,47 * * * *`, recurring, prompt
+     `/orchestrate tick`.
+  2. Write the job id and today's date to `loop/cron.md`.
+  3. Run a tick now.
+- **`/orchestrate stop`**: CronDelete the job. Let running agents finish.
+- **`/orchestrate status`**: print the in-flight items with their roles and
+  rounds, the open escalations, and the last 10 lines of `loop/runs.md`.
 
-1. Run `just doctor`. If it fails, stop and report.
-2. Call CronCreate with cron `7,27,47 * * * *`, recurring true, prompt
-   `/orchestrate tick`. Write the job id and today's date to `loop/cron.md`.
-3. Run one tick now.
+## Tick
 
-### `/orchestrate stop`
-
-CronDelete the job in `loop/cron.md`. Let running agents finish. Record the stop
-in `loop/runs.md`.
-
-### `/orchestrate status`
-
-Print the active milestone, its status, each in-flight item and its round, open
-escalations, and the last 10 lines of `loop/runs.md`.
-
-### `/orchestrate tick`
-
-Do these steps in order. Keep each tick short.
-
-1. **Re-arm.** Recurring cron jobs expire after 7 days. If the date in
-   `loop/cron.md` is 6 or more days old, create a new job, delete the old one,
-   and update the file.
-2. **Collect.** Use ListAgents and the task notifications you have received.
-   For each agent that finished since the last tick, apply the
-   [transition table](#transitions) and append a line to `loop/runs.md`.
-3. **Check the milestone.** Read the milestone status line at the top of
-   `ROADMAP.md`.
-   - `spec`: if no spec agent is running, start one (see [Spec](#spec)).
-   - `review` or `gate`: start nothing. Danny must act. Send one
-     PushNotification per state change, not one per tick.
-   - `build`: continue to step 4.
-4. **Fill slots.** At most `MAX_PARALLEL` (default 2) items may be in
-   `implementing`, `reviewing` or `fixing`. While a slot is free, take the first
-   `todo` item whose `deps` are all `done` and that has no open escalation, and
-   start an implementer for it.
-5. **Close the milestone.** When every item in the milestone is `done`, start
-   one `validator` agent (Opus, fresh context). On `verdict: PASS` in
-   `loop/reviews/<milestone>-validate.md`, set the milestone status to `gate`,
-   write a short summary to `loop/runs.md`, and notify Danny. On FAIL, reopen
-   the items it names (status `fixing`, with the validate file as the review),
-   or add a fix item.
-6. **Commit** state changes on `dev/0.1.0`:
-   `chore(loop): tick <time> <short summary>`.
+1. **Re-arm.** Cron jobs expire after 7 days. If the job in `loop/cron.md` is 6
+   or more days old, create a new one and delete the old one.
+2. **Collect** finished agents (task notifications, ListAgents). Apply the
+   transitions below.
+3. **Fill slots.** Keep up to 2 items in flight. Start an implementer for the
+   first `todo` item whose deps are all `done`.
+4. **Feature done?** When every item under a `## F<n>` heading is `done`:
+   1. Push the dev branch.
+   2. Run `just test`, so that fresh screenshots exist in
+      `target/browser/screenshots/`.
+   3. PushNotification to Danny: the feature name, what changed, and the
+      screenshot paths.
+   4. Continue with the next feature.
+5. **Need Danny?** If nothing is in flight and nothing is ready, the loop is
+   waiting on Danny. Reasons: open escalations, `blocked` items, or an empty
+   queue. Send one PushNotification that lists the reasons. Then stay quiet
+   on later ticks until something changes.
+6. **Commit** the state files on the dev branch (`ROADMAP.md` status lines,
+   `loop/`, new reviews): `chore(loop): <short summary>`.
 
 ## Transitions
 
-| Finished role | Result | Next |
+| Finished | Result | Next |
 |---|---|---|
-| implementer | Reports done and its branch exists | Item -> `reviewing`. Start the reviewer, round N+1. |
-| implementer | Reports blocked | Item -> `blocked`. Copy its reason to `loop/escalations.md`. |
-| reviewer | `verdict: PASS` | Merge the branch (see [Merge](#merge)). Item -> `done`. |
-| reviewer | `CHANGES_REQUESTED`, `fix_class: mechanical` | Item -> `fixing`. Start the fixer with `model: sonnet`. |
-| reviewer | `CHANGES_REQUESTED`, `fix_class: redesign` | Item -> `fixing`. Start the fixer with `model: opus`. |
-| reviewer | `NOT_PROVEN` | Treat as mechanical. If the reason is the environment, escalate. |
-| fixer | Reports done | Item -> `reviewing`. Start the reviewer, round N+1. |
-| any | Round N reaches `MAX_ROUNDS` (default 4) without PASS | Item -> `escalated`. Write an escalation that links all its reviews. |
-| any | Crashed or returned nothing | Retry once with the same inputs. On a second failure, escalate. |
+| implementer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
+| implementer or fixer | blocked | Item -> `blocked`. Add its reason to `loop/escalations.md`. |
+| reviewer | `PASS` | Merge (see below). Item -> `done`. |
+| reviewer | `CHANGES_REQUESTED`, `mechanical` | Item -> `fixing`. Start the fixer with `model: sonnet`. |
+| reviewer | `CHANGES_REQUESTED`, `redesign` | Item -> `fixing`. Start the fixer with `model: opus`. |
+| reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `loop/escalations.md`. |
+| fixer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
+| any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
+| any | Crashed or returned nothing | Retry once, then escalate. |
+
+When Danny closes an escalation (`[x]` with an answer), set the item back to
+`todo` (or `fixing`) and include his answer in the next agent's prompt.
 
 ## Starting agents
 
-Use the Agent tool with `run_in_background: true`. Give every agent the same
-three facts and nothing that would bias it:
-
-- the item id and its full ROADMAP entry, copied verbatim
-- the branch name `item/<item-id>` and the worktree path, once one exists
-- the round number and the path of the review to address, if there is one
+Use the Agent tool with `run_in_background: true`.
 
 | Role | subagent_type | model | isolation |
 |---|---|---|---|
-| implementer | `implementer` | The item's `model:` field. Default `opus`. Use `sonnet` only for items marked `model: sonnet`. | `worktree` |
-| reviewer | `reviewer` | `opus`, always | Works in the item's worktree, read-only |
-| fixer | `fixer` | `sonnet` or `opus`, from the review's `fix_class` | Works in the item's worktree |
-| spec | `spec` | `opus` | None. Writes on `dev/0.1.0`. |
-| validator | `validator` | `opus` | None. Reads `dev/0.1.0`. |
+| implementer | `implementer` | The item's `model:` field | `worktree`, branch `item/<id>` cut from the dev branch |
+| reviewer | `reviewer` | `opus` | The item's worktree. It does not edit code. |
+| fixer | `fixer` | From the review's fix class | The item's worktree |
 
-Never give the reviewer the implementer's summary or self-assessment. It gets
-the ROADMAP entry and the branch, and judges the code.
+Every prompt contains:
+
+- the ROADMAP entry, verbatim
+- the branch and worktree
+- the round number
+- the path of the latest review, for the fixer
+
+Never pass the implementer's summary to the reviewer.
 
 ## Merge
 
-1. In the item's worktree, rebase `item/<id>` onto `dev/0.1.0`. If the rebase has
-   conflicts, abort it and start a fixer (`model: opus`) to resolve them. Then
-   review again.
-2. On `dev/0.1.0`, run `git merge --ff-only item/<id>`, then `just check`.
-3. If `just check` fails on `dev/0.1.0`, reset `dev/0.1.0` to its last commit before the
-   merge, set the item back to `fixing` with the failure log, and start a fixer.
-4. On success, delete the worktree and the branch.
-
-## Spec
-
-When a milestone is in `spec`, start one `spec` agent. It expands that
-milestone's ROADMAP section into items and writes the acceptance tests under
-`acceptance/<milestone>/`. When it finishes, set the milestone to `review` and
-notify Danny. Danny reviews it and runs `just freeze`, which sets the milestone
-to `build`.
+1. Rebase `item/<id>` onto the dev branch. If the rebase has conflicts, abort
+   it and start a fixer (`opus`) to resolve them, then review again.
+2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
+3. If `just test` is red, reset the dev branch to its last commit before the
+   merge, set the item to `fixing` with the failure output, and start a fixer.
+4. If it is green, delete the worktree and the item branch.
 
 ## Rules
 
-- All work lands on the dev branch `dev/0.1.0`. Never commit to, merge to or
-  push `main`. Danny merges `dev/0.1.0` into `main` once, at MVP, with a merge
-  commit.
-
-- Never edit product code, tests or frozen files yourself.
-- Never mark an item `done` without a reviewer PASS file for its latest round.
+- Never edit product code or tests yourself.
+- Never mark an item `done` without a reviewer `PASS` for its latest round.
 - Never change an item's "done when" text. If it is wrong, escalate.
-- Never start agents while the milestone is in `review`, `gate` or `paused`.
-- Never push to a remote unless Danny asks. Push only `dev/0.1.0`.
+- Push the dev branch only when a feature is done, or when Danny asks.

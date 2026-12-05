@@ -1,20 +1,13 @@
 # ROADMAP
 
-The build queue for DreamOS. The orchestrator (`/orchestrate`) reads this file
-every tick. **Only the orchestrator edits `status:` lines.** Danny owns
-everything else. Agents that think an item is wrong write to
+The build queue. The orchestrator (`/orchestrate`) works through it from top
+to bottom. **Only the orchestrator edits `status:` lines.** Danny edits
+everything else. An agent that thinks an item is wrong writes to
 `loop/escalations.md`.
 
-## Milestone status
-
-```text
-active: M0a
-M0a: review
-M0b: planned
-```
-
-Milestone states: `planned`, `spec`, `review`, `build`, `gate`, `done`. See
-[docs/repo/loop.md](docs/repo/loop.md).
+Target: **v0.1.0 MVP.** Run `dream`, and a vite-style banner prints and a
+browser opens a web terminal into the Dream shell. Files and history survive a
+restart.
 
 ## Item format
 
@@ -23,147 +16,120 @@ Milestone states: `planned`, `spec`, `review`, `build`, `gate`, `done`. See
 - status: todo | implementing | reviewing | fixing | done | blocked | escalated
 - deps: <ids> | none
 - model: opus | sonnet          (implementer model; reviewer is always opus)
-- prd: <PRD section or ids>
 - done when:
-  - <checkable bullet>
-- verify: <commands that prove it>
+  - <checkable bullet, proven by an e2e test or a command>
 ```
+
+A feature (`## F<n>`) is done when all its items are done. Then the
+orchestrator pushes the dev branch and pings Danny with screenshots.
 
 ---
 
-## M0a · Harness (back-pressure first)
+## F1 · Walking skeleton
 
-Goal: give every later item a strong, fast, agent-readable check before any OS
-code exists. Exit gate: Danny signs off on the harness.
-
-### M0a-01 · Cargo workspace and toolchain
+### F1-01 · Workspace and dream binary
 - status: todo
 - deps: none
 - model: sonnet
-- prd: §4, G9
 - done when:
-  - Root `Cargo.toml` is a workspace with `resolver = "3"` and edition 2024. Members live under `crates/`. `[workspace.package]` sets `license = "MIT OR Apache-2.0"`, and every crate inherits it.
-  - The toolchain comes from `mise.toml` (rust 1.100.1). `rust-toolchain.toml` pins the same version, with the `rustfmt` and `clippy` components (used for tidying only).
-  - `Cargo.lock` is committed. `just build` and `just test` use `--locked`.
-  - A first binary crate `crates/dream` (the future host CLI) prints its version with `dream --version`. One e2e test in `crates/dream/tests/` runs the built binary and checks that output.
-  - `just build`, `just test` and `just check` pass on a clean clone after `mise install`. The GitHub CI workflow is green on Linux and Windows.
-- verify: `mise install && just check`
+  - The root `Cargo.toml` is a virtual workspace (`resolver = "3"`, edition 2024). `[workspace.package]` sets `version = "0.1.0"` and `license = "MIT OR Apache-2.0"`.
+  - The members are `crates/dream` (bin), `crates/dream-shell` (lib) and `tests/e2e` (crate `dream-e2e`). `Cargo.lock` is committed.
+  - `dream --version` prints `dream 0.1.0`.
+  - `just build`, `just check` and `just test` pass. CI is green on Linux and Windows.
 
-### M0a-02 · Dev container
+### F1-02 · e2e harness
 - status: todo
-- deps: M0a-01
-- model: sonnet
-- prd: §16 (unprivileged container)
-- done when:
-  - `docker/dev.Dockerfile` builds an image with mise (rust, python, node, just) and the Claude Code CLI. It runs as a non-root user and uses the same versions as `mise.toml`.
-  - `docker/compose.yaml` bind-mounts the repo, keeps a named volume for `~/.claude` and cargo caches, and reads `CLAUDE_CODE_OAUTH_TOKEN` from `.env`, which is gitignored.
-  - `just box` starts colima if it is down, builds the image and opens a shell in the container.
-  - `just box-check` runs `just check` inside the container, and it passes.
-  - `docs/container.md` explains first-time setup in 10 lines or fewer.
-- verify: `just box-check`
-
-### M0a-03 · Gate script with logs
-- status: todo
-- deps: M0a-01
+- deps: F1-01
 - model: opus
-- prd: §19 (automated suites)
 - done when:
-  - `scripts/gate.py` (stdlib only) is built from `.claude/skills/dream-gate/scripts/gate.template.py`, with `--fast`, `--explain` and `--verbose`.
-  - Each step writes `.gate-logs/<run>/<NN>-<step>.log`. The console prints one line per step. A failure prints `ERROR <step>: <reason>` and the log path.
-  - `CHANGE_RULES` covers `crates/**`, `acceptance/**`, `scripts/**`, `docs/**` and `*.md`. Unmatched files run the full baseline.
-  - Gate steps: frozen-check, build, test, determinism (full), acceptance (full). No lint or format step.
-  - `just check` and `just check-fast` call the gate. The pre-commit hook (`just hooks`) runs `just check-fast`.
-  - `scripts/checks/tests/` has a test showing that an unmatched file triggers the full baseline.
-- verify: `just check && python3 scripts/gate.py --explain`
+  - `tests/e2e` provides `Dream::start()`. It finds the built binary through `DREAM_BIN`, or `target/debug/dream[.exe]` if that is not set. It runs `dream up --port 0 --no-open --ready-json` with a temp `DREAM_HOME`, then reads the ready line `{"url": ...}`.
+  - `Dream::restart()` reuses the same `DREAM_HOME`. Dropping a `Dream` kills the process.
+  - `Dream::terminal()` opens the terminal WebSocket. `send(text)` and `expect(text, timeout)` work on its output stream. A timeout error prints the screen it received.
+  - One e2e test starts `dream`, fetches `/`, and gets HTTP 200 with the page title `Dream`.
+  - It works on Linux and Windows (CI).
 
-### M0a-04 · Reviewer audit report (not a gate)
+### F1-03 · `dream up`: server, banner, open browser
 - status: todo
-- deps: M0a-01
-- model: sonnet
-- prd: §5 (untracked time/randomness)
-- done when:
-  - `just audit` (`scripts/audit.py`, stdlib only) prints a report of placeholder markers (`todo!`, `unimplemented!`, `dbg!`, `TODO`, `FIXME`) and direct OS time and randomness (`SystemTime::now`, `Instant::now`, `thread_rng`, `rand::random`) in `crates/**/src`, as `file:line: kind`.
-  - `just audit` always exits 0. It is a reading aid for reviewers and never a gate or CI step.
-  - An e2e test runs `scripts/audit.py` on a fixture tree and checks that the report lists each seeded marker.
-- verify: `just audit && just test`
-
-### M0a-05 · dream-sim: seeded RNG, virtual clock, event scheduler
-- status: todo
-- deps: M0a-01
+- deps: F1-02
 - model: opus
-- prd: K-04, R-04, §21 (nondeterminism risk)
 - done when:
-  - The crate `crates/dream-sim` exposes a `Sim` with a seeded RNG (a documented algorithm, stable across platforms), a virtual monotonic clock, and a deterministic event queue. Events at the same time are ordered by insertion sequence.
-  - All time and randomness come through injectable traits (`Clock`, `Entropy`). They have sim versions and real versions. Only the real versions may touch the OS.
-  - The sim produces a canonical trace and a stable `trace_hash()` (sha256 over a canonical encoding).
-  - e2e tests in `crates/dream-sim/tests/` drive the public API only. Generated seeds and event programs (proptest) show that two runs give the same trace hash, and that different seeds give different hashes on a non-trivial program.
-- verify: `cargo test -p dream-sim`
+  - `dream` with no subcommand is the same as `dream up`.
+  - It serves on `localhost:7777` by default, or on the next free port if 7777 is taken, and prints a banner like vite's: the version, the ready time in ms, a `➜  Local:` URL line, and a `➜  Data:` path line.
+  - It opens the default browser, unless `--no-open` is set.
+  - `DREAM_HOME` defaults to `~/.config/dream` on Linux and macOS and `%APPDATA%\dream` on Windows. It creates `config.toml` (commented defaults) and `computers/default/`.
+  - Ctrl-C shuts down cleanly with exit code 0.
+  - `--dev` serves `web/` from disk and pushes a reload event to the page when a file in it changes. Without `--dev`, the binary serves the `web/` assets that are embedded in it.
+  - e2e tests cover the banner fields, the port fallback, `DREAM_HOME` creation, and clean shutdown.
 
-### M0a-06 · Fault injection hooks
+### F1-04 · Web terminal page
 - status: todo
-- deps: M0a-05
+- deps: F1-03
 - model: opus
-- prd: R-07, A30, §9
 - done when:
-  - The sim has named fault points that code under test can declare, such as `before_commit` and `after_commit_before_ack`. A seeded fault plan can trigger crash, torn write, lost fsync, and duplicated, delayed or dropped messages at those points.
-  - A simulated storage device (an in-memory block store) models fsync. Unsynced writes can be lost or torn on a simulated crash.
-  - e2e tests through the public API show that each fault kind fires at a chosen point, and that the same seed and plan reproduce the same fault sequence.
-  - The crate docs explain how a later crate declares its own fault points.
-- verify: `cargo test -p dream-sim`
+  - `web/index.html` shows a full-window terminal using vendored xterm.js (`web/vendor/xterm/`, with its license). There is no bundler.
+  - JetBrains Mono variable woff2 files (regular and italic) are vendored in `web/fonts/JetBrainsMono/` with `OFL.txt`. The terminal uses them, with ligatures off.
+  - The page connects to `/ws/terminal`. Keystrokes go up and output comes down. It reconnects after a server restart without a page reload.
+  - For now, the server echoes the input lines back (the shell replaces this in F2).
+  - `tests/browser` is set up with Playwright (pinned in `package.json`, output in `target/browser/`). A test opens the page, types `hello`, sees the echo, and saves `target/browser/screenshots/terminal.png`.
+  - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
-### M0a-07 · Determinism check in the gate
-- status: todo
-- deps: M0a-03, M0a-05
-- model: sonnet
-- prd: A03, R-04
-- done when:
-  - `just determinism [N]` runs N seeds (default 64) of the sim's sample programs twice, in separate processes, and fails if any trace hash differs. It prints the first differing seed.
-  - `just determinism-seed <seed>` replays one seed and prints its trace, for debugging.
-  - The full gate profile runs `determinism` with N=64, and it finishes in under 60 seconds.
-- verify: `just determinism && just check`
+## F2 · Dream shell
 
-### M0a-08 · Acceptance runner
+### F2-01 · Shell actor and line discipline
 - status: todo
-- deps: M0a-03
+- deps: F1-04
 - model: opus
-- prd: §19 (A01–A32)
 - done when:
-  - `acceptance/` is a workspace crate. Each PRD acceptance test A01–A32 has a registry entry with its id, milestone and status: `not_started`, `pending` (the test exists but is expected to fail) or `active`.
-  - `just acceptance [milestone|id]` runs the tests and prints one line per A-id: `PASS`, `FAIL`, `PENDING` or `NOT_STARTED`.
-  - An `active` test that fails makes the full gate fail, because active tests are the regression ratchet. A `pending` test never fails the gate.
-  - The registry is in `loop/frozen.sha256` (via `just freeze`). Agents cannot flip a test from `active` back to `pending`.
-- verify: `just acceptance && just check`
+  - `dream-shell` exposes `Shell::init() -> State` and `Shell::update(state, Input) -> (State, Vec<Effect>)`. It has no I/O dependencies: no tokio, no rusqlite, no std::fs or std::net use.
+  - Line editing works: insert, backspace, left and right, home and end, Ctrl-C (cancel the line), Ctrl-L (clear). Up and down walk the history.
+  - The prompt shows the current directory (`dream:/home $ `).
+  - The server routes terminal input through the shell and writes the output effects back.
+  - e2e protocol tests cover each editing key and history navigation.
 
-### M0a-09 · Doctor
+### F2-02 · Logical filesystem and core commands
 - status: todo
-- deps: M0a-02, M0a-03
-- model: sonnet
-- prd: —
+- deps: F2-01
+- model: opus
 - done when:
-  - `scripts/doctor.py` checks that:
-    - the mise tools are installed at the pinned versions
-    - the git hooks are installed and executable
-    - `.gate-logs/`, `target/` and `.env` are gitignored
-    - `.github/workflows/ci.yml` and the gate contain no lint or format step
-    - every agent named in `.claude/skills/orchestrate/SKILL.md` exists in `.claude/agents/`
-    - `loop/frozen.sha256` matches
-    - `ROADMAP.md` parses: every item has the required fields, and the deps point to real ids
-  - `just doctor` prints one line per check and exits 1 on any failure.
-- verify: `just doctor`
+  - These commands work: `help`, `echo`, `pwd`, `cd`, `ls`, `cat`, `mkdir`, `write <file> <text>`, `rm`, `clear`, `history`, `ps`.
+  - The files are Dream's own logical filesystem in shell state. The commands never touch the host filesystem.
+  - Errors are clear one-line messages in red. An unknown command suggests `help`.
+  - `help` lists every command with a one-line description.
+  - An e2e test for each command covers its normal use and one error case.
 
-## M0b · Feasibility spikes (inside the harness)
+## F3 · Persistence
 
-Status: planned. A spec agent expands these items when M0a passes its gate.
-Each spike ends with a decision record in `docs/decisions/`.
+### F3-01 · SQLite journal and restart
+- status: todo
+- deps: F2-02
+- model: opus
+- done when:
+  - Each shell transition commits atomically to `computers/default/dream.db` (SQLite, WAL, `synchronous=FULL`). Only the `dream` crate writes to it.
+  - After a restart, the filesystem, the history and the current directory are all restored.
+  - e2e test: write files, kill the process with SIGKILL (or TerminateProcess on Windows), restart, and check that every committed file is back.
+  - A second browser tab attaches to the same computer and sees the same files.
 
-- Wasmtime host: fuel metering (`consume_fuel`), NaN canonicalization, and interrupting an infinite loop (seed for A06)
-- QuickJS compiled to WASM: a fresh context per handler; measure cold and warm cost (§21, interpreter overhead)
-- Pinned TypeScript checker and transpiler, with restricted-profile AST checks (seed for A05)
-- SQLite WAL/FULL durability under fault injection: kill at each boundary (seeds for A08–A10)
-- Record and replay: canonical state hash compare (seed for A03)
-- Go/no-go runtime decision record for Danny
+## F4 · Polish and release
 
-## M1–M8
+### F4-01 · UX pass from Danny's feedback
+- status: blocked
+- deps: F3-01
+- model: opus
+- done when:
+  - Danny fills this in from the F3 screenshots.
 
-Status: planned. Each milestone gets a spec pass when it becomes active. See
-PRD §18 for the exit deliverable of each one.
+### F4-02 · Release v0.1.0
+- status: blocked
+- deps: F4-01
+- model: sonnet
+- done when:
+  - `README.md` has a quick start (install, `dream`, screenshot).
+  - Danny runs `just release 0.1.0`.
+
+## Later (after the MVP)
+
+- A dev container for the loop (colima, `docker/`)
+- PRD M0: Wasmtime and QuickJS spikes, the TypeScript actor runtime, then
+  moving `dream-shell` to a TypeScript actor
+- A deterministic simulator, fault injection and replay (PRD §9)
+- Capabilities, crash bundles, hot reload, Apollo desktop

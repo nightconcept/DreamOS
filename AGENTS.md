@@ -5,56 +5,51 @@
 ## Intent
 
 Dream is an AI-native, hosted, functional virtual operating system, and Apollo
-is its first distribution. AI agents build this repo in a loop, and Danny
-approves each milestone.
+is its first distribution. AI agents build it from `ROADMAP.md` in a loop, and
+Danny steers the UX.
 
 ## Stack
 
-- Rust 1.100.1 (pinned in `mise.toml`): supervisor, microkernel (WASM), host CLI
-- Wasmtime and QuickJS-in-WASM: runtime for restricted TypeScript actors
-- SQLite: journal and state
-- Python 3.13 (stdlib only): loop and gate scripts
-- just: task runner. mise: toolchain. colima and Docker: dev container.
+- Rust 1.100.1: the `dream` binary (server, store) and `dream-shell` (pure
+  shell actor)
+- Web: plain HTML and JS, xterm.js, JetBrains Mono. No bundler.
+- SQLite: journal and state, in `DREAM_HOME` (default `~/.config/dream/`)
+- Tests: Rust e2e harness and Playwright (Node 24). Scripts: Python 3.13.14.
+- Tools: mise (toolchain), just (tasks), watchexec (dev reload)
 - License: MIT OR Apache-2.0
 
 ## Essential Commands
 
 - **Setup**: `mise install`
 - **Build**: `just build`
-- **Test**: `just test` (e2e only)
-- **Gate**: `just check` (full) and `just check-fast`
+- **Dev**: `just dev` (live reload, like vite)
+- **Check**: `just check` (fast compile check)
+- **Test**: `just test` (e2e only. This is the only gate.)
 - **Format**: `just fmt` (tidy only, never a gate)
 - **Lint**: `just lint` (tidy only, never a gate)
-- **Loop status**: `just status`
+- **Clean**: `just clean` (all outputs). `just clean-old` keeps the current binaries.
+- **Release**: `just release <version>`
+
+## Branches and Commits
+
+- The dev branch is `dev/0.1.0`. Do all work there. `main` gets one merge commit per release.
+- Use Conventional Commits: `type(scope): summary`, for example `feat(shell): add ls`.
 
 ## Spoke Index
 
-- [PRD](docs/PRD.md): the product spec (frozen). Cite its ids.
-- [ROADMAP](ROADMAP.md): the build queue, milestones and "done when" contracts.
+- [ROADMAP](ROADMAP.md): the build queue and "done when" contracts.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
-- [Build loop](docs/repo/loop.md): orchestrator, roles, models and human gates.
-- [Testing](docs/repo/testing.md): e2e-only test policy.
-- [CI](docs/repo/ci.md): the GitHub workflow on Linux and Windows.
-- [Architecture](docs/repo/architecture.md): layers, invariants and crates.
+- [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
+- [Testing](docs/repo/testing.md): e2e harness and browser tests.
+- [Build loop](docs/repo/loop.md): orchestrator, roles and where Danny comes in.
+- [CI](docs/repo/ci.md): GitHub workflow on Linux and Windows.
+- [PRD](docs/PRD.md): the long-term product spec. Cite its ids.
 - [Loop research](docs/research/agentic-loop.md): sources for the loop design.
-- [Decisions](docs/decisions/): decision records from spikes and design.
+- [Decisions](docs/decisions/): decision records.
 
 ## Skills and Agents
 
 - `/orchestrate`: run the build loop (start, tick, stop, status).
-- `dream-implement`: implement one ROADMAP item.
-- `dream-review`: completeness-first review of one item.
-- `dream-validate`: validate a whole milestone before its gate.
-- `dream-gate`: run and extend the gate.
-- Agents in `.claude/agents/`: implementer, reviewer, fixer, spec and validator.
-
-## Branches and Commits
-
-- Work on `dev/0.1.0`, the dev branch. `main` gets one merge commit at MVP.
-- Use Conventional Commits: `type(scope): summary`, for example `feat(sim): add virtual clock`.
-
-## Human Gates
-
-- `just freeze`: accept a spec. The milestone goes from review to build.
-- `just approve`: accept a milestone. The next milestone goes to spec.
-- `just pause` and `just resume`: stop and restart the loop.
+- `dream-implement`: build one ROADMAP item test-first.
+- `dream-review`: completeness-first review of one item, including the UX.
+- Agents in `.claude/agents/`: implementer, reviewer and fixer.

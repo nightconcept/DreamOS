@@ -1,154 +1,150 @@
 ---
 name: dream-review
-description: Completeness-first review of one DreamOS ROADMAP item branch. Proves every "done when" bullet with your own evidence, hunts for stubs, unwired code and test tampering, then writes a machine-readable verdict. Used by the reviewer agent. Merges Matt Pocock's code-review skill (MIT, see LICENSE) with the validate skill.
+description: Completeness-first review of one DreamOS ROADMAP item branch. Proves every "done when" bullet with your own evidence, hunts for stubs, unwired code and test tampering, checks the UX from screenshots, and writes a verdict. Used by the reviewer agent. Merges Matt Pocock's code-review skill (MIT, see LICENSE) with the validate skill.
 ---
 
 # Dream review
 
-The question is not "is this code nice?" The question is: **is the item
-complete, and can I prove it?** Agents often stop early and then report
-success. Your job is to catch that.
+The question is: **is the item complete, and can I prove it?** Agents often
+stop early and then report success. Your job is to catch that. Start from the
+belief that the item is incomplete. Change your mind only on evidence that you
+produce yourself.
 
-Start from the belief that the item is incomplete. Change your mind only on
-evidence that you produce yourself.
+You get the ROADMAP entry (the contract), branch `item/<id>`, its worktree, and
+round N. Earlier reviews are in `loop/reviews/<id>-r*.md`. Commit messages and
+code comments are claims, not evidence. `<dev>` below means the dev branch
+named in `AGENTS.md`.
 
-## Inputs
-
-- The item's ROADMAP entry (the contract)
-- Branch `item/<id>`, its worktree, and round N
-- Earlier reviews of this item: `loop/reviews/<id>-r*.md`
-
-You do not get the author's summary. Commit messages and code comments are
-claims. They are not evidence.
-
-## Procedure
-
-### 1. Pin the subject
+## 1. Pin the subject
 
 ```sh
-git -C <worktree> log --oneline dev/0.1.0..item/<id>
-git -C <worktree> diff --stat dev/0.1.0...item/<id>
+git -C <worktree> log --oneline <dev>..item/<id>
+git -C <worktree> diff --stat <dev>...item/<id>
 ```
 
-If the diff is empty, the verdict is `NOT_PROVEN`.
+If the diff is empty, the verdict is `CHANGES_REQUESTED`, with the finding
+"nothing implemented".
 
-### 2. Prove every "done when" bullet (completeness)
-
-For each bullet, find the code that implements it **and** run a command that
-shows it works. Record the command and the relevant output lines. A bullet
-that you cannot prove is not done.
-
-Ask these questions of each bullet:
-
-- **Wired end to end?** Code that exists but that nothing calls does not count.
-  Trace it from its entry point (CLI, RPC, test harness, supervisor) to the new
-  code.
-- **All cases?** The happy path, the error paths the PRD names, limits and
-  quotas, empty input, and the largest allowed input.
-- **Tested end to end?** There must be an e2e test (see
-  `docs/repo/testing.md`) of observable behavior for each bullet, and it must fail if the feature is removed. If you are unsure,
-  delete the feature mentally: would any test go red?
-- **Matches the PRD ids it cites?** Read the cited PRD lines. Check the MUSTs,
-  not only the item text.
-
-### 3. Hunt for incompleteness signals
-
-Search the diff and the touched files:
+## 2. Run the suite yourself
 
 ```sh
-git -C <worktree> diff dev/0.1.0...item/<id> | grep -nE 'todo!|unimplemented!|dbg!|TODO|FIXME|XXX|HACK|for now|placeholder|stub|#\[ignore\]|unwrap\(\)'
+just check && just test
+```
+
+Record the summary lines. A red suite is a P0, even if the cause looks
+unrelated.
+
+## 3. Prove every "done when" bullet
+
+For each bullet, find the code **and** an e2e test that proves it. Run that
+test, or run the binary yourself (`target/debug/dream up --no-open`). A bullet
+that you cannot prove is not done.
+
+For each bullet, check:
+
+- **Wired end to end?** The behavior must be reachable from the binary or the
+  page. Code that nothing calls does not count.
+- **All cases?** The normal path, the errors the bullet names, empty input, and
+  Windows paths.
+- **Real e2e test?** It must drive the binary or the page, not internals. If
+  the feature were deleted, the test must go red.
+- **Exact wording?** Where the item quotes text (banner lines, prompts,
+  messages), the output must match it.
+
+## 4. Hunt for incompleteness
+
+```sh
+git -C <worktree> diff <dev>...item/<id> | grep -nE 'todo!|unimplemented!|dbg!|TODO|FIXME|XXX|HACK|for now|placeholder|stub|#\[ignore\]'
 ```
 
 Each hit is a finding unless the code proves it is safe. Also look for:
 
 - functions that return a constant, a default or `Ok(())` without doing the work
-- `match` arms that do nothing, or `_ =>` arms that swallow cases the PRD defines
 - errors that are caught and dropped
-- config or flags that are parsed but never read
-- docs or comments that describe behavior the code does not have
+- flags that are parsed but never read
+- `help` text or docs that describe behavior the code does not have
 
-### 4. Check for test tampering
-
-```sh
-git -C <worktree> diff dev/0.1.0...item/<id> -- acceptance/ docs/PRD.md loop/frozen.sha256
-git -C <worktree> diff dev/0.1.0...item/<id> | grep -nE '^-.*(assert|#\[test\])'
-```
-
-- Any change to a frozen path means an automatic `CHANGES_REQUESTED`, as a P0.
-- Removed or weakened assertions, new `#[ignore]`, or tests that compute their
-  expected value the same way the code does: P0.
-- Special cases that only make sense to pass a specific test: P0.
-
-### 5. Run the gate yourself
-
-Run these without mutating anything:
+## 5. Check for test tampering
 
 ```sh
-just test && just check
+git -C <worktree> diff <dev>...item/<id> -- tests/ docs/PRD.md ROADMAP.md
 ```
 
-Also run `just audit` if it exists. It lists placeholders and nondeterminism to
-read. It is not a gate.
+These are all P0:
 
-Also run any acceptance commands that the item names. Paste the summary lines
-of the output. A red gate is a P0, even if the cause looks unrelated.
+- deleted or weakened assertions
+- new `#[ignore]` or `test.skip`
+- longer timeouts that hide a hang
+- expected values that are computed the same way the code computes them
+- code that special-cases test input
+- any edit to `ROADMAP.md` or `docs/PRD.md`
 
-### 6. Correctness and design (second priority)
+## 6. UX check (items with visible output)
 
-Look at these only after completeness:
+Open the screenshots in `target/browser/screenshots/` with the Read tool, and
+read the terminal output from the tests. Check:
 
-- determinism rules from `dream-implement` (wall clock, randomness, map order)
-- explicit effects: I/O only where the PRD allows it
-- error handling at seams
-- security rules (S-01 to S-10) if the item touches capabilities, ports or host
-  I/O
-- duplicated code, misleading names, and speculative generality
+- **Legibility:** contrast, font (JetBrains Mono), spacing, and wrapping.
+- **Fit:** does the result fit a calm, vite-like developer tool?
+- **Tone:** do errors and banners read clearly and briefly?
 
-Never raise lint or formatting as a finding. They are never gates.
+A broken or illegible screen is P1. If the item leaves a real product or UX
+choice open, and the choice is not obviously right, set the verdict to
+`NEEDS_DANNY` and write the question with options. Do not guess on Danny's
+behalf.
 
-### 7. Severity
+## 7. Correctness (second priority)
 
-- **P0 (blocking):** an unproven "done when" bullet, a stub, unwired code, test
-  tampering, a red gate, a PRD MUST that is broken, or a determinism or
-  security violation.
-- **P1 (blocking):** a missing test for a stated case, a swallowed error, a
-  missing error path, or a doc that does not match the code.
-- **P2 (does not block):** naming, small refactors, comments.
+- `dream-shell` stays pure: it has no I/O crates and no clock.
+- Only the `dream` crate writes to SQLite and the disk.
+- Errors are handled at the edges, and the code works across platforms.
 
-The verdict is `PASS` only when there are zero P0 and zero P1 findings.
+Never raise lint or formatting. They are never gates.
 
-### 8. Fix class
+## Severity and verdict
 
-- `mechanical`: the fixes fit inside the current design. Examples: add a test,
-  handle an error, wire up a call, remove a stub.
-- `redesign`: the approach cannot meet the contract. Examples: the wrong layer
-  owns the I/O, a nondeterministic design, or a data model that cannot express
-  a required case.
+- **P0:** an unproven bullet, a stub, unwired code, test tampering, a red
+  suite, or a broken purity rule.
+- **P1:** a missing case or test, a swallowed error, wrong wording, a broken
+  screen, or docs that do not match the code.
+- **P2:** naming, small refactors. These never block.
+
+The verdicts are:
+
+- `PASS`: zero P0 and zero P1 findings.
+- `CHANGES_REQUESTED`: at least one P0 or P1 finding.
+- `NEEDS_DANNY`: an open product or UX choice blocks the review.
+
+The fix classes are:
+
+- `mechanical`: the fix fits the current design.
+- `redesign`: the approach cannot meet the contract.
 
 ## Verdict file
 
-Write `loop/reviews/<id>-r<N>.md` on `dev/0.1.0`. The first three lines are machine
-read. Keep them exactly in this form:
+Write `loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
+worktree). The first three lines are machine read:
 
 ```markdown
-verdict: PASS | CHANGES_REQUESTED | NOT_PROVEN
+verdict: PASS | CHANGES_REQUESTED | NEEDS_DANNY
 fix_class: none | mechanical | redesign
-item: <id>  round: <N>  subject: <branch>@<sha>
+item: <id>  round: <N>  subject: item/<id>@<sha>
 
 ## Done-when proof
-| # | Bullet | Where implemented | Command | Result |
-|---|--------|-------------------|---------|--------|
+| # | Bullet | Code | Test or command | Result |
+|---|--------|------|-----------------|--------|
 
 ## Findings
 - [ ] P0 `file:line`: problem. Fix: concrete change.
-- [ ] P1 ...
-- P2 ...
 
-## Gate output
-<summary lines of test and check>
+## UX notes
+<screenshots viewed, observations; question for Danny if NEEDS_DANNY>
+
+## Suite output
+<summary lines of just check and just test>
 
 ## Earlier rounds
 <for round > 1: were the earlier findings fixed? List any that came back.>
 ```
 
-Commit it: `docs(review): <id> round <N> <verdict>`.
+Do not commit it. The orchestrator commits the state files.

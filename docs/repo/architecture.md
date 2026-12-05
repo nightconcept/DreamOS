@@ -1,33 +1,48 @@
 # Architecture
 
-A short map of the system. The authority is [../PRD.md](../PRD.md) §3–§5.
-Update this spoke when a crate or a seam is added.
+The long-term design is in [../PRD.md](../PRD.md) §3–§5. This spoke describes
+what exists now. Update it when a crate, command or flag lands.
 
-## Layers (top to bottom)
+## MVP shape (v0.1.0)
 
-| Layer | Implementation | PRD |
-|---|---|---|
-| Control gateway | Authenticated CLI, RPC, MCP adapter. RPC is canonical. | §12, §13 |
-| Userspace | Restricted TypeScript actors, source authoritative (shell, desktop, apps) | §5, §12 |
-| Actor runtime | QuickJS in WASM, a fresh context per handler | §4, §5 |
-| Microkernel | Rust compiled to WASM. Proposes transitions, does no host I/O. | §6, §10 |
-| Supervisor | A native Rust service. Owns commits, sandbox, effects and rescue. | §3, §9 |
-| Host | Docker on Linux first (P0) | §16 |
+```text
+browser (web/: xterm.js + JetBrains Mono)
+   │  HTTP  /            static page (embedded; served from disk with --dev)
+   │  WS    /ws/terminal keystrokes up, output down
+   ▼
+dream (binary): CLI, banner, server, SQLite store   ← only crate that does I/O
+   │  Input ─▶ update(state, input) ─▶ (state, effects)
+   ▼
+dream-shell (lib): line editor, commands, logical filesystem   ← pure
+```
 
-## Invariants that every change keeps
+Each transition commits to SQLite before its output is sent. This mirrors the
+PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
+`dream-shell`, behind the same `update` seam.
 
-- Handlers are pure: state + message in, state + effects out.
-- Only the supervisor does durable writes and host I/O.
-- Time, randomness and external results are recorded inputs, so replay is
-  exact.
-- There is one active writer, and commits happen in a deterministic global
-  order.
+## Repo layout
 
-## Crates
+```text
+crates/dream/        binary
+crates/dream-shell/  pure shell actor
+web/                 index.html, terminal.js, style.css, vendor/xterm/, fonts/JetBrainsMono/
+tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
+tests/browser/       Playwright tests
+docs/                PRD.md, repo/ (spokes), research/, decisions/
+scripts/             clean.py, release.py (Python 3.13, stdlib only)
+loop/                runs.md, reviews/, escalations.md, cron.md
+target/              every build and test output (gitignored)
+```
 
-| Crate | Purpose | Since |
-|---|---|---|
-| `crates/dream` | Host CLI binary | M0a-01 |
-| `crates/dream-sim` | Seeded RNG, virtual clock, event queue, fault injection | M0a-05, M0a-06 |
+## Runtime locations
 
-Add a row when a crate lands.
+`DREAM_HOME` defaults to `~/.config/dream/` on Linux and macOS, and to
+`%APPDATA%\dream\` on Windows.
+
+- `config.toml`: settings
+- `computers/default/dream.db`: the journal and state of one computer
+
+## Fonts
+
+JetBrains Mono (SIL OFL 1.1), as variable woff2 files (regular and italic), in
+`web/fonts/JetBrainsMono/` with `OFL.txt`. Ligatures are off in the terminal.

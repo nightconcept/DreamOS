@@ -1,44 +1,38 @@
 # Testing
 
-⚠ This spoke is frozen. Only Danny changes it.
+All tests are e2e. They drive the real `dream` binary and check what a user
+sees. `just test` runs everything, and it is the only gate.
 
-## Policy
+## Two layers
 
-- All tests are e2e. A test drives the system through its outermost public
-  interface and checks observable behavior.
-- Do not write unit tests of private functions or internal modules.
-- Do not use `#[cfg(test)] mod tests` blocks inside `src/`. Put tests in
-  `tests/` directories or in `acceptance/`.
-- Lint and format are not tests and are never gates.
+| Layer | Where | Drives | Use for |
+|---|---|---|---|
+| Protocol | `tests/e2e/` (crate `dream-e2e`) | The binary and its terminal WebSocket | Most tests: CLI, banner, shell commands, persistence |
+| Browser | `tests/browser/` (Playwright) | A real browser on the page | Page loads, typing, rendering, screenshots |
 
-## What "outermost interface" means at each stage
+## The harness (`tests/e2e`)
 
-| Stage | The test drives |
-|---|---|
-| Harness crates (M0a: `dream-sim`, gate scripts) | The crate's public API from `crates/<crate>/tests/`, or the script as a subprocess |
-| Platform (M1 and later) | The built `dream` binary: boot it, then use its CLI, RPC or MCP endpoint |
-| PRD acceptance (A01–A32) | `acceptance/`, against the booted system, as the PRD describes |
+```rust
+let dream = Dream::start()?;            // temp DREAM_HOME, --port 0 --no-open --ready-json
+let mut term = dream.terminal()?;       // WebSocket to /ws/terminal
+term.send("mkdir notes\r")?;
+term.send("ls\r")?;
+term.expect("notes", Duration::from_secs(5))?;   // timeout prints the screen it received
+let dream = dream.restart()?;           // same DREAM_HOME: persistence tests
+```
 
-When a binary or endpoint exists for a behavior, test through it. Do not
-test through a library call below it.
+- The binary comes from `DREAM_BIN`, or `target/debug/dream[.exe]` if that is
+  not set. `just test` builds it first.
+- Dropping a `Dream` kills the process.
 
-## Rules for a good e2e test
+## Rules
 
-- Use one behavior per test, with a name that says what the user sees.
-- Expected values are independent literals or recorded fixtures. Never
-  compute them the same way that the code does.
-- Use the deterministic sim (`dream-sim`) for time, randomness and faults. Never
-  sleep and never use wall-clock timeouts in assertions.
-- Generated inputs (proptest, seeds) are allowed. A failing case must print its
-  seed so that `just determinism-seed <seed>` reproduces it.
-- Tests run on Linux and Windows in CI. Use temp dirs and `std::path`. Never
-  hard-code `/`-separated paths or shell built-ins.
-- A test that cannot pass yet is `pending` in the acceptance registry. Never
-  mark it `#[ignore]`.
-
-## Commands
-
-- `just test`: all e2e tests (nextest if installed).
-- `just check`: the full gate (frozen-check, build, test, determinism, active
-  acceptance).
-- `just acceptance [milestone|id]`: PRD acceptance tests (from M0a-08).
+- Do not write unit tests of internals or `#[cfg(test)]` blocks in `src/`.
+- Use one behavior per test, named for what the user sees.
+- Expected values are literals or recorded fixtures. Never compute them the
+  same way that the code does.
+- Wait on output with `expect`. Never sleep a fixed time.
+- Tests run on Linux and Windows. Use temp dirs and `std::path`.
+- Browser tests save screenshots to `target/browser/screenshots/`. The reviewer
+  and Danny read them.
+- All outputs go under `target/`.

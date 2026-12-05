@@ -1,5 +1,5 @@
-# Build and run the e2e test suite on Linux and Windows.
-# Policy (docs/repo/ci.md): CI builds and tests only. Never add lint or format steps.
+# Build and run the e2e suite (protocol + browser) on Linux and Windows.
+# Policy (docs/repo/ci.md): build and test only. Never add lint or format steps.
 name: ci
 
 on:
@@ -16,6 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
 
 jobs:
   test:
@@ -31,37 +32,60 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Detect Rust workspace
-        id: ws
+      - name: Detect project parts
+        id: has
         run: |
-          if [ -f Cargo.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+          [ -f Cargo.toml ] && echo "rust=true" >> "$GITHUB_OUTPUT" || echo "rust=false" >> "$GITHUB_OUTPUT"
+          [ -f tests/browser/package.json ] && echo "browser=true" >> "$GITHUB_OUTPUT" || echo "browser=false" >> "$GITHUB_OUTPUT"
 
-      # Pinned toolchain from mise.toml. Host-only tools (colima, docker-cli) are skipped.
+      # Pinned tools from mise.toml. Host-only tools (colima, docker-cli, watchexec) are skipped.
       - uses: jdx/mise-action@v3
-        if: steps.ws.outputs.present == 'true'
+        if: steps.has.outputs.rust == 'true'
         with:
-          install_args: "rust just"
+          install_args: "rust just node python"
           cache: true
 
       - uses: Swatinem/rust-cache@v2
-        if: steps.ws.outputs.present == 'true'
+        if: steps.has.outputs.rust == 'true'
         with:
           shared-key: ci
           cache-on-failure: true
 
       - uses: taiki-e/install-action@v2
-        if: steps.ws.outputs.present == 'true'
+        if: steps.has.outputs.rust == 'true'
         with:
           tool: cargo-nextest
 
+      - name: Cache Playwright browsers
+        if: steps.has.outputs.browser == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .playwright-browsers
+          key: playwright-${{ runner.os }}-${{ hashFiles('tests/browser/package-lock.json') }}
+
+      - name: Install Playwright browsers
+        if: steps.has.outputs.browser == 'true'
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
       - name: Build
-        if: steps.ws.outputs.present == 'true'
+        if: steps.has.outputs.rust == 'true'
         run: just build
 
       - name: Test (e2e)
-        if: steps.ws.outputs.present == 'true'
+        if: steps.has.outputs.rust == 'true'
         run: just test
 
-      - name: No Rust workspace yet
-        if: steps.ws.outputs.present != 'true'
-        run: echo "No Cargo.toml yet (ROADMAP M0a-01). Nothing to build."
+      - name: Upload screenshots
+        if: always() && steps.has.outputs.browser == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: target/browser/
+          if-no-files-found: ignore
+
+      - name: Nothing to build yet
+        if: steps.has.outputs.rust != 'true'
+        run: echo "No Cargo.toml yet (ROADMAP F1-01)."
