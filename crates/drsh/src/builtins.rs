@@ -257,7 +257,7 @@ pub const ALL: &[Builtin] = &[
                 "sort-by",
                 Filters,
                 "Sort the rows by the values of columns",
-                "<table> | sort-by [--reverse] <column>...",
+                "<table> | sort-by [--reverse] [column]...",
                 ("ls | sort-by size", "sort the files, smallest first"),
             ),
             &[("reverse", "sort largest first")],

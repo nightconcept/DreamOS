@@ -202,3 +202,45 @@ fn an_int_equals_the_same_float_inside_lists_and_records() -> Result<(), Error> 
     run(&mut term, "[9007199254740993] == [9007199254740992.0]", "false")?;
     Ok(())
 }
+
+// --- Filters and text (F2-05 r1) ---
+
+#[test]
+fn sort_by_help_shows_the_column_is_optional() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // The help text has blank lines, so wait for its usage line.
+    term.send("help sort-by\r")?;
+    term.expect("Usage:\r\n  <table> | sort-by [--reverse] [column]...\r\n", WAIT)?;
+    term.expect("❯", WAIT)?;
+    run(&mut term, "[3, 1, 2] | sort-by | first", "1")?;
+    Ok(())
+}
+
+#[test]
+fn get_keeps_a_quoted_name_with_dots_as_one_name() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "{\"a.b\": 1, a: {b: 2}} | get \"a.b\"", "1")?;
+    run(&mut term, "{\"a.b\": 1, a: {b: 2}} | get 'a.b'", "1")?;
+    // A bare path still splits on its dots.
+    run(&mut term, "{\"a.b\": 1, a: {b: 2}} | get a.b", "2")?;
+    Ok(())
+}
+
+#[test]
+fn to_text_of_a_list_with_a_big_string_is_bounded_by_the_text_cap() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // 32 KiB, doubled six times: 2 MiB, past the 1 MiB output cap.
+    let start = "x".repeat(32 * 1024);
+    term.output_of(&format!("let s = \"{start}\""), WAIT)?;
+    for _ in 0..6 {
+        term.output_of("let s = $s + $s", WAIT)?;
+    }
+    run(&mut term, "$s | str length", "2097152")?;
+    run(&mut term, "[$s] | to text | str length", "2097152")?;
+    run(&mut term, "[$s, b] | to text | lines | length", "2")?;
+    run(&mut term, "{k: $s} | to text | str length", "2097155")?;
+    Ok(())
+}

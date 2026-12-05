@@ -340,7 +340,7 @@ rows are records.
 | Command | Gives |
 |---|---|
 | `select <column>...`, `reject <column>...` | The record or table with only (or without) those columns. `select` gives them in the order named. A column no row has is an error; with `select`, a row that lacks a column other rows have gets nothing in it |
-| `get <path>` | The value at a cell path: `get items`, `get 0`, `get items.0.name`. A name of a table gives that column as a list |
+| `get <path>` | The value at a cell path: `get items`, `get 0`, `get items.0.name`. A name of a table gives that column as a list. A quoted path is one name, dots and all, as in Nushell: `get "a.b"` |
 | `sort-by [--reverse] [column]...` | The rows sorted by those columns (with none, by the values). Stable. Values of different kinds sort by kind: bools, numbers, filesizes, durations, datetimes, strings, then the rest |
 | `first [n]`, `last [n]` | With no count, the row itself (an empty input is an error); with a count, a list of at most `n` rows |
 | `skip [n]` | The rows after the first `n` (1 with no count) |

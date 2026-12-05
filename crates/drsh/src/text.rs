@@ -301,6 +301,15 @@ impl Eval<'_> {
             out.push_str(text);
             Ok(())
         };
+        // A value's text, bounded by what is left of the text cap (not the
+        // output cap: the text may be piped on and never printed).
+        let text = |e: &mut Self, out: &String, v: &Value| {
+            let text = v
+                .render(TEXT_CAP.saturating_sub(out.len()))
+                .ok_or_else(too_much_text)?;
+            e.charge_bytes(text.len() as u64)?;
+            Ok::<String, Error>(text)
+        };
         match input {
             Value::String(s) => return Ok(s),
             Value::Record(fields) => {
@@ -310,7 +319,7 @@ impl Eval<'_> {
                     }
                     add(self, &mut out, k)?;
                     add(self, &mut out, ": ")?;
-                    let text = self.render(v)?;
+                    let text = text(self, &out, v)?;
                     add(self, &mut out, &text)?;
                 }
             }
@@ -319,7 +328,7 @@ impl Eval<'_> {
                     if i > 0 {
                         add(self, &mut out, "\n")?;
                     }
-                    let text = self.render(row)?;
+                    let text = text(self, &out, row)?;
                     add(self, &mut out, &text)?;
                 }
             }

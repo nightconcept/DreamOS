@@ -103,6 +103,9 @@ pub struct Expr {
 #[derive(Debug)]
 pub enum Kind {
     Lit(Value),
+    /// A quoted string: `"a.b"`. It is a string, but `get` keeps it as one
+    /// name, as Nushell does.
+    Quoted(String),
     Var {
         name: String,
         path: Vec<Member>,
@@ -856,7 +859,7 @@ impl Parser<'_> {
                     .label("expected a value")
                     .at(at),
             ),
-            Some(Tok::Str(s)) => leaf(Kind::Lit(Value::String(s))),
+            Some(Tok::Str(s)) => leaf(Kind::Quoted(s)),
             Some(Tok::Var { name, path }) => leaf(Kind::Var { name, path }),
             Some(Tok::Word(w)) => word(w, mode, at).map(|e| (e, 0)),
             Some(Tok::LParen) => self.sub(at),

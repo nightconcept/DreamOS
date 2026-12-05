@@ -14,6 +14,7 @@ use crate::commands::Args;
 use crate::error::{Error, Span, name};
 use crate::eval::{Eval, cost, order, shown};
 use crate::lexer::Member;
+use crate::parser::Kind;
 use crate::value::Value;
 
 /// A column name argument and its place.
@@ -217,6 +218,8 @@ impl Eval<'_> {
         c.arity(1, Some(1))?;
         let arg = &c.args[0];
         let path = match self.expr(arg)? {
+            // A quoted name is one name, dots and all, as in Nushell.
+            Value::String(s) if matches!(arg.kind, Kind::Quoted(_)) => Some(vec![Member::Name(s)]),
             Value::Int(n) => match usize::try_from(n) {
                 Ok(i) => Some(vec![Member::Index(i)]),
                 Err(_) => None,
@@ -245,7 +248,7 @@ impl Eval<'_> {
         self.follow_path(input, &path).map_err(|e| e.at(arg.span))
     }
 
-    /// `sort-by [--reverse] <column>...`. With no column, the rows are
+    /// `sort-by [--reverse] [column]...`. With no column, the rows are
     /// sorted by their values. The sort is stable.
     pub(crate) fn sort_by(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         let columns = self.column_args(c)?;

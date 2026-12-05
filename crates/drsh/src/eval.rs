@@ -446,6 +446,10 @@ impl Eval<'_> {
                 self.charge_copy(value)?;
                 Ok(value.clone())
             }
+            Kind::Quoted(text) => {
+                self.charge_bytes(text.len() as u64)?;
+                Ok(Value::String(text.clone()))
+            }
             Kind::Var { name, path } => self.var(name, path),
             Kind::Column(path) => self.column(path),
             Kind::Sub { pipeline, path } => self.sub(pipeline, path),
