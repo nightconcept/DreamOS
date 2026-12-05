@@ -137,3 +137,6 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 10:26 | F2-06 | fixer | opus | item/F2-06 | started r1 (opus: sandbox)
 - 2026-12-05 10:45 | F2-06 | fixer | opus | item/F2-06 | done da1a77c, CI green 47555036544
 - 2026-12-05 10:45 | F2-06 | reviewer | opus | item/F2-06 | started r2
+- 2026-12-05 10:54 | F2-06 | reviewer | opus | item/F2-06 | PASS r2, merged; P2s to backlog
+- 2026-12-05 10:54 | F2 | feature | - | dev/0.1.0 | DONE, pushed
+- 2026-12-05 10:54 | F3-01 | implementer | opus | item/F3-01 | started

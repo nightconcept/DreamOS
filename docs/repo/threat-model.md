@@ -71,3 +71,17 @@ Rules:
 | F2-05 r1 | drsh.md mentions Nushell's `$in` for `update`, but drsh has no `$in` (an LLM will write it and fail) |
 | F2-05 r1 | `sort-by` help shows a required column; the code and drsh.md allow none |
 | F2-05 r1 | `get "a.b"` splits a quoted name on its dots; Nushell keeps it as one name |
+| F2-06 r2 | A stuck native app call keeps a core and up to 64 MiB until its built-in returns (possibly days); 4 of them make every app call fail with `drsh::app::busy` process-wide |
+| F2-06 r2 | The stuck-call counter is checked then raised in two steps: concurrent sessions can exceed 4 |
+| F2-06 r2 | The `busy` message says stuck calls "ran past their time limit", but Ctrl-C-abandoned calls count too |
+| F2-06 r2 | A Ctrl-C in the same message as Enter (a paste) does not stop the line |
+| F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) |
+| F2-06 r2 | A session does not see `kill` until its queued keys have run |
+| F2-06 r2 | `which and` says `keyword`; Nushell finds nothing |
+| F2-06 r2 | The 10 s per-line app budget reads the wall clock, not a monotonic clock |
+| F2-06 r1 | The engine panic guard has no test |
+| F2-06 r1 | App text goes to the terminal raw (escape sequences pass through) |
+| F2-06 r1 | TypeScript that oxc accepts but QuickJS rejects reports `failed`, not `syntax` |
+| F2-06 r1 | `which` adds the `path` column only when an app is in the table; Nushell always shows it |
+| F2-06 r1 | `--top=5` style flags are rejected |
+| F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems |
