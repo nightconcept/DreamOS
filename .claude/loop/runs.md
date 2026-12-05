@@ -37,3 +37,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 20:25 | F1-04 | reviewer | opus | item/F1-04 | started r3
 - 2026-12-04 20:28 | F1-04 | reviewer | opus | item/F1-04 | CHANGES_REQUESTED r3 (IPv6 restart)
 - 2026-12-04 20:28 | F1-04 | fixer | opus | item/F1-04 | started r3 (opus: last round before escalation)
+- 2026-12-04 20:31 | F1-04 | fixer | opus | item/F1-04 | done 0d1ddb2
+- 2026-12-04 20:31 | F1-04 | reviewer | opus | item/F1-04 | started r4 (last)
