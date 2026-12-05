@@ -138,6 +138,79 @@ not users, not agents, and not apps.
 - To get different behavior, write a new app under a new name, as `exa`
   replaces `ls`. Pipelines compose the two: `ls | exa`.
 
+The table of names, families, usage lines, flags and examples is
+`crates/drsh/src/builtins.rs`. `help` gives it as a table (`name`,
+`family`, `description`), and `help <cmd>` gives one builtin's help text.
+A command can have subcommands, like `date now`. In a builtin's arguments a
+bare operator word is a string, so `cd /` and `find *` work.
+
+### Files (F2-04)
+
+The Files builtins work on Dream's own filesystem, through `sys.fs`. It is
+never the host's filesystem, and there is no mapping to host paths at all.
+
+| Command | Gives |
+|---|---|
+| `ls [path]` | A table: `name`, `type` (`file` or `dir`), `size`, `modified`. Names are below the path as typed (`ls notes` gives `notes/a.txt`) |
+| `cd [path]` | Nothing. With no path, `~`. The prompt and the title follow |
+| `pwd` | The current folder, a string |
+| `mkdir <path>...` | Nothing. Missing parent folders are made too |
+| `touch <path>...` | Nothing. An empty file, or a file or folder marked as changed now |
+| `cp [--recursive] <from> <to>`, `mv <from> <to>` | Nothing. If `<to>` is a folder, the entry goes into it. A file replaces a file |
+| `rm [--recursive] <path>...` | Nothing. A folder needs `--recursive`. `/` and `/home` stay |
+| `open <path>` | `.json` and `.toml` as values (a JSON object or a TOML table is a record), other files as a string |
+| `<value> \| save [--force] <path>` | Nothing. A string as it is; another value as JSON (`.json`) or TOML (`.toml`, a record only); else an error. An existing file needs `--force` |
+| `cat <path>...` | The raw text of the files, joined |
+| `find [pattern \| { \|it\| condition }]` | A table like `ls` of every entry below the current folder, in tree order, whose name matches the pattern (`*`, `?`) or for which the block gives `true` |
+| `du [path]...` | A table: `path` and `size` (the bytes of all files below). With no path, each entry of the current folder |
+
+- **Paths.** Absolute (`/home/notes`) or relative to the current folder.
+  `.` is the folder, `..` its parent (the parent of `/` is `/`), and `~` is
+  `/home`. A path with `\`, a control character, a drive (`C:`) or a URL
+  scheme (`file://`) fails with `drsh::shell::bad_path`.
+- **Text only.** A file holds UTF-8 text.
+- **A line's changes are one unit.** A line that fails changes no file. A
+  line that waits (`sleep`) applies its changes when it ends, and none if
+  Ctrl-C stops it. Each session holds the filesystem for a whole line, so
+  the lines of two sessions never mix.
+- **Interim store.** For now the filesystem is in memory, shared by all
+  sessions of the computer. It starts with an empty `/home` and is lost
+  when dream stops. F3-01 adds the full layout and F3-02 replaces this
+  store with the SQLite journal.
+- **Errors** name the path as typed: `drsh::shell::not_found`,
+  `not_a_folder`, `is_a_folder`, `already_exists`, `protected`,
+  `filesystem_limit`, `cannot_parse` and `cannot_save`.
+
+Limits (each fails with a clear error and changes nothing):
+
+| Limit | Value |
+|---|---|
+| One file | 1 MiB (1,048,576 bytes) |
+| All files | 16 MiB of text and names |
+| Entries | 10,000 files and folders |
+| Depth | 64 folders |
+| A name | 255 bytes |
+| A path | 4,096 bytes |
+
+What a builtin reads, copies or lists counts as the line's work (one step
+per 16 bytes, and one per entry), so `cat`, `open`, `cp`, `find` and `du`
+stay inside the per-line work limit.
+
+### System (F2-04)
+
+| Command | Gives |
+|---|---|
+| `help [command]` | The table of builtins by family, or one builtin's help text |
+| `history` | A table with one `command` column: this session's lines, this one last |
+| `clear` | Nothing. It clears the screen and the scrollback |
+| `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
+| `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` Your own session is an error |
+| `which <command>...` | A table: `command`, `type` (`builtin`; apps come later) |
+| `date now` | The datetime now, from `sys.clock.now()` |
+| `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
+| `version` | The build info string, as the greeting shows it |
+| `describe` | The type name of its input, like `table` |
+
 ## Session variables
 
 `let` stores a session variable in Rust, as a `Value`. Variables persist
@@ -187,10 +260,11 @@ access in the MVP. A later design offers them to apps through the sandbox.
 
 | Primitive | Does |
 |---|---|
-| `sys.fs.list/read/write/remove/move/stat` | Dream's own filesystem (never the host's) |
+| `sys.fs.stat/list/read/write/touch/mkdir/remove/move/copy` | Dream's own filesystem (never the host's) |
 | `sys.proc.list/kill` | Dream processes |
 | `sys.clock.now()` | Recorded time (replay-safe) |
-| `sys.history()` | Session history |
+| `sys.uptime()` | How long the computer has run |
+| `sys.history()` | Session history (for now, drsh keeps it in the session) |
 | `sys.term.size()` | Terminal columns and rows, for rendering |
 
 Every primitive is synchronous. The line's changes commit to the journal

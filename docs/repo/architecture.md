@@ -136,6 +136,18 @@ target/              every build and test output (gitignored)
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
+  - All sessions share one `Computer` (`session.rs`): Dream's filesystem
+    and the list of open sessions (`ps`, `kill`, session ids from 1). A
+    session holds the filesystem lock for each whole update, so the lines
+    of two sessions never mix. `kill` wakes the other session, which prints
+    `Session ended: killed by session <id>.` and closes its socket.
+  - `fs.rs` is Dream's own filesystem (`sys.fs`): an in-memory tree, never
+    the host's files, with no mapping to host paths. It starts with an empty
+    `/home` and is lost when dream stops: F3-01 gives it the full layout and
+    F3-02 replaces it with the SQLite journal. Every change is logged, so a
+    line's changes are kept, undone (the line failed), or set aside while
+    the line waits (`sleep`) and applied when it ends (dropped on Ctrl-C).
+    Limits are in "Files" in [drsh.md](drsh.md).
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
   webgl addons) on `/ws/terminal`. It draws with the WebGL renderer, and falls
@@ -147,15 +159,20 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`),
-  unicode-width (cell widths) and serde_json (the JSON form of `Value`). No
+- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`,
+  `open` and `save`), unicode-width (cell widths) and serde_json (the JSON
+  form of `Value`, `open` and `save`), both with `preserve_order`. No
   tokio, rusqlite, `std::fs` or `std::net`. It builds for
   `wasm32-unknown-unknown` (`just wasm-check`, run in CI on Linux).
   - `Drsh::init() -> State` and
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
     `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
     terminal) or `Timer`. `Host` is the `sys` primitives: `now`, `term_size`,
-    `shell_config`, `last_login`, `record_login` and `running_apps`.
+    `shell_config`, `last_login`, `record_login`, `running_apps`, the
+    filesystem (`fs_stat`, `fs_list`, `fs_read`, `fs_write`, `fs_touch`,
+    `fs_mkdir`, `fs_remove`, `fs_move`, `fs_copy`, and `fs_end` and
+    `fs_resume` to end a line), the processes (`procs`, `session_id`,
+    `kill`) and `uptime_ms`.
   - The line editor: insert, Backspace, Delete, Left, Right, Home and End
     (and Ctrl-A, Ctrl-E), Ctrl-C (cancel the line, or stop a running line),
     Ctrl-L (clear the screen, keep the line), and Up and Down through the
@@ -166,8 +183,8 @@ target/              every build and test output (gitignored)
   - **The pipeline language** (F2-02): `lexer.rs` splits a line into
     tokens, `parser.rs` builds the syntax tree by recursive descent with a
     depth limit, and `eval.rs` runs it against the session variables.
-    `value.rs` is `Value`. The builtins so far are `echo`, `sleep`, `where`
-    and `each`. The grammar and the limits are in [drsh.md](drsh.md).
+    `value.rs` is `Value`. The grammar and the limits are in
+    [drsh.md](drsh.md).
     `sleep` waits through a host timer after the line has run.
   - **Rendering and errors** (F2-03): `render.rs` draws the value at the end
     of a line as a Nushell-style table, record or list, fitted to
@@ -176,6 +193,13 @@ target/              every build and test output (gitignored)
     `drsh::shell::division_by_zero`, a message, the span, a label and a
     help) and draws it with the source line and a `╰──` marker. See
     "Rendering" in [drsh.md](drsh.md).
+  - **Builtins** (F2-04): `builtins.rs` is the sealed table of builtins:
+    name, family, description, usage, flags and an example, which `help`
+    shows. `parser.rs` turns a call to any of them into `Call::Builtin`
+    (`echo`, `sleep`, `where` and `each` keep their own calls).
+    `commands.rs` runs the Files and System builtins, `path.rs` resolves
+    Dream paths (`.`, `..`, `~`, relative), and `convert.rs` reads and
+    writes plain JSON and TOML.
   - `build.rs` generates `drsh::theme` (the `Role` enum and both palettes)
     from `web/theme/tokyo-night.json`. The `dream` banner takes its colors
     from `Role`.
