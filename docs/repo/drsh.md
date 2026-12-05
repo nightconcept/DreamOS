@@ -72,6 +72,50 @@ TypeScript has no ambient I/O. The `dream` crate passes one small object,
 Every primitive is synchronous. The line's changes commit to the journal
 together when the line finishes. A line that throws commits nothing.
 
+## Session start and prompt
+
+drsh should feel like a modern terminal configured with Starship: calm, colored
+and informative, never noisy. All colors are roles from `docs/repo/design.md`,
+and all icons are glyphs from the bundled Symbols Nerd Font.
+
+**Greeting.** A new session prints a short welcome:
+
+```text
+ <crescent>  DreamOS 0.1.0 · Tokyo Night
+ Last login: Thu Dec 4 20:14 from browser
+ Tip: ls | where size > 1kb
+```
+
+- Line 1 is the crescent glyph in the accent color, then the bold name and
+  version, then the active theme in muted text.
+- Line 2 is the last login. It comes from the journal, and the client is
+  `browser`, `cli` or `agent`. A first boot shows `Welcome. This is a fresh
+  computer.` instead.
+- Line 3 is one tip, rotated from a fixed list in the stdlib.
+- `greeting = false` in `/config/shell.toml` turns it off.
+
+**Prompt.** It has two lines, in the style of Starship:
+
+```text
+ <folder-glyph> ~/notes    <clock-glyph> took 2.1s                        20:14
+❯ _
+```
+
+The info line has these segments, left to right, each with its own color:
+
+- the current folder, with `/home` shown as `~`, shortened to its last 3 parts
+  with `…/` in front
+- the running apps count, when it is more than 0
+- `took <duration>`, when the last line ran longer than 2 s
+
+The clock sits at the right edge, in muted text. The input line starts with
+`❯`: green after success, red after an error, accent color while a line is
+running. The prompt fits the terminal width and drops segments from the right
+when it is narrow. `/config/shell.toml` can turn each segment on or off.
+
+**Cursor.** It is a blinking bar in the accent color. It does not blink when the
+OS asks for reduced motion.
+
 ## Rendering
 
 The value at the end of a pipeline renders in Nushell's style:

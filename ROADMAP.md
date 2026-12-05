@@ -99,14 +99,14 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - CI has a `container` job on `ubuntu-latest` that builds the image (with layer caching) and runs `just docker-test`.
   - The image size is reported in the job summary. The target is under 30 MB.
 
-### F1-07 · Accessibility basics for the terminal page
+### F1-07 · Terminal feel and accessibility basics
 - status: todo
 - deps: F1-04
 - model: sonnet
 - done when:
   - `screen_reader = false` in `config.toml` (commented default) turns on xterm.js `screenReaderMode` when set to `true`. The value reaches the page through `/api/config`.
   - The page has `lang`, a meaningful `<title>`, and an accessible name on the terminal. The connection status badge is announced through an ARIA live region.
-  - `prefers-reduced-motion` turns off cursor blink and any animation.
+  - The cursor is a blinking bar in the accent color (xterm `cursorStyle: "bar"`, `cursorBlink: true`). `prefers-reduced-motion` turns off the blink and any other animation.
   - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
 ## F2 · drsh, the Dream shell
@@ -122,9 +122,10 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 - done when:
   - `crates/drsh` exposes `Drsh::init() -> State` and `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`. `Host` is the trait for the `sys` primitives. drsh has no tokio, rusqlite, std::fs or std::net use.
   - Line editing works: insert, backspace, left and right, home and end, Ctrl-C (cancel the line), Ctrl-L (clear). Up and down walk the history.
-  - The prompt is `dream:<cwd> $ `.
+  - Each new session starts with the greeting, and the prompt is the two-line Starship-style prompt. Both are specified in "Session start and prompt" in `docs/repo/drsh.md`: segments, glyphs, role colors, `❯` coloured by success or failure, the right-aligned clock, narrow-width behavior, and the `greeting` and segment toggles in `/config/shell.toml`.
   - The server routes terminal input through drsh and writes the output effects back.
-  - e2e protocol tests cover each editing key and history navigation.
+  - e2e protocol tests cover each editing key, history navigation, the greeting (first boot and later sessions), the prompt after success and after failure, `took` shown only past 2 s, and the prompt at 60 and 120 columns.
+  - Browser screenshots `target/browser/screenshots/shell-start-dark.png` and `shell-start-light.png` show a new session with the greeting, a successful line, a failed line and the prompt.
 
 ### F2-02 · TypeScript runtime and stdlib injection
 - status: todo
