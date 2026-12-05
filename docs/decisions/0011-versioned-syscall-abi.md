@@ -1,8 +1,8 @@
 # 0011 · A versioned syscall ABI keeps apps working across kernel swaps
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-05
-- Deciders: Danny (with the orchestrator)
+- Deciders: Danny (with the orchestrator); accepted 2026-12-05
 - Related: PRD §6 (K-07), §10, §12; [0007](0007-mvp-is-self-hosting.md),
   [0009](0009-sealed-source-available-primitives.md); ROADMAP F9
 

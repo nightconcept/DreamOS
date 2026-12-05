@@ -1,8 +1,8 @@
 # 0012 · Packages and distros live in a content-addressed store
 
-- Status: Proposed (built after the MVP)
+- Status: Accepted (built after the MVP)
 - Date: 2026-12-05
-- Deciders: Danny (with the orchestrator)
+- Deciders: Danny (with the orchestrator); accepted 2026-12-05
 - Related: PRD §8 (D-02, D-07), §11 (S-09), §15 (distros);
   [0001](0001-storage.md), [0010](0010-one-computer-per-person.md),
   [0011](0011-versioned-syscall-abi.md)

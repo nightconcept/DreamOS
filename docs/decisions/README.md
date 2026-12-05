@@ -77,5 +77,5 @@ be edited in place.
 | [0008](0008-claude-code-outside-through-ports.md) | Claude Code works outside Dream, shown in the chat box, through ports only | Accepted |
 | [0009](0009-sealed-source-available-primitives.md) | drsh and the coreutils are sealed, source-available primitives; apps get syscalls | Accepted |
 | [0010](0010-one-computer-per-person.md) | No multiple users: one computer per person | Accepted |
-| [0011](0011-versioned-syscall-abi.md) | A versioned syscall ABI keeps apps working across kernel swaps | Proposed |
-| [0012](0012-content-addressed-packages-and-distros.md) | Packages and distros live in a content-addressed store | Proposed |
+| [0011](0011-versioned-syscall-abi.md) | A versioned syscall ABI keeps apps working across kernel swaps | Accepted |
+| [0012](0012-content-addressed-packages-and-distros.md) | Packages and distros live in a content-addressed store | Accepted |
