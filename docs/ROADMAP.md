@@ -242,13 +242,22 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - e2e test: write files, kill the process with SIGKILL (or TerminateProcess on Windows), restart, and check that every committed file is back.
   - A second browser tab attaches to the same computer and sees the same files.
 
+### F3-03 · Hardening before agents connect
+- status: todo
+- deps: F3-02
+- model: opus
+- done when:
+  - Every row in "Hardening backlog" in `docs/repo/threat-model.md` is fixed, or Danny moves it to after the MVP in that file, with a reason.
+  - Each fix has an e2e test that fails without it. The backlog table records the item and test that closed each row.
+  - At least: a cap on concurrent sessions with a clear message when full, and a stack and memory cost per session that is documented and bounded.
+
 ## F4 · Agent interface
 
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-02
+- deps: F3-03
 - model: opus
 - done when:
   - `POST /rpc` speaks JSON-RPC 2.0 with these methods:

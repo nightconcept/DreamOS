@@ -103,6 +103,13 @@ Never raise lint or formatting. They are never gates.
 
 ## Severity and verdict
 
+Judge security and robustness findings against `docs/repo/threat-model.md`.
+It says what blocks: sandbox escapes, data corruption or loss, and wrong or
+nondeterministic results. It also says what goes to the hardening backlog:
+denial of service from the user's own input. Do not block an item on a P2.
+List each P2 in your file under a `## P2 for the hardening backlog` heading.
+
+
 - **P0:** an unproven bullet, a stub, unwired code, test tampering, a red
   suite, or a broken purity rule.
 - **P1:** a missing case or test, a swallowed error, wrong wording, a broken

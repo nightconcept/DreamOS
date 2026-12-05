@@ -1,0 +1,45 @@
+# MVP threat model
+
+Severity rules for reviews of v0.1.0. They tell the reviewer what blocks an
+item and what goes to the hardening backlog. PRD §11 covers the full security
+model after the MVP.
+
+## Who Dream trusts in the MVP
+
+- One user runs `dream` on their own machine. The page and the agent port
+  listen on localhost by default.
+- The user, and agents the user connects, type lines and write tools. That
+  code is untrusted: it can be wrong or hostile. It still comes from the
+  user's own session, not from strangers on the network.
+- `--host` with a non-loopback address is outside this model. The docs say
+  that it exposes an unauthenticated terminal.
+
+## Severity
+
+| Level | Means | Examples |
+|---|---|---|
+| **P0, blocks** | Untrusted code gets more authority than a line has, or the user's data is corrupted or lost | Reaching host I/O, the host filesystem or the network; calling `sys` from line code; patching the sealed stdlib; corrupting saved values; losing saved state or variables; a crash that loses data |
+| **P1, blocks** | Wrong results, or a break in determinism | A command gives a wrong value; a value does not survive a round trip; line code reads the real clock or randomness; a spec bullet is not met; a session must reconnect to recover |
+| **P2, does not block** | Denial of service from the user's own input or resources, and polish | A crafted line or many sessions slow or stop the server, if no data is lost; resource caps; host time zone leaks; cosmetic gaps |
+
+Rules:
+
+- A crash that only stops service (the process exits, and the data on disk is
+  intact on restart) is P2. A crash that loses or corrupts data is P0.
+- Every P2 a reviewer finds goes to "Hardening backlog" below, with the item
+  and review that found it. The orchestrator adds it there when it merges the
+  item.
+- Item F3-03 clears the backlog before agents connect over the network port
+  (F4), because F4 raises the exposure.
+
+## Hardening backlog
+
+| From | Finding |
+|---|---|
+| F2-02 r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) |
+| F2-02 r2 | Local-time `Date` methods use the host time zone |
+| F2-02 r1 | A deterministic time budget: the line time limit uses a real clock inside drsh |
+| F2-02 r1 | Block `eval` and `Function` when tools get the PRD §5 safety profile |
+| F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
+| F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
+| F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |

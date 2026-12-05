@@ -100,7 +100,9 @@ Never pass the implementer's summary to the reviewer.
 2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
 3. If `just test` is red, reset the dev branch to its last commit before the
    merge, set the item to `fixing` with the failure output, and start a fixer.
-4. If it is green, delete the worktree and the item branch. If the item
+4. Copy the review's `## P2 for the hardening backlog` items into the
+   backlog table in `docs/repo/threat-model.md`.
+5. If it is green, delete the worktree and the item branch. If the item
    changed anything visible (`web/`, rendering, banner), update the screens
    artifact (`.claude/loop/screens.md`) so it stays current.
 

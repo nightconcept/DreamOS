@@ -39,6 +39,7 @@ Danny steers the UX.
 
 - [ROADMAP](docs/ROADMAP.md): the build queue and "done when" contracts.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
+- [Threat model](docs/repo/threat-model.md): what blocks a review, and the hardening backlog.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
 - [drsh](docs/repo/drsh.md): the shell design, the stdlib and the coreutils list.
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
