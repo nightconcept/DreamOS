@@ -42,6 +42,7 @@ Danny steers the UX.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
 - [drsh](docs/repo/drsh.md): the shell design, the stdlib and the coreutils list.
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
+- [Terminal look](docs/repo/terminal-look.md): premium terminal design study and implementation checklist.
 - [Testing](docs/repo/testing.md): e2e harness and browser tests.
 - [Build loop](docs/repo/loop.md): orchestrator, roles and where Danny comes in.
 - [CI](docs/repo/ci.md): GitHub workflow on Linux and Windows.
