@@ -275,7 +275,6 @@ prompt has no other form: the info line, then `❯ ` and the input.
 | crescent glyph (accent) | `greeting-glyph` | 4 blue | `34` |
 | greeting name and version | `greeting-name` | default, bold | `1` |
 | dev build stamp `(2026-12-04 a1b2c3d)`, `Last login:` line | `greeting-detail` | 20 muted | `38;5;20` |
-| fresh-computer line | `greeting-text` | default | `39` |
 | folder glyph and current folder | `prompt-folder` | 4 blue, bold | `1;34` |
 | apps glyph and running apps count | `prompt-apps` | 5 magenta | `35` |
 | hourglass glyph and `took <duration>` | `prompt-took` | 3 yellow | `33` |

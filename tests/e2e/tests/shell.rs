@@ -177,15 +177,15 @@ fn stamp_suffix() -> String {
 fn first_session_greets_a_fresh_computer() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = dream.terminal()?;
+    // One contiguous string: line 1, then the title and a blank line. A second
+    // greeting line anywhere in between makes this fail.
     term.expect(
         &format!(
-            "\x1b[34m{CRESCENT}\x1b[0m  \x1b[1mDreamOS 0.1.0\x1b[0m{}\r\n",
+            "\x1b[34m{CRESCENT}\x1b[0m  \x1b[1mDreamOS 0.1.0\x1b[0m{}\r\n\x1b]2;dream — ~\x07\r\n",
             stamp_suffix()
         ),
         WAIT,
     )?;
-    // A first boot has no second greeting line: the title follows at once.
-    term.expect("\x1b]2;dream — ~\x07\r\n", WAIT)?;
     let (info, symbol) = next_prompt(&mut term)?;
     assert_eq!(after_clock(&info), format!("  {FOLDER}  ~"));
     assert_eq!(symbol, OK);

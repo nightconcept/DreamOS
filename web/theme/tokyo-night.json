@@ -29,7 +29,6 @@
     "greeting-glyph": { "ansi": 4, "bold": false },
     "greeting-name": { "ansi": null, "bold": true },
     "greeting-detail": { "ansi": 20, "bold": false },
-    "greeting-text": { "ansi": null, "bold": false },
     "prompt-folder": { "ansi": 4, "bold": true },
     "prompt-apps": { "ansi": 5, "bold": false },
     "prompt-took": { "ansi": 3, "bold": false },
