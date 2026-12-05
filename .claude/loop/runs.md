@@ -62,3 +62,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:06 | F2-01 | reviewer | opus | item/F2-01 | started r1
 - 2026-12-04 21:07 | F1-06 | reviewer | opus | item/F1-06 | CHANGES_REQUESTED r1 (stale literal, LAN warning)
 - 2026-12-04 21:07 | F1-06 | fixer | sonnet | item/F1-06 | started r1
+- 2026-12-04 21:08 | F1-06 | fixer | sonnet | item/F1-06 | done 58cd5ce
+- 2026-12-04 21:08 | F1-06 | reviewer | opus | item/F1-06 | started r2
