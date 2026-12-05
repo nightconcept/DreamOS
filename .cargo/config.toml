@@ -1,0 +1,7 @@
+# macOS: link with Apple's toolchain. A Nix-provided `cc` earlier on PATH cannot
+# find libiconv, which tokio's dependencies need. Linux and Windows are unaffected.
+[target.aarch64-apple-darwin]
+linker = "/usr/bin/cc"
+
+[target.x86_64-apple-darwin]
+linker = "/usr/bin/cc"
