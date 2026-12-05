@@ -445,6 +445,13 @@ impl Fs {
             .unwrap_or_default()
     }
 
+    /// Is there a file at `path`? Outside any line, like [`Fs::peek_dirs`].
+    pub fn peek_is_file(&self, path: &str) -> bool {
+        stored(path)
+            .and_then(|parts| self.get(&parts).map(|n| matches!(n, Node::File { .. })))
+            .unwrap_or(false)
+    }
+
     /// The text of the file at `path`, outside any line, like
     /// [`Fs::peek_dirs`]. `None` if there is no such file.
     pub fn peek_read(&self, path: &str) -> Option<String> {

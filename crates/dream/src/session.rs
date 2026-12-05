@@ -231,7 +231,7 @@ impl Line<'_> {
         self.peek(|fs| {
             fs.peek_dirs("/apps")
                 .into_iter()
-                .filter(|name| fs.peek_read(&logical_main(name)).is_some())
+                .filter(|name| fs.peek_is_file(&logical_main(name)))
                 .collect()
         })
     }
