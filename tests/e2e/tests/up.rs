@@ -357,6 +357,21 @@ fn port_held_on_a_wildcard_address_falls_back_to_a_free_port() -> Result<(), Err
 }
 
 #[test]
+fn port_held_on_the_ipv6_wildcard_address_falls_back_to_a_free_port() -> Result<(), Error> {
+    let Ok(taken) = TcpListener::bind((Ipv6Addr::UNSPECIFIED, 0)) else {
+        eprintln!("skipped: no IPv6 on this host");
+        return Ok(());
+    };
+    let port = taken.local_addr()?.port();
+    let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
+    let dream = start_with_banner(launch)?;
+    let got = port_of(dream.url());
+    assert!(got > port, "dream got port {got}, but {port} was taken on [::]");
+    drop(taken);
+    Ok(())
+}
+
+#[test]
 fn localhost_works_over_ipv6_when_the_host_has_it() -> Result<(), Error> {
     if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
         eprintln!("skipped: no IPv6 loopback on this host");
