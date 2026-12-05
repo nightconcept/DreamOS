@@ -4,7 +4,7 @@
 // skill cannot rot.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,7 @@ import { dreamBin } from "./dream.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const HELPER = join(ROOT, ".claude", "skills", "verify-dream", "scripts", "verify-dream.mjs");
+const FEATURES = join(ROOT, ".claude", "skills", "verify-dream", "features");
 const TARGET = resolve(ROOT, process.env.CARGO_TARGET_DIR || "target");
 
 /** A fresh evidence folder for one test, under target/. */
@@ -82,6 +83,14 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(run.json.results[1].output).toContain("│ 0 │ notes │ dir  │");
     expect(run.json.results[2].output).toMatch(/^Error: drsh::parser::unknown_command\n {2}× unknown command `nope`/);
     expect(run.json.results[4].output).toBe("4");
+
+    // The feature map has a file for each builtin family that `help` lists.
+    const families = helper(dir, "run", "help | get family | uniq | to text");
+    const names = families.json.results[0].output.split("\n").filter((f) => f !== "topic");
+    expect(names).toContain("files");
+    for (const family of names) {
+      expect(existsSync(join(FEATURES, `${family}.md`)), `features/${family}.md`).toBe(true);
+    }
 
     // The next run goes on in the same session: same folder, no variables.
     const cd = helper(dir, "run", "cd notes");
@@ -164,4 +173,13 @@ test("verify-dream says what to do when Dream is not up", () => {
   const unknown = helper(dir, "start");
   expect(unknown.code).toBe(2);
   expect(unknown.json.hint).toContain("up, doctor, run, shot, restart, down");
+});
+
+test("each feature file has the four headings", () => {
+  const files = readdirSync(FEATURES).filter((f) => f.endsWith(".md"));
+  expect(files.length).toBeGreaterThan(0);
+  for (const f of files) {
+    const headings = readFileSync(join(FEATURES, f), "utf8").split("\n").filter((l) => l.startsWith("## "));
+    expect(headings, f).toEqual(["## What it is", "## How to drive it", "## What proves it works", "## Known limits"]);
+  }
 });
