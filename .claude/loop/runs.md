@@ -90,3 +90,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 22:15 | F2-02 | fixer | opus | item/F2-02 | started r1 (opus: sandbox + process crash)
 - 2026-12-04 22:44 | F2-02 | fixer | opus | item/F2-02 | done cd5481d, CI green 47490034410
 - 2026-12-04 22:44 | F2-02 | reviewer | opus | item/F2-02 | started r2
+- 2026-12-04 22:54 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r2 (Object.is, enum panic, budget hole)
+- 2026-12-04 22:54 | F2-02 | fixer | opus | item/F2-02 | started r2
