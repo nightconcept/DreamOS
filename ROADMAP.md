@@ -152,6 +152,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - The server routes terminal input through drsh and writes the output effects back.
   - e2e protocol tests cover each editing key, history navigation, the greeting (first boot and later sessions), the prompt after success and after failure, `took` shown only past 2 s, and the prompt at 60 and 120 columns.
   - Browser screenshots `target/browser/screenshots/shell-start-dark.png` and `shell-start-light.png` show a new session with the greeting, a successful line, a failed line and the prompt.
+  - Build info follows "Build info" in `docs/repo/drsh.md`. The greeting, the `dream up` banner and `dream --version` all show the same string: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build, or `0.1.0` for a build from a release tag. e2e tests cover each place. The `dream --version` test changes because Danny changed the spec.
 
 ### F2-02 · TypeScript runtime and stdlib injection
 - status: todo

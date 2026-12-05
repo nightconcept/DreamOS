@@ -81,23 +81,30 @@ and all icons are glyphs from the bundled Symbols Nerd Font.
 **Greeting.** A new session prints a short welcome:
 
 ```text
-<crescent>  DreamOS 0.1.0 · Tokyo Night
+<crescent>  DreamOS 0.1.0 (2026-12-04 a1b2c3d)
 Last login: Thu Dec 4 20:14 from browser
-Tip: ls | where size > 1kb
 ```
 
-- Line 1 is the crescent glyph in the accent color, then the bold name and
-  version, then the active theme in muted text.
+- Line 1 is the crescent glyph in the accent color, then `DreamOS` and the
+  version in bold. A dev build adds, in muted text, the build's commit date
+  (UTC, `YYYY-MM-DD`) and its short commit hash. A build from a release tag
+  (`v<version>`) shows only the version.
 - Line 2 is the last login. It comes from the journal, and the client is
   `browser`, `cli` or `agent`. A first boot shows `Welcome. This is a fresh
   computer.` instead.
-- Line 3 is one tip, rotated from a fixed list in the stdlib.
 - `greeting = false` in `/config/shell.toml` turns it off.
+
+**Build info.** One string is used everywhere: the greeting, the `dream up`
+banner and `dream --version`. For example, `0.1.0 (2026-12-04 a1b2c3d)` for a
+dev build, or `0.1.0` for a release. `crates/dream/build.rs` reads it from git.
+`DREAM_BUILD_SHA` and `DREAM_BUILD_DATE` override git when it is not
+available, as in the container build. With neither, it falls back to
+`0.1.0 (unknown)`.
 
 **Prompt.** It has two lines, in the style of Starship:
 
 ```text
-<folder-glyph>  ~/notes  <hourglass-glyph>  took 2.1s                    <clock-glyph>  20:14
+<clock-glyph>  20:14  <folder-glyph>  ~/notes  <hourglass-glyph>  took 2.1s
 ❯ _
 ```
 
@@ -108,15 +115,16 @@ spaces. The segments are plain colored text, with no pills or powerline caps
 
 The info line has these segments, left to right, each with its own color:
 
+- the clock (`HH:MM`), in muted text
 - the current folder, with `/home` shown as `~`, shortened to its last 3 parts
   with `…/` in front
 - the running apps count, when it is more than 0
 - `took <duration>`, when the last line ran longer than 2 s
 
-The clock sits at the right edge, in muted text. The input line starts with
+The input line starts with
 `❯`: green after success, red after an error, accent color while a line is
 running. The prompt fits the terminal width and drops segments from the right
-when it is narrow. `/config/shell.toml` can turn each segment on or off.
+when it is narrow, and the clock is never dropped. `/config/shell.toml` can turn each segment on or off.
 
 **Cursor.** It is a blinking bar in the accent color. It does not blink when the
 OS asks for reduced motion.
