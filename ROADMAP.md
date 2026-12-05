@@ -28,7 +28,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 ## F1 · Walking skeleton
 
 ### F1-01 · Workspace and dream binary
-- status: todo
+- status: implementing
 - deps: none
 - model: sonnet
 - done when:
