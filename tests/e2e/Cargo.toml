@@ -17,3 +17,5 @@ libc = "0.2.191"
 
 [dev-dependencies]
 drsh = { path = "../../crates/drsh" }
+# The store conformance suite reads dream.db to check the retention policy.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }

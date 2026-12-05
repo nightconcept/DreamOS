@@ -97,7 +97,9 @@ use tokio::time::Sleep;
 
 use crate::fault::{self, Point};
 use crate::fs::{Fs, MAX_LOG, Parked};
-use crate::store::{self, Accepted, SavedSession, SessionWrite, Store, StoreError, Transition};
+use crate::store::{
+    self, Accepted, Retention, SavedSession, SessionWrite, Store, StoreError, Transition,
+};
 
 /// The time now, from the host clock, with the local UTC offset.
 fn clock_now() -> Time {
@@ -156,6 +158,29 @@ fn lock_machine(computer: &Computer) -> MutexGuard<'_, Machine> {
     }
     machine
 }
+
+/// What the store keeps of its past (PRD D-05; "Retention" in
+/// `docs/repo/architecture.md`): the newest 10,000 commit records and
+/// completed inputs, the shared history that a session loads, and the
+/// 1,000 sessions used last. The files and the last login are the current
+/// state: always kept whole.
+const RETENTION: Retention = Retention {
+    commits: 10_000,
+    inputs: 10_000,
+    lines: drsh::MAX_HISTORY,
+    line_bytes: drsh::MAX_HISTORY_BYTES,
+    sessions: 1_000,
+};
+
+// A waiting line checks the paths of the commits after the one it ran at.
+// If retention dropped some of them, more than `MAX_LOG` paths came after
+// (each commit logs at least one), so the line fails anyway: retention
+// never hides a conflict.
+const _: () = assert!(RETENTION.commits > MAX_LOG as u64);
+
+/// The store is pruned at boot, and after each transition that takes the
+/// input id or the commit sequence past a multiple of this.
+const PRUNE_EVERY: u64 = 1_000;
 
 /// Why a line that hit a bug saved nothing.
 const BUG: &str = "a bug stopped it; Dream went back to the last saved state";
@@ -263,6 +288,7 @@ impl Computer {
             })
             .map_err(fail)?;
         fs.durable();
+        store.prune(&RETENTION).map_err(fail)?;
         Ok(Arc::new(Computer {
             dir,
             booted: Instant::now(),
@@ -368,11 +394,12 @@ pub struct DreamHost {
     waiting: Option<String>,
     /// The key of this session's saved state.
     key: String,
-    /// The saved state to go on from, until the session starts.
-    resume: Option<SavedSession>,
-    /// How many history lines the store has, and the folder it has (`None`
-    /// before the session is saved).
-    saved_history: usize,
+    /// The shared history and the saved folder (if the session goes on
+    /// from a saved one) to start with, until the session starts.
+    first: Option<(Vec<String>, Option<String>)>,
+    /// The history count (`State::history_count`) the store has, and the
+    /// folder it has (`None` before the session is saved).
+    saved_count: u64,
     saved_cwd: Option<String>,
     /// Ctrl-C for this session's app calls.
     interrupt: Interrupt,
@@ -390,11 +417,19 @@ impl DreamHost {
         }
         let kill = Arc::new(Notify::new());
         // A store that cannot read the session gives a new one: the saved
-        // one stays in the store.
-        let saved = key.filter(|k| valid_key(k)).and_then(|k| {
-            let found = lock_store(&computer.store).session(k).ok().flatten();
-            found.map(|s| (k.to_owned(), s))
-        });
+        // one stays in the store. One that cannot read the history gives
+        // none.
+        let (saved, history) = {
+            let mut store = lock_store(&computer.store);
+            let saved = key.filter(|k| valid_key(k)).and_then(|k| {
+                let found = store.session(k).ok().flatten();
+                found.map(|s| (k.to_owned(), s))
+            });
+            let history = store
+                .history(drsh::MAX_HISTORY, drsh::MAX_HISTORY_BYTES)
+                .unwrap_or_default();
+            (saved, history)
+        };
         let (id, key, resume) = {
             let mut sessions = lock(&computer.sessions);
             // Checked again: another socket may have opened meanwhile.
@@ -421,10 +456,8 @@ impl DreamHost {
             (id, key, resume)
         };
         let interrupt = Interrupt::default();
-        let (saved_history, saved_cwd) = match &resume {
-            Some(s) => (s.history.len(), Some(s.cwd.clone())),
-            None => (0, None),
-        };
+        let saved_cwd = resume.map(|s: SavedSession| s.cwd);
+        let saved_count = history.len() as u64;
         Ok(DreamHost {
             computer,
             id,
@@ -433,19 +466,20 @@ impl DreamHost {
             parked: None,
             waiting: None,
             key,
-            resume,
-            saved_history,
+            first: Some((history, saved_cwd.clone())),
+            saved_count,
             saved_cwd,
             engine: QuickJs::new(interrupt.clone()),
             interrupt,
         })
     }
 
-    /// The first state of the session: the saved one it goes on from, or
-    /// a new one.
+    /// The first state of the session: the shared history, in the saved
+    /// folder it goes on from, or at home.
     fn first_state(&mut self) -> State {
-        match self.resume.take() {
-            Some(saved) => Drsh::resume(saved.history, saved.cwd),
+        match self.first.take() {
+            Some((history, Some(cwd))) => Drsh::resume(history, cwd),
+            Some((history, None)) => Drsh::with_history(history),
             None => Drsh::init(),
         }
     }
@@ -594,8 +628,12 @@ impl Line<'_> {
         } = self;
         let history = state.history();
         let cwd = state.cwd();
-        let saved = host.saved_history.min(history.len());
-        let session_changed = host.saved_cwd.as_deref() != Some(cwd) || history.len() > saved;
+        // The newest lines since the last save (at most what is kept).
+        let count = state.history_count();
+        let new = usize::try_from(count.saturating_sub(host.saved_count))
+            .unwrap_or(usize::MAX)
+            .min(history.len());
+        let session_changed = host.saved_cwd.as_deref() != Some(cwd) || new > 0;
         // A login changes the machine's last login. The store is held only
         // with the machine, so taking the machine here keeps the order.
         let mut m = match machine {
@@ -642,8 +680,7 @@ impl Line<'_> {
             session: session_changed.then(|| SessionWrite {
                 key: host.key.clone(),
                 cwd: cwd.to_owned(),
-                from: saved,
-                lines: history[saved..].to_vec(),
+                lines: history[history.len() - new..].to_vec(),
             }),
             login,
         };
@@ -659,6 +696,14 @@ impl Line<'_> {
             }
             return Err(e);
         }
+        let passed = |from: u64, to: u64| from / PRUNE_EVERY < to / PRUNE_EVERY;
+        let seqs = transition.commits.first().zip(transition.commits.last());
+        let due = input.is_some_and(|id| passed(id.saturating_sub(1), id))
+            || seqs.is_some_and(|(first, last)| passed(first.seq.saturating_sub(1), last.seq));
+        if due && let Err(e) = st.prune(&RETENTION) {
+            // The transition is saved; only old records stay longer.
+            eprintln!("dream: cannot prune the store: {e}");
+        }
         drop(st);
         if let Some(mut m) = m {
             m.fs.durable();
@@ -669,7 +714,7 @@ impl Line<'_> {
                 computer.apps_changed(&m.fs);
             }
         }
-        host.saved_history = history.len();
+        host.saved_count = count;
         host.saved_cwd = Some(cwd.to_owned());
         fault::hit(Point::AfterCommit);
         Ok(())

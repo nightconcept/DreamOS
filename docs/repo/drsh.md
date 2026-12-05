@@ -258,7 +258,7 @@ lines.
 - **Top folders stay.** `/home`, `/apps`, `/config` and `/tmp` cannot be
   removed or moved (`protected`). What is in them can.
 - **`/sys` views.** `/sys/procs` is the table of `ps`, `/sys/history` the
-  table of `history` (this session's lines, this one last), and `/sys/info`
+  table of `history` (the session's history, this line last), and `/sys/info`
   the record of `sys`. drsh makes each one from live state when a builtin
   reads it (`sysfs.rs`). `cat` gives it as JSON text, `open` gives the
   value, and `ls`, `cd`, `find` and `du` see the folder like any other. A
@@ -404,7 +404,7 @@ that.
 | Command | Gives |
 |---|---|
 | `help [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
-| `history` | A table with one `command` column: this session's lines, this one last |
+| `history` | A table with one `command` column: the session's history (see [History](#history)), this line last |
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
 | `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
@@ -433,7 +433,7 @@ Error: drsh::shell::variables_full
 ```
 
 Variables are not saved: a session that goes on after a reconnect or a
-restart has its history and its current folder back, but no variables, as
+restart has its current folder back and the shared history, but no variables, as
 a new Nushell has none (decision 0006). Save a value to a file to keep it
 (`$big | save big.json`).
 
@@ -442,6 +442,20 @@ filesize, duration, datetime, list, record or table. A list of records with
 the same columns is always a table. Each value has one stable, tagged JSON
 form (`Value::to_json` and `Value::from_json`) for the app boundary in F2-06.
 The table of forms is at the top of `value.rs`.
+
+## History
+
+History is shared by all sessions, as Nushell's is by default (decision
+0006). A session starts with the history of every session so far (a new
+tab, and a tab that reconnects, after a restart too), then adds its own
+lines; Up and Down walk it, and `history` gives it. Lines that another
+open session runs meanwhile show up in the next session that starts. A
+tab that reconnects with its key also gets its own current folder back.
+
+The history keeps the newest 10,000 lines that fit in 1 MiB of text
+(`MAX_HISTORY`, `MAX_HISTORY_BYTES` in `crates/drsh/src/editor.rs`), in
+each session and in the store. Older lines are dropped (see "Retention" in
+[architecture.md](architecture.md)).
 
 ## Sessions and their cost
 

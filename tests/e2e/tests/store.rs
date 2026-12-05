@@ -98,14 +98,31 @@ fn a_restart_restores_home_apps_config_the_history_and_the_folder() -> Result<()
             "open /config/shell.toml | to json --raw",
             "{\"prompt\":{\"took\":false}}",
         )?;
-        // A new tab is a new session: it starts at home, with no history.
+        // A new tab is a new session: it starts at home, with the shared
+        // history of all sessions (as in Nushell): every line so far.
         let mut other = session(&dream)?;
         assert_ne!(other.session_key(WAIT)?, key, "{backend}");
-        ok(
-            &mut other,
-            HISTORY,
-            "[\"history | get command | to json --raw\"]",
-        )?;
+        let lines = [
+            "mkdir notes".to_owned(),
+            "\"first\" | save notes/a.txt".to_owned(),
+            "mkdir /apps/double".to_owned(),
+            format!("\"{DOUBLE}\" | save /apps/double/main.ts"),
+            "{prompt: {took: false}} | save --force /config/shell.toml".to_owned(),
+            "cd notes".to_owned(),
+            "history | length".to_owned(),
+            "(history).command.0".to_owned(),
+            "(history).command.5".to_owned(),
+            "pwd".to_owned(),
+            "cat a.txt".to_owned(),
+            "21 | double".to_owned(),
+            "open /config/shell.toml | to json --raw".to_owned(),
+            HISTORY.to_owned(),
+        ];
+        let json: Vec<String> = lines
+            .iter()
+            .map(|l| serde_json::Value::from(l.as_str()).to_string())
+            .collect();
+        ok(&mut other, HISTORY, &format!("[{}]", json.join(",")))?;
         ok(&mut other, "pwd", "/home")?;
     }
     Ok(())
@@ -479,6 +496,147 @@ fn a_kill_at_each_boundary_of_a_waiting_lines_commit_recovers() -> Result<(), Er
             ok(&mut term, "\"after\" | save after.txt", "")?;
             ok(&mut term, "cat after.txt", "after")?;
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn history_is_shared_and_a_reconnecting_tab_keeps_its_own_folder() -> Result<(), Error> {
+    for backend in BACKENDS {
+        let dream = start(backend, None)?;
+        let mut a = session(&dream)?;
+        let key = a.session_key(WAIT)?;
+        ok(&mut a, "mkdir notes", "")?;
+        ok(&mut a, "cd notes", "")?;
+        let mut b = session(&dream)?;
+        // B started after A's lines: it has them.
+        ok(&mut b, "(history).command.1", "cd notes")?;
+        ok(&mut b, "echo from-b", "from-b")?;
+        drop(a);
+        let dream = dream.restart()?;
+        // A's tab reconnects: its own folder, and the shared history with
+        // B's lines too. Up recalls the newest line of any session.
+        let mut a = resume(&dream, &key)?;
+        assert_eq!(a.session_key(WAIT)?, key, "{backend}");
+        a.send("\x1b[A")?;
+        a.expect("echo from-b", WAIT)?;
+        a.send("\x03")?;
+        a.expect("^C", WAIT)?;
+        ok(&mut a, "pwd", "/home/notes")?;
+        ok(
+            &mut a,
+            HISTORY,
+            "[\"mkdir notes\",\"cd notes\",\"(history).command.1\",\"echo from-b\",\"pwd\",\"history | get command | to json --raw\"]",
+        )?;
+    }
+    Ok(())
+}
+
+/// One row count of `dream.db`, read beside the running dream (WAL mode
+/// allows a reader).
+fn count(dream: &Dream, sql: &str) -> i64 {
+    let path = dream
+        .home()
+        .join("computers")
+        .join("default")
+        .join("dream.db");
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    db.query_row(sql, [], |r| r.get(0))
+        .unwrap_or_else(|e| panic!("{sql}: {e}"))
+}
+
+#[test]
+fn the_store_keeps_the_newest_10000_commits_and_history_lines() -> Result<(), Error> {
+    for backend in BACKENDS {
+        let dream = start(backend, None)?;
+        let mut term = session(&dream)?;
+        // 11,000 lines that each commit, 1,000 to a message (one transition).
+        for batch in 0..11 {
+            let lines: String = (0..1000)
+                .map(|i| format!("\"{}\" | save --force f.txt\r", batch * 1000 + i))
+                .collect();
+            term.send(&lines)?;
+            term.expect(
+                &format!("❯\x1b[0m \"{}\" | save --force f.txt", batch * 1000 + 999),
+                WAIT,
+            )?;
+        }
+        ok(&mut term, "cat f.txt", "10999")?;
+        // The boot made commit 1; the lines made 2 to 11,001. Crossing
+        // 11,000 pruned the store: the newest 10,000 commits stay.
+        assert_eq!(
+            count(&dream, "SELECT COUNT(*) FROM commits"),
+            10_000,
+            "{backend}"
+        );
+        assert_eq!(
+            count(&dream, "SELECT MIN(seq) FROM commits"),
+            1_002,
+            "{backend}"
+        );
+        assert_eq!(
+            count(&dream, "SELECT COUNT(*) FROM commit_paths WHERE seq < 1002"),
+            0,
+            "{backend}"
+        );
+        // The history keeps its newest 10,000 lines, in the session too:
+        // 11,003 with `cat` and these two, so the oldest is line 1,003.
+        ok(&mut term, "history | length", "10000")?;
+        ok(
+            &mut term,
+            "(history).command.0",
+            "\"1003\" | save --force f.txt",
+        )?;
+        let dream = dream.restart()?;
+        assert!(
+            count(&dream, "SELECT COUNT(*) FROM lines") <= 10_000,
+            "{backend}"
+        );
+        let mut term = session(&dream)?;
+        // A new session loads the newest 10,000 of the shared history:
+        // `cat` and the two lines after it came last, then this session's.
+        ok(&mut term, "history | length", "10000")?;
+        ok(&mut term, "(history).command.9995", "cat f.txt")?;
+        // The computer works on, and the concurrency rule still holds.
+        ok(&mut term, "cat f.txt", "10999")?;
+        let mut other = session(&dream)?;
+        start_waiting(&mut term, "\"t\" | save --force f.txt | sleep 2sec")?;
+        ok(&mut other, "\"other\" | save --force f.txt", "")?;
+        term.expect(CHANGED, WAIT)?;
+        ok(&mut term, "cat f.txt", "other")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_history_keeps_its_newest_lines_within_1_mib() -> Result<(), Error> {
+    for backend in BACKENDS {
+        let dream = start(backend, None)?;
+        let mut term = session(&dream)?;
+        // 20 lines of 60,022 bytes: only the newest 17 (03 to 19) fit in
+        // 1 MiB, with the short lines after them.
+        for i in 0..20 {
+            let line = format!("echo \"{i:02}{}\" | str length", "x".repeat(60_000));
+            ok(&mut term, &line, "60002")?;
+        }
+        ok(&mut term, "history | length", "18")?;
+        ok(
+            &mut term,
+            "(history).command.0 | str starts-with \"echo \\\"03\"",
+            "true",
+        )?;
+        let dream = dream.restart()?;
+        let mut term = session(&dream)?;
+        // The store kept the same: 17 long lines and the 2 short ones, and
+        // this session adds its own.
+        ok(&mut term, "history | length", "20")?;
+        ok(
+            &mut term,
+            "(history).command.0 | str starts-with \"echo \\\"03\"",
+            "true",
+        )?;
     }
     Ok(())
 }

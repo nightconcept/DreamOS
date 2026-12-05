@@ -439,6 +439,7 @@ version = "0.1.0"
 dependencies = [
  "drsh",
  "libc",
+ "rusqlite",
  "serde_json",
  "tempfile",
  "tungstenite 0.30.0",

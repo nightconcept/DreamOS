@@ -145,8 +145,9 @@ target/              every build and test output (gitignored)
     `{"resize":{"cols":120,"rows":40}}`. The server's first message is a
     binary JSON `{"session":"<key>"}` (32 hex digits). The page keeps the key
     in `sessionStorage` (one for each tab) and reconnects with
-    `/ws/terminal?session=<key>`: the session goes on with its saved
-    history and current folder, but no variables. An unknown key, or one
+    `/ws/terminal?session=<key>`: the session goes on in its saved
+    current folder, with the shared history of all sessions (drsh.md,
+    "History"), but no variables. An unknown key, or one
     that an open socket uses (a duplicated tab), gets a new session and key.
     Each socket is one session: it starts
     with `Input::Start` (client `browser`), then each message is
@@ -199,9 +200,26 @@ target/              every build and test output (gitignored)
     (and `fullfsync` on macOS), `busy_timeout` 5 s. Its schema is
     versioned (`schema_migrations`); version 1 has the journal (`inputs`,
     `commits`, `commit_paths`), a flat `files` table, `sessions`,
-    `history` and `meta` (the last login). Decision 0001's tree nodes and
+    `history` and `meta` (the last login). Version 2 replaces `history`
+    with `lines`, one shared history in the order lines ran (its rows are
+    copied over), and adds `sessions.used_ms` and an index on
+    `commits.input`. Decision 0001's tree nodes and
     revision records come later as new tables and new columns of
-    `commits`, with no change to a version 1 table. `DREAM_STORE` picks
+    `commits`, with no change to the `commits` table's columns.
+    **Retention** (PRD D-05, decision 0001 point 4), applied by
+    `Store::prune` at boot and after each transition that takes the input
+    id or the commit sequence past a multiple of 1,000: the store keeps
+    the current state whole (the files, the last login); the newest
+    10,000 commit records and their paths (more than the 4,096 paths a
+    waiting line checks, so a line whose commits were dropped fails as
+    before and no conflict is hidden); the newest 10,000 completed inputs,
+    every input a kept commit points to, and every `interrupted` input (a
+    crash reference, never dropped); the newest 10,000 history lines that
+    fit in 1 MiB (what a session loads); and the 1,000 sessions used last
+    (an older tab that reconnects starts a new session). Recovery needs
+    only the files, the newest commit and the unfinished inputs, so it is
+    never affected. When revisions arrive (0001), their own retention
+    replaces the commit rule; until then no revision exists to keep. `DREAM_STORE` picks
     the backend (`sqlite`, the default; another name is a one-line error),
     so the conformance suite (`tests/e2e/tests/store.rs`) runs against each.
     A commit of a simple line takes about 10 ms p50 and 11 ms p95 on the
@@ -252,9 +270,10 @@ target/              every build and test output (gitignored)
   form of `Value`, `open` and `save`), both with `preserve_order`. No
   tokio, rusqlite, `std::fs` or `std::net`. It builds for
   `wasm32-unknown-unknown` (`just wasm-check`, run in CI on Linux).
-  - `Drsh::init() -> State`, `Drsh::resume(history, cwd) -> State` (a
-    saved session; `State::history()` and `State::cwd()` give what the host
-    saves), and
+  - `Drsh::init() -> State`, `Drsh::with_history(history) -> State` (a
+    new session with the shared history), `Drsh::resume(history, cwd) ->
+    State` (a saved session; `State::history()`, `State::history_count()`
+    and `State::cwd()` give what the host saves), and
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
     `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
     terminal) or `Timer`. `Host` is the `sys` primitives: `now`, `term_size`,

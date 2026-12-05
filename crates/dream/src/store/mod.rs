@@ -15,6 +15,10 @@
 //!   one it ran at changed a path it used. The check reads the journal
 //!   inside the writer's transaction, so nothing can commit in between.
 //!
+//! - [`Store::history`] gives the shared history of all sessions, and
+//!   [`Store::prune`] drops what the retention policy no longer keeps
+//!   ([`Retention`], decision 0001 point 4, PRD D-05).
+//!
 //! The rules (paths, limits, what counts as a conflict) stay in `fs.rs`:
 //! the store keeps what it is given. That keeps it a narrow seam that the
 //! DreamKernel can call through host calls later (decision 0007).
@@ -69,8 +73,8 @@ pub struct Commit {
 pub struct SessionWrite {
     pub key: String,
     pub cwd: String,
-    /// The history lines from index `from` on, to append.
-    pub from: usize,
+    /// The lines the session ran, oldest first, to append to the shared
+    /// history.
     pub lines: Vec<String>,
 }
 
@@ -121,11 +125,29 @@ pub struct Saved {
     pub last_login: Option<Login>,
 }
 
-/// A saved session: what a reconnecting tab gets back.
+/// A saved session: what a reconnecting tab gets back (with the shared
+/// history, from [`Store::history`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedSession {
     pub cwd: String,
-    pub history: Vec<String>,
+}
+
+/// What the store keeps of its past (a retention policy, PRD D-05). The
+/// current state (the files, the last login) is always kept whole, and so
+/// is every input the journal marked `interrupted` (a crash reference).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retention {
+    /// The newest commit records (and the paths they changed) to keep.
+    pub commits: u64,
+    /// The newest completed inputs to keep. An input that a kept commit
+    /// points to is kept too.
+    pub inputs: u64,
+    /// The newest lines of the shared history to keep, and their most
+    /// bytes of text.
+    pub lines: usize,
+    pub line_bytes: usize,
+    /// The saved sessions to keep, the last used first.
+    pub sessions: usize,
 }
 
 /// The paths the commits after some `seq` changed, oldest first.
@@ -155,6 +177,12 @@ pub trait Store: Send {
     fn load(&mut self) -> Result<Saved, StoreError>;
     /// The saved session with this key, if there is one.
     fn session(&mut self, key: &str) -> Result<Option<SavedSession>, StoreError>;
+    /// The shared history of all sessions, oldest first: the newest
+    /// `max_lines` lines that fit in `max_bytes`.
+    fn history(&mut self, max_lines: usize, max_bytes: usize) -> Result<Vec<String>, StoreError>;
+    /// Drop what `keep` does not keep, as one transaction, outside any
+    /// other. The current state never changes.
+    fn prune(&mut self, keep: &Retention) -> Result<(), StoreError>;
     /// Append an accepted input to the journal, durably, before it runs.
     /// Gives its id: its place in the order of inputs.
     fn accept(&mut self, input: &Accepted<'_>) -> Result<u64, StoreError>;

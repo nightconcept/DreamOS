@@ -220,12 +220,13 @@ fn history_gives_the_sessions_lines_as_a_table() -> Result<(), Error> {
         ),
     )?;
     ok(&mut term, "(history).command.1", "echo b")?;
-    // Another session has its own history.
+    // Another session starts with the shared history of all sessions, as
+    // in Nushell, then adds its own lines.
     let mut other = session(&dream)?;
     ok(
         &mut other,
         "[(history).command] | to text",
-        "[\"[(history).command] | to text\"]",
+        "[\"echo a\", \"echo b\", \"history\", \"(history).command.1\", \"[(history).command] | to text\"]",
     )?;
     fails(
         &mut term,

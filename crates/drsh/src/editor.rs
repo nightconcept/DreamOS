@@ -179,10 +179,21 @@ impl Editor {
     }
 }
 
-/// The lines run in this session, for Up and Down.
+/// The most lines a history keeps: the newest ones.
+pub const MAX_HISTORY: usize = 10_000;
+/// The most bytes of text a history keeps: the newest lines.
+pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+
+/// The history of a session, for Up and Down: the shared history it
+/// started with, then its own lines. It keeps the newest [`MAX_HISTORY`]
+/// lines that fit in [`MAX_HISTORY_BYTES`].
 #[derive(Clone, Debug, Default)]
 pub struct History {
     lines: Vec<String>,
+    /// The bytes of `lines`.
+    bytes: usize,
+    /// How many lines were ever added, the dropped ones too.
+    count: u64,
     /// The entry shown now, or `None` for the line being typed.
     pos: Option<usize>,
     /// The line being typed, kept while Up and Down walk the history.
@@ -190,12 +201,34 @@ pub struct History {
 }
 
 impl History {
-    /// A history that holds `lines`, oldest first (a resumed session).
+    /// A history that holds `lines`, oldest first (the shared history).
     pub fn from_lines(lines: Vec<String>) -> History {
-        History {
+        let mut history = History {
+            bytes: lines.iter().map(String::len).sum(),
+            count: lines.len() as u64,
             lines,
             ..History::default()
+        };
+        history.trim();
+        history
+    }
+
+    /// How many lines were ever added (dropped ones too): the lines after
+    /// the first `n` of them are the newest `count() - n`.
+    pub fn count(&self) -> u64 {
+        self.count
+    }
+
+    /// Drop the oldest lines past the limits.
+    fn trim(&mut self) {
+        let mut cut = 0;
+        while self.lines.len() - cut > MAX_HISTORY
+            || (self.bytes > MAX_HISTORY_BYTES && cut < self.lines.len())
+        {
+            self.bytes -= self.lines[cut].len();
+            cut += 1;
         }
+        self.lines.drain(..cut);
     }
 
     /// The run lines, oldest first.
@@ -207,6 +240,9 @@ impl History {
     pub fn push(&mut self, line: &str) {
         if !line.trim().is_empty() && self.lines.last().map(String::as_str) != Some(line) {
             self.lines.push(line.to_owned());
+            self.bytes += line.len();
+            self.count += 1;
+            self.trim();
         }
         self.reset();
     }

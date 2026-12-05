@@ -23,18 +23,26 @@
 //!   new columns of `commits` (a root hash and a parent), which a migration
 //!   adds without changing any table of version 1: `commits` is already one
 //!   record for each commit, in order.
+//! - **Version 2** makes the history one shared history of all sessions
+//!   (Nushell's default, decision 0006): `lines`, in the order they ran,
+//!   replaces the per-session `history` (its rows are copied over, session
+//!   by session). `sessions` gets `used_ms`, for retention, and `commits`
+//!   an index on `input`.
+//! - **Retention** ([`Store::prune`]): see "Retention" in
+//!   `docs/repo/architecture.md`.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
 use drsh::{Client, FsKind, Login, Time};
 
 use super::{
-    Accepted, Changed, FileChange, Recent, Saved, SavedSession, Store, StoreError, Transition,
+    Accepted, Changed, FileChange, Recent, Retention, Saved, SavedSession, Store, StoreError,
+    Transition,
 };
 use crate::fault::{self, Point};
 
 /// The migrations, in order. Each runs once, in its own transaction.
-const MIGRATIONS: [(i64, &str); 1] = [(1, SCHEMA_1)];
+const MIGRATIONS: [(i64, &str); 2] = [(1, SCHEMA_1), (2, SCHEMA_2)];
 
 const SCHEMA_1: &str = "
 -- The ordered journal of inputs: each one is appended before it runs.
@@ -82,6 +90,21 @@ CREATE TABLE meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 ) WITHOUT ROWID;
+";
+
+const SCHEMA_2: &str = "
+-- The shared history of all sessions, in the order the lines ran.
+CREATE TABLE lines (
+    id      INTEGER PRIMARY KEY,
+    session TEXT NOT NULL,        -- the session that ran it
+    line    TEXT NOT NULL
+);
+INSERT INTO lines (session, line) SELECT session, line FROM history ORDER BY session, n;
+DROP TABLE history;
+-- When a session last saved, for retention.
+ALTER TABLE sessions ADD COLUMN used_ms INTEGER NOT NULL DEFAULT 0;
+UPDATE sessions SET used_ms = created_ms;
+CREATE INDEX commits_input ON commits(input);
 ";
 
 /// One SQLite database for one computer.
@@ -248,19 +271,18 @@ impl Sqlite {
         if let Some(s) = &t.session {
             self.db
                 .execute(
-                    "INSERT INTO sessions (key, cwd, created_ms) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (key) DO UPDATE SET cwd = excluded.cwd",
+                    "INSERT INTO sessions (key, cwd, created_ms, used_ms) VALUES (?1, ?2, ?3, ?3)
+                     ON CONFLICT (key) DO UPDATE SET cwd = excluded.cwd, used_ms = excluded.used_ms",
                     params![s.key, s.cwd, at],
                 )
                 .map_err(err("session"))?;
             let mut insert = self
                 .db
-                .prepare_cached("INSERT INTO history (session, n, line) VALUES (?1, ?2, ?3)")
+                .prepare_cached("INSERT INTO lines (session, line) VALUES (?1, ?2)")
                 .map_err(err("history"))?;
-            for (i, line) in s.lines.iter().enumerate() {
-                let n = u64::try_from(s.from + i).unwrap_or(u64::MAX);
+            for line in &s.lines {
                 insert
-                    .execute(params![s.key, int(n), line])
+                    .execute(params![s.key, line])
                     .map_err(err("history"))?;
             }
         }
@@ -371,18 +393,86 @@ impl Store for Sqlite {
             })
             .optional()
             .map_err(err("load the session"))?;
-        let Some(cwd) = cwd else {
-            return Ok(None);
-        };
+        Ok(cwd.map(|cwd| SavedSession { cwd }))
+    }
+
+    fn history(&mut self, max_lines: usize, max_bytes: usize) -> Result<Vec<String>, StoreError> {
         let mut stmt = self
             .db
-            .prepare_cached("SELECT line FROM history WHERE session = ?1 ORDER BY n")
+            .prepare_cached("SELECT line FROM lines ORDER BY id DESC LIMIT ?1")
             .map_err(err("load the history"))?;
-        let history = stmt
-            .query_map([key], |r| r.get(0))
-            .and_then(Iterator::collect::<Result<Vec<String>, _>>)
+        let limit = int(u64::try_from(max_lines).unwrap_or(u64::MAX));
+        let rows = stmt
+            .query_map([limit], |r| r.get::<_, String>(0))
             .map_err(err("load the history"))?;
-        Ok(Some(SavedSession { cwd, history }))
+        let mut lines = Vec::new();
+        let mut bytes = 0usize;
+        for line in rows {
+            let line = line.map_err(err("load the history"))?;
+            bytes = bytes.saturating_add(line.len());
+            if bytes > max_bytes {
+                break;
+            }
+            lines.push(line);
+        }
+        lines.reverse();
+        Ok(lines)
+    }
+
+    fn prune(&mut self, keep: &Retention) -> Result<(), StoreError> {
+        if self.in_tx {
+            return Err(StoreError("prune: a transaction is open".to_owned()));
+        }
+        let tx = self.db.transaction().map_err(err("prune"))?;
+        let max_seq: i64 = tx
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| {
+                r.get(0)
+            })
+            .map_err(err("prune"))?;
+        let cut = max_seq.saturating_sub(int(keep.commits));
+        tx.execute("DELETE FROM commit_paths WHERE seq <= ?1", [cut])
+            .map_err(err("prune the journal"))?;
+        tx.execute("DELETE FROM commits WHERE seq <= ?1", [cut])
+            .map_err(err("prune the journal"))?;
+        let max_input: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM inputs", [], |r| r.get(0))
+            .map_err(err("prune"))?;
+        // An interrupted input is a crash reference: never dropped.
+        tx.execute(
+            "DELETE FROM inputs WHERE id <= ?1 AND status = 'done'
+             AND NOT EXISTS (SELECT 1 FROM commits WHERE commits.input = inputs.id)",
+            [max_input.saturating_sub(int(keep.inputs))],
+        )
+        .map_err(err("prune the journal"))?;
+        let max_line: i64 = tx
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM lines", [], |r| r.get(0))
+            .map_err(err("prune"))?;
+        let lines = int(u64::try_from(keep.lines).unwrap_or(u64::MAX));
+        tx.execute(
+            "DELETE FROM lines WHERE id <= ?1",
+            [max_line.saturating_sub(lines)],
+        )
+        .map_err(err("prune the history"))?;
+        // The newest lines whose bytes, summed from the newest, fit.
+        let bytes = int(u64::try_from(keep.line_bytes).unwrap_or(u64::MAX));
+        tx.execute(
+            "DELETE FROM lines WHERE id < (
+                 SELECT MIN(id) FROM (
+                     SELECT id, SUM(length(CAST(line AS BLOB))) OVER (ORDER BY id DESC) AS total
+                     FROM lines
+                 ) WHERE total <= ?1
+             )",
+            [bytes],
+        )
+        .map_err(err("prune the history"))?;
+        let sessions = int(u64::try_from(keep.sessions).unwrap_or(u64::MAX));
+        tx.execute(
+            "DELETE FROM sessions WHERE key NOT IN
+                 (SELECT key FROM sessions ORDER BY used_ms DESC, created_ms DESC LIMIT ?1)",
+            [sessions],
+        )
+        .map_err(err("prune the sessions"))?;
+        tx.commit().map_err(err("prune"))
     }
 
     fn accept(&mut self, input: &Accepted<'_>) -> Result<u64, StoreError> {

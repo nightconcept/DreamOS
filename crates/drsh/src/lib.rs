@@ -44,6 +44,7 @@ pub use app::{
 };
 use config::ShellConfig;
 use editor::{Editor, History};
+pub use editor::{MAX_HISTORY, MAX_HISTORY_BYTES};
 use keys::Key;
 use theme::Role;
 pub use value::Value;
@@ -339,9 +340,18 @@ impl Drsh {
         }
     }
 
-    /// A session that goes on from a saved one: its history (oldest first)
-    /// and its current folder. Session variables are not saved, as in
-    /// Nushell, so it starts with none.
+    /// A new session, at home, with the shared history of all sessions
+    /// (oldest first), as a new Nushell starts with its history file.
+    pub fn with_history(history: Vec<String>) -> State {
+        State {
+            history: History::from_lines(history),
+            ..Drsh::init()
+        }
+    }
+
+    /// A session that goes on from a saved one: the shared history (oldest
+    /// first) and its current folder. Session variables are not saved, as
+    /// in Nushell, so it starts with none.
     pub fn resume(history: Vec<String>, cwd: String) -> State {
         State {
             history: History::from_lines(history),
@@ -387,9 +397,16 @@ impl Out {
 }
 
 impl State {
-    /// The lines run in this session, oldest first: what the host saves.
+    /// The session's history, oldest first: the shared history it started
+    /// with, then its own lines (see [`State::history_count`]).
     pub fn history(&self) -> &[String] {
         self.history.lines()
+    }
+
+    /// How many lines the history ever had, dropped ones too. The host
+    /// saves the newest `history_count() - n` lines after it saved at `n`.
+    pub fn history_count(&self) -> u64 {
+        self.history.count()
     }
 
     /// The current folder in Dream's filesystem: what the host saves.
