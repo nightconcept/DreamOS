@@ -18,7 +18,9 @@ dream:/home $ big | select name size                                    # mix bo
 - **Predicates and blocks** (`where`, `each`, `sort-by`, `{ ... }`) are
   TypeScript expressions. A free identifier that is not a known global means a
   column of the current row (`size` becomes `it.size`), as in Nushell. `it` is
-  always the current row.
+  always the current row. If a session variable has the same name as a
+  column, the variable wins (accepted trade-off, as in Nushell). Use `it.size`
+  to force the column.
 - **Unit literals:** `1kb`, `3mb`, `5sec` and `2min` become plain numbers with a
   unit tag.
 - **TypeScript lines:** a line that starts with `const`, `let`, `function`,
@@ -39,7 +41,20 @@ dream:/home $ big | select name size                                    # mix bo
 - Each command is `export function name(...)`, with a doc comment that is also
   its `help` text.
 - Tools in `/apps/<name>/main.ts` load the same way and get the same prelude.
-  To drsh they are the same kind of thing as stdlib commands.
+
+### The stdlib is sealed
+
+The coreutils are a fixed reference. Nobody can edit, extend or replace them:
+not users, not agents, and not tools.
+
+- `/sys/drsh/` is read-only. The source ships in the binary and changes only
+  with a Dream release.
+- The prelude exports are frozen (`Object.freeze`). Code cannot patch or wrap
+  them at runtime.
+- No tool, function or session variable may take a stdlib name. Writing
+  `/apps/ls/` or `const ls = ...` fails with an error that suggests a new name.
+- To get different behavior, build a new tool under a new name, as `exa`
+  replaces `ls`. A new tool may call stdlib commands.
 
 ## Host primitives
 

@@ -100,7 +100,8 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - TypeScript lines work (`const x = 1 + 2`, then `x`). Session variables persist as `Value`s between lines.
   - A `Value` type (nothing, bool, int, float, string, filesize, duration, datetime, list, record, table) crosses the Rust and JS boundary losslessly.
   - A runaway loop is stopped with a clear error, and the session keeps working.
-  - e2e tests cover a TypeScript line, persistence of variables, the loop limit, and calling a stdlib function from TypeScript.
+  - The stdlib is sealed, as `docs/repo/drsh.md` describes: the prelude exports are frozen, and a declaration that takes a stdlib name (`const ls = 1`) fails with an error that suggests another name.
+  - e2e tests cover a TypeScript line, persistence of variables, the loop limit, calling a stdlib function from TypeScript, and attempts to shadow or patch a stdlib command.
 
 ### F2-03 · Command syntax and the rewrite
 - status: todo
@@ -210,7 +211,8 @@ tools need no separate runtime.
   - An edit to `main.ts` takes effect on the next call, with no restart.
   - `help <tool>` and `which <tool>` show the description, the params and the source path.
   - A syntax error points at the line in `main.ts`, in drsh's error style.
-  - e2e tests cover a tool in a pipeline, args and flags, hot reload, and an error report.
+  - A tool that takes a stdlib name (`/apps/ls/`) does not load. `apps` and `help` show why. A tool may call stdlib commands.
+  - e2e tests cover a tool in a pipeline, args and flags, hot reload, an error report, and a rejected `/apps/ls` next to a working `/apps/exa` that calls `ls`.
 
 ### F5-02 · Build tools from inside Dream
 - status: todo
@@ -224,18 +226,58 @@ tools need no separate runtime.
   - Dogfood e2e test: an MCP client (scripted, with no LLM) writes `/apps/wordcount/main.ts`, then runs `open /home/notes.txt | wordcount` and gets a table of word counts.
   - From this item on, new userland tools are built inside Dream through MCP, not in Rust. This note is added to `docs/repo/agent-rules.md`.
 
-## F6 · Polish and release
+## F6 · Apps and surfaces
 
-### F6-01 · UX pass from Danny's feedback
-- status: blocked
+This feature covers the PRD's Process interface (§5) and its declarative surface
+protocol (§12). An app is a TypeScript actor with its own state and a view. Its
+UI is data, and the trusted browser renderer draws it. Apps can never inject
+HTML or JS.
+
+### F6-01 · App contract (Process interface)
+- status: todo
 - deps: F5-02
+- model: opus
+- done when:
+  - `/apps/<name>/main.ts` can export `default app({ name, init(), update(state, msg), view(state) })`. The types follow PRD §5, and they appear in `/sys/apps.d.ts`.
+  - The state is a serializable `Value`. drsh validates it after every `update`, and it persists through the journal like everything else. A restart restores it.
+  - Each `update` runs in a fresh QuickJS context, under the sandbox and limits of a stdlib command. A throwing `update` leaves the old state unchanged, shows the error, and the app keeps running.
+  - `run <app>` starts an app. `ps` lists running apps. `kill <app>` stops one, and its state stays.
+  - Agents can send messages through RPC (`app.send {app, msg}`) and read state (`app.state {app}`). Both are also MCP tools.
+  - An edit to `main.ts` takes effect at the next message, and the state is kept (hot reload, PRD §10 in its simplest form).
+  - e2e tests cover the lifecycle, a persisted state across a restart, a throwing update, hot reload, and RPC send and state.
+
+### F6-02 · Surface protocol and renderer
+- status: todo
+- deps: F6-01
+- model: opus
+- done when:
+  - `view(state)` returns a surface tree made of these primitives: `text`, `button`, `input`, `list`, `table`, `row`, `column` and `panel`. Each node has a stable id, and the schema is versioned (`surface/1`) and documented in `docs/repo/surfaces.md`.
+  - drsh validates every tree. An unknown node, a bad prop, or raw HTML in it is rejected with an error. No surface path can inject HTML or JS.
+  - The page shows a running app's surface in a pane beside the terminal. Several apps show as tabs. The renderer sends only the changed nodes. It uses the font stack and the terminal theme, and it handles focus and keyboard access.
+  - UI events (a click, an input change, a submit) become typed messages to `update`. They are recorded like any other input.
+  - Commands can return a surface too: `ls | table --interactive` opens a sortable table pane.
+  - Browser e2e tests (with screenshots) cover rendering each primitive, a click that changes state, an input submit, tabs with two apps, and a rejected bad tree.
+
+### F6-03 · PRD first demo: an agent builds a counter app
+- status: todo
+- deps: F6-02
+- model: opus
+- done when:
+  - Scripted e2e (an MCP client, with no LLM): write `/apps/counter/main.ts` (an app with + and − buttons), run it, click + in the browser three times and see `3`, change the source live to step by 2 and see the state kept, kill and restart `dream`, and see the counter come back with its state.
+  - `help agents` walks through this flow as a tutorial.
+
+## F7 · Polish and release
+
+### F7-01 · UX pass from Danny's feedback
+- status: blocked
+- deps: F6-03
 - model: opus
 - done when:
   - Danny fills this in from the screenshots.
 
-### F6-02 · Release v0.1.0
+### F7-02 · Release v0.1.0
 - status: blocked
-- deps: F6-01
+- deps: F7-01
 - model: sonnet
 - done when:
   - The README's quick start is checked by hand on macOS, and has a screenshot.
@@ -243,7 +285,6 @@ tools need no separate runtime.
 
 ## Later (after the MVP)
 
-- Make the stdlib editable from inside Dream (a staged edit, a check, then activation), so agents can improve the coreutils in place
 - An in-Dream editor, and a Dream-side TypeScript checker
 - A dev container for the loop (colima, `docker/`)
 - PRD M0: tools in WASM on Wasmtime, actors with state, ports and effects

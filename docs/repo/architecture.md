@@ -29,6 +29,13 @@ Dream's own filesystem, processes and clock, provided by the dream crate
   QuickJS context with no ambient I/O. Effects such as writing a file happen through shell commands (`save`).
   Agents build tools inside Dream through MCP. This is how Dream dogfoods
   itself.
+- **The coreutils are sealed.** `drsh-stdlib.ts` ships in the binary, is
+  read-only at `/sys/drsh/`, and cannot be edited, extended or shadowed. New
+  behavior comes from new tools with new names (`exa`, not a changed `ls`).
+- **Apps** (`app({ init, update, view })`, PRD §5) keep state that persists.
+  `view` returns a surface tree (`surface/1`, PRD §12). The browser renderer
+  draws it in a pane beside the terminal, and UI events come back as
+  messages. Apps never send HTML or JS.
 
 Each transition commits to SQLite before its output is sent. This mirrors the
 PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
