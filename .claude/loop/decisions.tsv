@@ -1,3 +1,4 @@
 time	item	decision	reason	evidence
 2026-12-05 15:14	F3-03c	fix the wall-clock 10 s budget row instead of proposing it past the MVP	VISION: predictable first; reviewer showed a clock jump can fail a line	reviews/F3-03c-r1.md
 2026-12-05 15:14	F3-03d	take the kill-queue row from F3-03c into F3-03d	the fix lives in session.rs; F3-03d had not started	runs.md
+2026-12-05 15:18	F3-03d	keep $DREAM_HOME/port file and [::1] banner without asking Danny	decision 0006: daemon port files and bracketed IPv6 URLs are the conventional forms	F3-03d implementer report
