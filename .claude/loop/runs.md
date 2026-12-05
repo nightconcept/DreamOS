@@ -96,3 +96,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 23:13 | F2-02 | implementer | opus | item/F2-02 | started (pipeline language)
 - 2026-12-05 23:29 | F2-02 | implementer | opus | item/F2-02 | done 85de138
 - 2026-12-05 23:29 | F2-02 | reviewer | opus | item/F2-02 | started r1
+- 2026-12-05 23:39 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r1 (operator-chain depth, rem overflow, key-length memory, int ==)
+- 2026-12-05 23:39 | F2-02 | fixer | sonnet | item/F2-02 | started r1

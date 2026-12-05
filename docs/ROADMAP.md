@@ -166,7 +166,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Build info follows "Build info" in `docs/repo/drsh.md`. The greeting, the `dream up` banner and `dream --version` all show the same string: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build, or `0.1.0` for a build from a release tag. e2e tests cover each place. The `dream --version` test changes because Danny changed the spec.
 
 ### F2-02 · Pipeline language: parser and evaluator
-- status: reviewing
+- status: fixing
 - deps: F2-01
 - model: opus
 - done when:
