@@ -982,8 +982,20 @@ impl Eval<'_> {
         c.arity(1, None)?;
         // Each command, and the path of an app's main.ts.
         let mut found = Vec::new();
+        let mut words = Vec::with_capacity(c.args.len());
         for arg in c.args {
-            let word = self.text_arg(arg, "a command name")?;
+            words.push((self.text_arg(arg, "a command name")?, arg));
+        }
+        let mut words = words.into_iter().peekable();
+        while let Some((mut word, arg)) = words.next() {
+            // A subcommand's two words: `which ls date now`.
+            if let Some((next, _)) = words.peek()
+                && builtins::get(&word).is_none()
+                && builtins::get(&format!("{word} {next}")).is_some()
+            {
+                word = format!("{word} {next}");
+                words.next();
+            }
             if builtins::get(&word).is_some() || !builtins::subcommands(&word).is_empty() {
                 found.push((word, None, "builtin"));
                 continue;

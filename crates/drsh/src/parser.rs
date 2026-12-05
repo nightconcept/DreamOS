@@ -249,22 +249,33 @@ fn describe(tok: &Tok) -> String {
     }
 }
 
-/// The number of single-character edits from `a` to `b`.
+/// The number of single-character edits from `a` to `b`: an insert, a
+/// delete, a change, or a swap of two neighbors (`mkdri` is one edit from
+/// `mkdir`). This is the Damerau distance without overlapping edits.
 fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, ca) in a.chars().enumerate() {
-        let mut prev = row[0];
-        row[0] = i + 1;
-        for (j, &cb) in b.iter().enumerate() {
-            let next = (prev + usize::from(ca != cb))
-                .min(row[j] + 1)
-                .min(row[j + 1] + 1);
-            prev = row[j + 1];
-            row[j + 1] = next;
+    // d[i][j]: the distance from the first i chars of a to the first j of b.
+    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+    for (i, row) in d.iter_mut().enumerate() {
+        row[0] = i;
+    }
+    for (j, cell) in d[0].iter_mut().enumerate() {
+        *cell = j;
+    }
+    for i in 1..=a.len() {
+        for j in 1..=b.len() {
+            let change = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (d[i - 1][j - 1] + change)
+                .min(d[i - 1][j] + 1)
+                .min(d[i][j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(d[i - 2][j - 2] + 1);
+            }
+            d[i][j] = best;
         }
     }
-    row[b.len()]
+    d[a.len()][b.len()]
 }
 
 /// The builtin closest to a mistyped name, if one is close.
@@ -447,6 +458,13 @@ impl Parser<'_> {
             "each" => self.each(at),
             other if builtins::first_words().any(|w| w == other) => self.builtin(other, at),
             other if self.apps.iter().any(|a| a == other) => self.app(other),
+            other if looks_like_number(other) => Err(Error::new(
+                name::BAD_NUMBER,
+                format!("`{}` is not a number", shown(other)),
+            )
+            .label("not a number")
+            .help("a number is like `1`, `-2`, `1.5`, `.5` or `1e3`; a unit literal like `1kb` or `5sec`")
+            .at(at)),
             other => {
                 let error = Error::new(
                     name::UNKNOWN_COMMAND,
@@ -507,6 +525,7 @@ impl Parser<'_> {
         let mut block = None;
         let mut height = 0;
         while !self.at_element_end() {
+            self.no_short_flag(spec.name, &flag_names)?;
             if let Some(flag) = self.flag(spec.name, &flag_names)? {
                 set.push(flag);
                 continue;
@@ -586,6 +605,7 @@ impl Parser<'_> {
         let mut block = None;
         let mut height = 0;
         while !self.at_element_end() {
+            self.no_short_flag("each", &["keep-empty"])?;
             if let Some(flag) = self.flag("each", &["keep-empty"])? {
                 keep_empty |= flag == "keep-empty";
             } else if matches!(self.peek(), Some(Tok::LBrace)) && block.is_none() {
@@ -628,6 +648,51 @@ impl Parser<'_> {
         let name = name.to_owned();
         self.pos += 1;
         Ok(Some(name))
+    }
+
+    /// A bare word like `-r` or `-rf` is a POSIX short flag, and drsh's
+    /// flags are long: fail with a hint toward the long flags, such as
+    /// `--recursive`. (Quote it, `"-r"`, to pass the text.)
+    fn no_short_flag(&self, cmd: &str, flags: &[&str]) -> Result<(), Error> {
+        let Some(letters) = self
+            .peek_word()
+            .and_then(|w| w.strip_prefix('-'))
+            .filter(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphabetic()))
+        else {
+            return Ok(());
+        };
+        // Each letter names the one long flag that starts with it.
+        let long: Option<Vec<String>> = letters
+            .chars()
+            .map(|c| {
+                let mut found = flags.iter().filter(|f| f.starts_with(c));
+                match (found.next(), found.next()) {
+                    (Some(f), None) => Some(format!("--{f}")),
+                    _ => None,
+                }
+            })
+            .collect();
+        let error = Error::new(
+            name::BAD_FLAG,
+            format!("`{cmd}` has no flag `-{}`", shown(letters)),
+        )
+        .at(self.here());
+        Err(match long {
+            Some(long) => error
+                .label(format!("did you mean `{}`?", long.join(" ")))
+                .help("drsh flags are long, as in Nushell's long form: write the whole name after `--`"),
+            None if flags.is_empty() => error
+                .label("unknown flag")
+                .help(format!("`{cmd}` has no flags; quote text that starts with `-`, like \"-{}\"", shown(letters))),
+            None => error.label("unknown flag").help(format!(
+                "drsh flags are long: {}",
+                flags
+                    .iter()
+                    .map(|f| format!("`--{f}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+        })
     }
 
     /// Positional arguments and flags, up to the end of the element.
@@ -729,8 +794,9 @@ impl Parser<'_> {
         let mut values: Vec<(Expr, usize)> = Vec::new();
         // `None` is a prefix `not`, with the span of the word.
         let mut ops: Vec<(Option<Op>, Span)> = Vec::new();
-        // In a row condition, the value right after a comparison reads bare
-        // words as strings, as in Nushell: `where type == dir`.
+        // In a row condition, the right side of a comparison, up to the next
+        // `and` or `or`, reads bare words as strings, as in Nushell:
+        // `where type == dir`, `where name == a + b`.
         let mut right = false;
         loop {
             // A value, after any number of `not`.
@@ -743,7 +809,11 @@ impl Parser<'_> {
             let Some(op) = self.peek_word().and_then(Op::from_word) else {
                 break;
             };
-            right = op.is_comparison();
+            if op.is_comparison() {
+                right = true;
+            } else if matches!(op, Op::And | Op::Or) {
+                right = false;
+            }
             while let Some(&(top, at)) = ops.last() {
                 if precedence(top) < precedence(Some(op)) {
                     break;
@@ -843,7 +913,12 @@ impl Parser<'_> {
                         .label("this `[` is not closed")
                         .at(open));
                 }
-                Some(Tok::Comma) if !items.is_empty() => self.pos += 1,
+                Some(Tok::Comma) if !items.is_empty() => {
+                    self.pos += 1;
+                    if matches!(self.peek(), Some(Tok::Comma)) {
+                        return Err(two_commas(self.here()));
+                    }
+                }
                 _ => {
                     let (item, h) = self.term(mode)?;
                     height = height.max(h);
@@ -877,7 +952,12 @@ impl Parser<'_> {
                         .label("this `{` is not closed")
                         .at(open));
                 }
-                Some(Tok::Comma) if !fields.is_empty() => continue,
+                Some(Tok::Comma) if !fields.is_empty() => {
+                    if matches!(self.peek(), Some(Tok::Comma)) {
+                        return Err(two_commas(self.here()));
+                    }
+                    continue;
+                }
                 Some(Tok::Word(w) | Tok::Str(w)) => w,
                 Some(tok) => {
                     return Err(Error::new(
@@ -958,6 +1038,13 @@ fn precedence(op: Option<Op>) -> u8 {
         Some(Op::Add | Op::Sub) => 5,
         Some(Op::Mul | Op::Div) => 6,
     }
+}
+
+/// A comma right after a comma: `[1, , 2]`.
+fn two_commas(at: Span) -> Error {
+    Error::new(name::SYNTAX, "two commas in a row; write one between items")
+        .label("a second comma")
+        .at(at)
 }
 
 /// `in` cannot be bound: `$in` is always the input.
@@ -1085,6 +1172,14 @@ const DURATION_UNITS: [(&str, i64); 10] = [
     ("wk", 604_800_000_000_000),
 ];
 
+/// Does `word` start like a number: a digit, or `.` and a digit, after an
+/// optional `-`?
+fn looks_like_number(word: &str) -> bool {
+    let digits = word.strip_prefix('-').unwrap_or(word);
+    let digits = digits.strip_prefix('.').unwrap_or(digits);
+    digits.starts_with(|c: char| c.is_ascii_digit())
+}
+
 /// The literal a bare word spells, if it is one: `true`, `false`, `null`, an
 /// int, a float or a unit literal. A number that does not fit is an error.
 pub fn literal(word: &str) -> Result<Option<Value>, String> {
@@ -1095,7 +1190,7 @@ pub fn literal(word: &str) -> Result<Option<Value>, String> {
         _ => {}
     }
     let digits = word.strip_prefix('-').unwrap_or(word);
-    if !digits.starts_with(|c: char| c.is_ascii_digit()) {
+    if !looks_like_number(word) {
         return Ok(None);
     }
     let split = digits
@@ -1108,6 +1203,19 @@ pub fn literal(word: &str) -> Result<Option<Value>, String> {
         return Ok(None);
     }
     let too_big = || format!("the number `{}` is too big", shown(word));
+    // An exponent, as in Nushell: `1e3`, `1.5E-3`. It makes a float.
+    let exponent = unit
+        .strip_prefix(['e', 'E'])
+        .map(|e| e.strip_prefix(['+', '-']).unwrap_or(e))
+        .is_some_and(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()));
+    if exponent {
+        return word
+            .parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
+            .map(|f| Some(Value::Float(f)))
+            .ok_or_else(too_big);
+    }
     if unit.is_empty() {
         if dots == 0 {
             return number

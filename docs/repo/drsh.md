@@ -22,10 +22,14 @@ TypeScript apps. This is how drsh fits PRD §4 ("no custom language") and §12
 The MVP grammar:
 
 - **Commands:** `cmd arg --flag value`. Arguments are positional. Flags start
-  with `--`.
+  with `--`. There are no short flags: `rm -r x` fails with
+  ``did you mean `--recursive`?`` (quote text that starts with `-`: `"-r"`).
+  An unknown command names the closest builtin, counting a swap of two
+  letters as one edit (`mkdri`, `sl`).
 - **Pipelines:** `cmd1 | cmd2 | cmd3`. Each command gets the value of the
   command before it as its input.
-- **Literals:** strings (`"text"` or a bare word), ints, floats, bools
+- **Literals:** strings (`"text"` or a bare word), ints, floats (`1.5`, `.5`,
+  `1e3`, as in Nushell), bools
   (`true`, `false`), `null`, and unit literals (`1kb`, `3mb`, `5sec`, `2min`).
   A unit literal is a filesize or a duration value.
 - **Lists:** `[a, b, c]`.
@@ -37,8 +41,9 @@ The MVP grammar:
 - **Row conditions:** `where` takes a condition with comparison (`==`, `!=`,
   `<`, `<=`, `>`, `>=`), boolean (`and`, `or`, `not`) and arithmetic (`+`,
   `-`, `*`, `/`) operators. A bare identifier is a column of the current row
-  (`where size > 1kb`), except right after a comparison operator, where it is
-  a string, as in Nushell (`where type == dir`). To compare two columns,
+  (`where size > 1kb`), except on the right side of a comparison, up to the
+  next `and` or `or`, where it is a string, as in Nushell (`where type == dir`,
+  and `where name == a + b` compares with `"ab"`). To compare two columns,
   write the right one as `$it.name`. A variable is always written `$name`.
   So a column and a variable can never have the same spelling, and no rule
   picks one over the other.
@@ -61,7 +66,8 @@ Details of the grammar as built (F2-02):
   record is a string. Strings take double quotes (with the escapes `\"`,
   `\\`, `\n`, `\t` and `\r`) or single quotes (no escapes).
 - List items and record fields are separated by commas, spaces or both:
-  `[1, 2]` and `[1 2]` are the same. They hold values, not operators: write
+  `[1, 2]` and `[1 2]` are the same. A trailing comma is allowed, but two
+  commas in a row (`[1, , 2]`) are an error. They hold values, not operators: write
   `[(1 + 2)]`.
 - Units: filesizes `b`, `kb`, `mb`, `gb`, `tb`, `pb`, `eb` (powers of 1000)
   and `kib` … `eib` (powers of 1024), in any case. Durations `ns`, `us`, `µs`,
@@ -396,7 +402,7 @@ that.
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
 | `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
-| `which <command>...` | A table: `command`, `type` (`builtin` or `app`). With an app in it, a `path` column too: the app's `main.ts`, empty for a builtin, as in Nushell |
+| `which <command>...` | A table: `command`, `type` (`builtin` or `app`). A subcommand may be two words: `which ls date now` names `ls` and `date now`. With an app in it, a `path` column too: the app's `main.ts`, empty for a builtin, as in Nushell |
 | `date now` | The datetime now, from `sys.clock.now()` |
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
 | `version` | The build info string, as the greeting shows it |

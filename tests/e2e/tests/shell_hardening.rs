@@ -79,3 +79,108 @@ fn in_cannot_be_bound() -> Result<(), Error> {
     fails(&mut term, "[1] | each { |in| $in }", reserved)?;
     Ok(())
 }
+
+// --- The grammar (F2-02 r1, F2-05 r1) ---
+
+#[test]
+fn two_commas_in_a_row_are_an_error() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let message = "two commas in a row; write one between items";
+    fails(&mut term, "[1, , 2]", message)?;
+    fails(&mut term, "{a: 1,, b: 2}", message)?;
+    // One comma, or a trailing one, is fine.
+    run(&mut term, "[1, 2,] | math sum", "3")?;
+    run(&mut term, "{a: 1, b: 2,} | get b", "2")?;
+    Ok(())
+}
+
+#[test]
+fn floats_take_nushell_forms_and_a_bad_number_says_so() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "1e3", "1000.0")?;
+    run(&mut term, ".5", "0.5")?;
+    run(&mut term, "-.5 + 1", "0.5")?;
+    run(&mut term, "1.5e-3 * 1000", "1.5")?;
+    // `1eb` is still a filesize (exabytes), not an exponent.
+    run(&mut term, "1eb | describe", "filesize")?;
+    let got = error_of(&mut term, "1.")?;
+    assert!(got.contains("× `1.` is not a number"), "{got}");
+    assert!(got.contains("╰── not a number"), "{got}");
+    assert!(got.contains("help: a number is like `1`, `-2`, `1.5`, `.5` or `1e3`"), "{got}");
+    fails(&mut term, "2x", "`2x` is not a number")?;
+    Ok(())
+}
+
+#[test]
+fn the_whole_right_side_of_a_comparison_reads_bare_words_as_strings() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // `a` and `b` are columns too, but on the right of `==` they are text.
+    let rows = "[{n: ab, a: x, b: y}, {n: xy, a: x, b: y}]";
+    run(&mut term, &format!("{rows} | where n == a + b | get n.0"), "ab")?;
+    run(&mut term, &format!("{rows} | where n == b + a | length"), "0")?;
+    // After `and`, a bare word is a column again.
+    run(
+        &mut term,
+        &format!("{rows} | where n == a + b and a == x | length"),
+        "1",
+    )?;
+    run(
+        &mut term,
+        &format!("{rows} | where n == $it.a + $it.b | get n.0"),
+        "xy",
+    )?;
+    Ok(())
+}
+
+// --- Typo hints and short flags (F2-04 r2) ---
+
+#[test]
+fn a_swapped_pair_of_letters_gets_a_did_you_mean() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    for (typo, near) in [("mkdri", "mkdir"), ("hepl", "help"), ("sl", "ls")] {
+        let got = error_of(&mut term, typo)?;
+        assert!(
+            got.contains(&format!("╰── did you mean `{near}`?")),
+            "{typo}: {got}"
+        );
+    }
+    let got = error_of(&mut term, "which mkdri")?;
+    assert!(got.contains("╰── did you mean `mkdir`?"), "{got}");
+    Ok(())
+}
+
+#[test]
+fn a_posix_short_flag_hints_at_the_long_flag() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    term.output_of("mkdir old", WAIT)?;
+    let got = error_of(&mut term, "rm -r old")?;
+    assert!(got.contains("× `rm` has no flag `-r`"), "{got}");
+    assert!(got.contains("╰── did you mean `--recursive`?"), "{got}");
+    let got = error_of(&mut term, "[2, 1] | sort-by -r")?;
+    assert!(got.contains("╰── did you mean `--reverse`?"), "{got}");
+    let got = error_of(&mut term, "ls -la")?;
+    assert!(got.contains("× `ls` has no flag `-la`"), "{got}");
+    // Nothing was removed.
+    run(&mut term, "ls | get name.0", "old")?;
+    Ok(())
+}
+
+// --- `which` (F2-04 r2) ---
+
+#[test]
+fn which_reads_a_subcommand_from_two_words() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(
+        &mut term,
+        "which ls date now | get command",
+        "╭───┬──────────╮\n│ 0 │ ls       │\n│ 1 │ date now │\n╰───┴──────────╯",
+    )?;
+    run(&mut term, "which date | get type.0", "builtin")?;
+    Ok(())
+}
