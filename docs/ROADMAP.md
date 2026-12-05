@@ -239,6 +239,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - deps: F3-01
 - model: opus
 - done when:
+  - The storage follows decision record `docs/decisions/0001-storage.md`: an ordered journal of inputs, and atomic per-line commits that keep the F2-04 concurrency rule. A flat file table is allowed if its schema leaves room for tree nodes and revision records without a breaking migration.
   - Each shell transition commits atomically to `computers/default/dream.db` (SQLite, WAL, `synchronous=FULL`) before its output is sent. Only the `dream` crate writes to it.
   - After a restart, `/home`, `/apps`, `/config`, the history and the current directory are all restored.
   - e2e test: write files, kill the process with SIGKILL (or TerminateProcess on Windows), restart, and check that every committed file is back.
@@ -371,7 +372,7 @@ anyone can try Dream.
 - model: opus
 - done when:
   - drsh and its builtins compile to WebAssembly natively. Only TypeScript apps need an engine in the browser, and the spike is only about that engine.
-  - A decision record, `docs/decisions/0001-browser-runtime.md`, compares at least two options with measurements:
+  - A decision record in `docs/decisions/` (the next free number, per `docs/decisions/README.md`), compares at least two options with measurements:
     - QuickJS built for `wasm32-wasip1` and run with a browser WASI shim
     - a browser-native `Engine` that runs the apps in a sandboxed Web Worker
   - For each option it records the size, the cold-start time, the sandbox guarantees (no ambient I/O, limits) and the effort, and it recommends one.

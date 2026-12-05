@@ -56,6 +56,13 @@ a test to get code to pass. See [tests.md](tests.md) and
 2. After 2 failed attempts on the same error, stop and report blocked with what
    you tried.
 
+## Design choices
+
+If the item needs a design choice that the specs do not settle, and the
+choice is hard to reverse or affects more than this item, report blocked. Do
+not decide it yourself. Danny accepts decision records
+(`docs/decisions/README.md`).
+
 ## Scope
 
 - **Small gap** (under about 20 lines, and clearly needed): do it, and mention

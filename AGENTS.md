@@ -49,7 +49,7 @@ Danny steers the UX.
 - [CI](docs/repo/ci.md): GitHub workflow on Linux and Windows.
 - [PRD](docs/PRD.md): the long-term product spec. Cite its ids.
 - [Loop research](docs/research/agentic-loop.md): sources for the loop design.
-- [Decisions](docs/decisions/): decision records.
+- [Decisions](docs/decisions/README.md): decision records, their policy and the index.
 
 ## Skills and Agents
 
