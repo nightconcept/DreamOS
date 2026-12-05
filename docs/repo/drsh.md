@@ -311,6 +311,12 @@ sequence. Nothing is ever written back from a stale copy.
   checked as if it used the whole filesystem: it fails if any other session
   committed anything while it waited, and only then. With no other commit
   it saves as usual, however many paths it used.
+- **A line that changes very many paths** (more than 256, a path counting
+  once however often the line changes it) is logged by the folders that
+  hold its changes, deepest first, until at most 128 marks are left: 300
+  files saved in `/home/q` log `/home/q`. A waiting line that used
+  `/home/q` or a path in it then fails; one that used only other paths
+  commits. The store rewrites only those folders' rows.
 - **A long wait on a busy computer.** Dream keeps the last 4,096 changed
   paths. If more were logged while a line waited, the line fails, even when
   none of them touched its paths.

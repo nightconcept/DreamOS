@@ -74,7 +74,12 @@ const SYS: &str = "sys";
 /// one deep mark on `/` (the whole filesystem): it fails if any commit
 /// happened while it waited, and only then.
 const MAX_USED: usize = 256;
-/// The most paths one commit logs. A commit that changes more logs `/`.
+/// The most paths one commit logs, a path counting once. A line that
+/// changes more is logged by the folders that hold its changes: each mark
+/// at the deepest level becomes a mark of its folder and all below it,
+/// level by level, until at most half of this many are left. So a line
+/// that changes 300 files in `/home/q` logs `/home/q`, and only lines that
+/// use `/home/q` conflict with it.
 const MAX_CHANGED: usize = 256;
 /// The most changed paths a waiting line checks. If more were committed
 /// while it waited, it fails, as if they changed its paths.
@@ -305,8 +310,9 @@ struct LineLog {
     used: BTreeMap<Vec<String>, bool>,
     /// The line used more than [`MAX_USED`] paths: it used all of `/`.
     used_all: bool,
-    /// Paths the line changed, for the commit log.
-    changed: BTreeSet<Mark>,
+    /// Paths the line changed, for the commit log: `true` is a deep mark,
+    /// as in `used`. At most [`MAX_CHANGED`] of them.
+    changed: BTreeMap<Vec<String>, bool>,
 }
 
 impl LineLog {
@@ -344,11 +350,44 @@ impl LineLog {
     fn changed(&mut self, parts: &[String], shallow: bool) {
         // A line depends on what it changes, and all below it.
         self.used(parts, shallow);
-        if self.changed.len() <= MAX_CHANGED {
-            self.changed.insert(Mark {
-                parts: parts.to_vec(),
-                shallow,
-            });
+        // A deep mark above it (or on it) already covers it.
+        let covered =
+            (0..=parts.len()).any(|n| self.changed.get(&parts[..n]).is_some_and(|deep| *deep));
+        if covered {
+            return;
+        }
+        *self.changed.entry(parts.to_vec()).or_insert(false) |= !shallow;
+        if self.changed.len() > MAX_CHANGED {
+            self.coarsen();
+        }
+    }
+
+    /// Log the changes by their folders (see [`MAX_CHANGED`]): replace each
+    /// mark at the deepest level by a deep mark of its folder, until at
+    /// most half of [`MAX_CHANGED`] marks are left. A deep mark covers
+    /// every mark below it, which is dropped.
+    fn coarsen(&mut self) {
+        while self.changed.len() > MAX_CHANGED / 2 {
+            let depth = self.changed.keys().map(Vec::len).max().unwrap_or(0);
+            if depth == 0 {
+                break;
+            }
+            let marks = std::mem::take(&mut self.changed);
+            for (mut parts, mut deep) in marks {
+                if parts.len() == depth {
+                    parts.pop();
+                    deep = true;
+                }
+                *self.changed.entry(parts).or_insert(false) |= deep;
+            }
+            let deep: Vec<Vec<String>> = self
+                .changed
+                .iter()
+                .filter(|(_, deep)| **deep)
+                .map(|(parts, _)| parts.clone())
+                .collect();
+            self.changed
+                .retain(|parts, _| !deep.iter().any(|d| d.len() < parts.len() && parts.starts_with(d)));
         }
     }
 }
@@ -357,25 +396,14 @@ impl LineLog {
 struct Pending {
     seq: u64,
     undo: Vec<Undo>,
+    /// The paths it changed, as the journal records them.
     changed: BTreeSet<Mark>,
 }
 
 impl Pending {
-    /// It changed more paths than a commit records one by one.
-    fn overflow(&self) -> bool {
-        self.changed.len() > MAX_CHANGED
-    }
-
     /// The paths to record in the journal.
     fn recorded(&self) -> Vec<Mark> {
-        if self.overflow() {
-            vec![Mark {
-                parts: Vec::new(),
-                shallow: false,
-            }]
-        } else {
-            self.changed.iter().cloned().collect()
-        }
+        self.changed.iter().cloned().collect()
     }
 }
 
@@ -870,7 +898,14 @@ impl Fs {
             self.pending.push(Pending {
                 seq: self.seq,
                 undo: line.undo,
-                changed: line.changed,
+                changed: line
+                    .changed
+                    .into_iter()
+                    .map(|(parts, deep)| Mark {
+                        parts,
+                        shallow: !deep,
+                    })
+                    .collect(),
             });
         }
     }
@@ -896,11 +931,6 @@ impl Fs {
         let mut files = Vec::new();
         if !self.root_saved {
             files.push(FileChange::Put(self.root.entry_row("/")));
-        }
-        if self.pending.iter().any(Pending::overflow) {
-            files.push(FileChange::Remove("/".to_owned()));
-            files.extend(self.rows(&[]).into_iter().map(FileChange::Put));
-            return (commits, files);
         }
         let marks: BTreeSet<&Mark> = self.pending.iter().flat_map(|p| &p.changed).collect();
         let deep: Vec<&Vec<String>> = marks

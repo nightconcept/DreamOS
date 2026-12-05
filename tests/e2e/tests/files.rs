@@ -717,6 +717,34 @@ fn a_waiting_line_with_many_paths_fails_on_any_other_commit() -> Result<(), Erro
 }
 
 #[test]
+fn a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut c = session(&dream)?;
+    let mut d = session(&dream)?;
+    ok(&mut a, "mkdir q", "")?;
+    // C waits on a file outside q; D waits on a file in q.
+    start_waiting(&mut c, "\"c\" | save c.txt | sleep 2sec")?;
+    start_waiting(&mut d, "\"d\" | save q/d.txt | sleep 2sec")?;
+    // A changes 301 paths in q in one line, touching and then saving each:
+    // it is logged as a change of q, not of the whole filesystem.
+    let paths: Vec<String> = (0..=300).map(|i| format!("q/f{i}")).collect();
+    ok(&mut a, &format!("touch {}", paths.join(" ")), "")?;
+    assert_eq!(end_of_wait(&mut c)?, "");
+    let got = end_of_wait(&mut d)?;
+    assert!(
+        got.starts_with(&format!("Error: drsh::shell::files_changed\n  × {CHANGED}")),
+        "{got}"
+    );
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "ls q | length", "301")?;
+    ok(&mut term, "cat c.txt", "c")?;
+    ok(&mut term, NAMES, "[\"c.txt\", \"q\"]")?;
+    Ok(())
+}
+
+#[test]
 fn racing_copies_moves_and_removes_of_two_sessions_never_tear() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut a = session(&dream)?;
