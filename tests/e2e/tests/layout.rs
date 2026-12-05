@@ -267,9 +267,9 @@ fn tmp_is_empty_after_a_restart() -> Result<(), Error> {
     drop(term);
     let dream = dream.restart()?;
     let mut term = session(&dream)?;
-    // /tmp is there, and empty. (That /home/notes.txt is back is F3-02's
-    // half of this test: until the SQLite journal, /home starts empty too.)
+    // /tmp is there, and empty, while /home is kept (F3-02).
     ok(&mut term, "[(ls /tmp).name] | to text", "[]")?;
+    ok(&mut term, "cat /home/notes.txt", "kept")?;
     ok(
         &mut term,
         "[(ls /).name] | to text",

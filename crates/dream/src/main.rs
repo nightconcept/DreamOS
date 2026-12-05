@@ -2,10 +2,12 @@
 
 mod banner;
 mod boot;
+mod fault;
 mod fs;
 mod home;
 mod listen;
 mod session;
+mod store;
 mod web;
 
 use std::io::Write;
@@ -107,6 +109,10 @@ async fn serve(
     // Flags win over config.toml, which wins over the built-in defaults.
     let wanted = args.port.or(config.port).unwrap_or(7777);
     let open_browser = !args.no_open && config.open_browser.unwrap_or(true);
+    // The computer boots before dream listens, so a second dream on the
+    // same DREAM_HOME stops before it takes a port. It boots before dream
+    // says it is ready.
+    let computer = session::Computer::new(home.join("computers").join("default"))?;
     let listen::Listeners {
         first,
         second,
@@ -116,8 +122,6 @@ async fn serve(
         None => listen::bind(wanted).await?,
     };
     let (ready, urls) = addresses(args.host, port);
-    // The computer boots before dream says it is ready.
-    let computer = session::Computer::new(home.join("computers").join("default"))?;
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
@@ -144,7 +148,8 @@ async fn serve(
     });
     let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
         let size = session::size_from_query(query.as_deref());
-        let host = session::DreamHost::new(computer.clone(), size);
+        let key = session::session_from_query(query.as_deref());
+        let host = session::DreamHost::new(computer.clone(), size, key.as_deref());
         std::future::ready::<Response>(upgrade.on_upgrade(move |socket| session::run(socket, host)))
     };
     let app = Router::new()

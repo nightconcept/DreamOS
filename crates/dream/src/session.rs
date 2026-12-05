@@ -4,11 +4,33 @@
 //! the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
 //! from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
 //!
-//! All sessions share one [`Computer`]: its filesystem and its list of
-//! processes. A session holds the filesystem lock for each whole update, so
-//! a line that does not wait runs and commits with nothing in between. A
-//! line that waits commits when its wait ends, and only if no other commit
-//! changed a path it used (see "Concurrency" in `fs.rs`).
+//! All sessions share one [`Computer`]: its filesystem, its store and its
+//! list of processes. A session holds the filesystem lock for each whole
+//! update, so a line that does not wait runs and commits with nothing in
+//! between. A line that waits commits when its wait ends, and only if no
+//! other commit changed a path it used (see "Concurrency" in `fs.rs`).
+//!
+//! # Transitions
+//!
+//! Each update that can change state is one transition (PRD §5):
+//!
+//! 1. An input that can run a line (keys with Enter, a timer, a session
+//!    start) is appended to the store's journal before it runs.
+//! 2. drsh runs it. Lines that commit are staged in the filesystem.
+//! 3. One store commit holds the staged lines, the files they changed, the
+//!    session's new history lines and folder, and the last login. Only
+//!    then is the output sent. If the commit fails, the staged lines are
+//!    undone, no output is sent, and the session ends with the error.
+//!
+//! # Saved sessions
+//!
+//! Each session has a key, which the server sends as the first message, a
+//! binary JSON `{"session":"<key>"}`. The page keeps it for its tab and
+//! opens its next socket with `/ws/terminal?session=<key>`, so a tab that
+//! reconnects (after a restart, too) gets its history and current folder
+//! back. Session variables (`let`) are not saved, as in Nushell. A key that
+//! is unknown, or that an open socket already uses (a duplicated tab), gets
+//! a new session and a new key.
 //!
 //! A session takes the filesystem lock only when its update first uses the
 //! filesystem, and holds it to the end of the update. So a line that only
@@ -26,11 +48,14 @@
 //! `/apps` wins over one of the same name there. Only this crate reads
 //! them; drsh runs them on the QuickJS engine (`drsh-quickjs`).
 
+use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, VecDeque};
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -44,7 +69,9 @@ use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
-use crate::fs::{Fs, Parked};
+use crate::fault::{self, Point};
+use crate::fs::{Fs, MAX_LOG, Parked};
+use crate::store::{self, Accepted, SavedSession, SessionWrite, Store, StoreError, Transition};
 
 /// The time now, from the host clock, with the local UTC offset.
 fn clock_now() -> Time {
@@ -66,6 +93,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// One open session, as `ps` lists it.
 struct Open {
+    /// The key of its saved session.
+    key: String,
     kind: Client,
     started: Time,
     last_input: Instant,
@@ -81,27 +110,121 @@ struct Sessions {
     open: BTreeMap<u64, Open>,
 }
 
+/// The filesystem and the store, which change together under one lock.
+pub struct Machine {
+    fs: Fs,
+    store: Box<dyn Store>,
+    /// The last committed session start.
+    last_login: Option<Login>,
+}
+
 /// The computer that all sessions share: `DREAM_HOME/computers/default`.
 pub struct Computer {
     dir: PathBuf,
     booted: Instant,
-    fs: Mutex<Fs>,
+    machine: Mutex<Machine>,
     sessions: Mutex<Sessions>,
+    /// Held while this process runs the computer: one writer.
+    _lock: File,
 }
 
 impl Computer {
-    /// Boot the computer: its filesystem gets Dream's layout, with an
-    /// empty `/tmp` (see `boot.rs`).
+    /// Boot the computer: take its lock, load it from its store, give its
+    /// filesystem Dream's layout with an empty `/tmp` (see `boot.rs`), and
+    /// commit that as one transition.
     pub fn new(dir: PathBuf) -> Result<Arc<Computer>, String> {
+        let lock = lock_computer(&dir)?;
+        let mut store = store::open(&dir)?;
+        let fail = |e: StoreError| format!("cannot boot the computer in {}: {e}", dir.display());
+        let saved = store.load().map_err(fail)?;
         let now = clock_now();
-        let mut fs = Fs::new(now);
+        let mut fs = Fs::load(saved.entries, saved.seq, now)
+            .map_err(|e| format!("cannot boot the computer in {}: {e}", dir.display()))?;
+        let input = store
+            .accept(&Accepted {
+                session: None,
+                kind: "boot",
+                data: "",
+                at: now,
+            })
+            .map_err(fail)?;
         crate::boot::boot(&mut fs, now)?;
+        let (commits, files) = fs.transition();
+        store
+            .commit(&Transition {
+                input: Some(input),
+                at: Some(now),
+                commits,
+                files,
+                ..Transition::default()
+            })
+            .map_err(fail)?;
+        fs.durable();
         Ok(Arc::new(Computer {
             dir,
             booted: Instant::now(),
-            fs: Mutex::new(fs),
+            machine: Mutex::new(Machine {
+                fs,
+                store,
+                last_login: saved.last_login,
+            }),
             sessions: Mutex::new(Sessions::default()),
+            _lock: lock,
         }))
+    }
+}
+
+/// Take the lock of the computer in `dir` (`dream.lock`), so a second
+/// `dream` on the same `DREAM_HOME` stops with a clear error. The OS drops
+/// the lock when the process ends, however it ends.
+fn lock_computer(dir: &Path) -> Result<File, String> {
+    let path = dir.join("dream.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(format!(
+            "another dream is already running on {} (its lock {} is held); stop it first",
+            crate::banner::tilde(dir.parent().and_then(Path::parent).unwrap_or(dir)),
+            path.display()
+        )),
+        Err(TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
+    }
+}
+
+/// A new session key: 32 hex digits from the process's random hash keys.
+fn new_key() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let half = |salt: u64| {
+        let mut h = RandomState::new().build_hasher();
+        h.write_u64(n);
+        h.write_u64(salt);
+        h.write_u128(nanos);
+        h.finish()
+    };
+    format!("{:016x}{:016x}", half(1), half(2))
+}
+
+/// Is this a session key that [`new_key`] could make?
+fn valid_key(key: &str) -> bool {
+    key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// How an input is journaled, if it can run a line: its kind and data.
+fn journal_form(input: &Input) -> Option<(&'static str, String)> {
+    match input {
+        Input::Start { client, .. } => Some(("start", client.name().to_owned())),
+        Input::Keys(keys) if keys.contains(['\r', '\n']) => Some(("keys", keys.clone())),
+        Input::Keys(_) => None,
+        Input::Timer(id) => Some(("timer", id.to_string())),
     }
 }
 
@@ -113,6 +236,14 @@ pub struct DreamHost {
     size: Size,
     /// The filesystem changes of a line that waits.
     parked: Option<Parked>,
+    /// The key of this session's saved state.
+    key: String,
+    /// The saved state to go on from, until the session starts.
+    resume: Option<SavedSession>,
+    /// How many history lines the store has, and the folder it has (`None`
+    /// before the session is saved).
+    saved_history: usize,
+    saved_cwd: Option<String>,
     /// Ctrl-C for this session's app calls.
     interrupt: Interrupt,
     /// Runs the apps, and stops them on Ctrl-C.
@@ -120,16 +251,29 @@ pub struct DreamHost {
 }
 
 impl DreamHost {
-    /// Open a session on `computer`, with a terminal of `size`.
-    pub fn new(computer: Arc<Computer>, size: Size) -> Self {
+    /// Open a session on `computer`, with a terminal of `size`. It goes on
+    /// from the saved session `key`, if there is one and no open socket
+    /// uses it.
+    pub fn new(computer: Arc<Computer>, size: Size, key: Option<&str>) -> Self {
         let kill = Arc::new(Notify::new());
-        let id = {
+        // A store that cannot read the session gives a new one: the saved
+        // one stays in the store.
+        let saved = key.filter(|k| valid_key(k)).and_then(|k| {
+            let found = lock(&computer.machine).store.session(k).ok().flatten();
+            found.map(|s| (k.to_owned(), s))
+        });
+        let (id, key, resume) = {
             let mut sessions = lock(&computer.sessions);
+            let (key, resume) = match saved {
+                Some((k, s)) if !sessions.open.values().any(|o| o.key == k) => (k, Some(s)),
+                _ => (new_key(), None),
+            };
             sessions.next += 1;
             let id = sessions.next;
             sessions.open.insert(
                 id,
                 Open {
+                    key: key.clone(),
                     kind: Client::Browser,
                     started: clock_now(),
                     last_input: Instant::now(),
@@ -137,38 +281,68 @@ impl DreamHost {
                     killed_by: None,
                 },
             );
-            id
+            (id, key, resume)
         };
         let interrupt = Interrupt::default();
+        let (saved_history, saved_cwd) = match &resume {
+            Some(s) => (s.history.len(), Some(s.cwd.clone())),
+            None => (0, None),
+        };
         DreamHost {
             computer,
             id,
             kill,
             size,
             parked: None,
+            key,
+            resume,
+            saved_history,
+            saved_cwd,
             engine: QuickJs::new(interrupt.clone()),
             interrupt,
         }
     }
 
-    fn last_login_path(&self) -> PathBuf {
-        self.computer.dir.join("last-login.json")
+    /// The first state of the session: the saved one it goes on from, or
+    /// a new one.
+    fn first_state(&mut self) -> State {
+        match self.resume.take() {
+            Some(saved) => Drsh::resume(saved.history, saved.cwd),
+            None => Drsh::init(),
+        }
     }
 
-    /// Run one drsh update, on this thread. The filesystem is locked from
-    /// its first use to the end of the update.
-    fn update(&mut self, state: State, input: Input) -> (State, Vec<Effect>) {
+    /// Run one drsh update as one transition, on this thread (see
+    /// "Transitions" above). The filesystem is locked from its first use to
+    /// the end of the update. An error means the store failed: nothing of
+    /// the update was kept, and its output must not be sent.
+    fn update(&mut self, state: State, input: Input) -> Result<(State, Vec<Effect>), StoreError> {
         let computer = self.computer.clone();
+        let accepted = match journal_form(&input) {
+            Some((kind, data)) => {
+                let id = lock(&computer.machine).store.accept(&Accepted {
+                    session: Some(&self.key),
+                    kind,
+                    data: &data,
+                    at: clock_now(),
+                })?;
+                fault::arm(&data);
+                fault::hit(Point::Accept);
+                Some(id)
+            }
+            None => None,
+        };
         let mut line = Line {
             host: self,
-            fs: None,
-            mutex: &computer.fs,
+            machine: None,
+            mutex: &computer.machine,
+            login: None,
+            failed: None,
         };
-        let result = Drsh::update(state, input, &mut line);
-        if let Some(mut fs) = line.fs.take() {
-            fs.settle();
-        }
-        result
+        let (state, effects) = Drsh::update(state, input, &mut line);
+        let done = line.finish(&state, accepted);
+        fault::disarm();
+        done.map(|()| (state, effects))
     }
 
     fn apps_dir(&self) -> PathBuf {
@@ -194,41 +368,107 @@ impl DreamHost {
 impl Drop for DreamHost {
     fn drop(&mut self) {
         // A line still waiting when the session ends (it was killed, or its
-        // socket closed) is stopped: its changes are dropped, as Ctrl-C does.
-        if let Some(parked) = self.parked.take() {
-            lock(&self.computer.fs).drop_parked(parked);
-        }
+        // socket closed) is stopped: its changes, set aside, are dropped
+        // with `parked`, as Ctrl-C does.
         lock(&self.computer.sessions).open.remove(&self.id);
     }
 }
 
-/// The host for one update: the session, and the filesystem, locked once
-/// the update uses it.
+/// The host for one update: the session, and the machine (filesystem and
+/// store), locked once the update uses it.
 struct Line<'a> {
     host: &'a mut DreamHost,
-    fs: Option<MutexGuard<'a, Fs>>,
-    mutex: &'a Mutex<Fs>,
+    machine: Option<MutexGuard<'a, Machine>>,
+    mutex: &'a Mutex<Machine>,
+    /// The session start to record, with the transition.
+    login: Option<Login>,
+    /// The store failed during the update.
+    failed: Option<StoreError>,
 }
 
 impl Line<'_> {
-    /// The filesystem, locked until the update ends.
-    fn fs(&mut self) -> &mut Fs {
-        self.fs.get_or_insert_with(|| lock(self.mutex))
+    /// The machine, locked until the update ends.
+    fn machine(&mut self) -> &mut Machine {
+        self.machine.get_or_insert_with(|| lock(self.mutex))
     }
 
-    /// Look at the filesystem outside the line: with the lock the update
+    /// The filesystem, locked until the update ends.
+    fn fs(&mut self) -> &mut Fs {
+        &mut self.machine().fs
+    }
+
+    /// Look at the machine outside the line: with the lock the update
     /// holds, or else with the lock for just this look. So a line that only
     /// runs an app holds no lock while the app runs.
-    fn peek<T>(&self, look: impl FnOnce(&Fs) -> T) -> T {
-        match &self.fs {
-            Some(fs) => look(fs),
+    fn peek<T>(&self, look: impl FnOnce(&Machine) -> T) -> T {
+        match &self.machine {
+            Some(m) => look(m),
             None => look(&lock(self.mutex)),
         }
     }
 
+    /// End the update: commit its transition to the store before its
+    /// output is sent. On an error nothing of it is kept.
+    fn finish(self, state: &State, input: Option<u64>) -> Result<(), StoreError> {
+        let Line {
+            host,
+            machine,
+            mutex,
+            login,
+            failed,
+        } = self;
+        let history = state.history();
+        let cwd = state.cwd();
+        let saved = host.saved_history.min(history.len());
+        let session_changed = host.saved_cwd.as_deref() != Some(cwd) || history.len() > saved;
+        let mut m = match machine {
+            Some(m) => m,
+            None if input.is_none() && login.is_none() && !session_changed => return Ok(()),
+            None => lock(mutex),
+        };
+        m.fs.settle();
+        if let Some(e) = failed {
+            m.store.rollback();
+            m.fs.revert();
+            return Err(e);
+        }
+        let (commits, files) = m.fs.transition();
+        let transition = Transition {
+            input,
+            at: Some(clock_now()),
+            commits,
+            files,
+            session: session_changed.then(|| SessionWrite {
+                key: host.key.clone(),
+                cwd: cwd.to_owned(),
+                from: saved,
+                lines: history[saved..].to_vec(),
+            }),
+            login,
+        };
+        if transition.is_empty() {
+            m.store.rollback();
+            return Ok(());
+        }
+        fault::hit(Point::BeforeCommit);
+        if let Err(e) = m.store.commit(&transition) {
+            m.fs.revert();
+            return Err(e);
+        }
+        m.fs.durable();
+        if login.is_some() {
+            m.last_login = login;
+        }
+        drop(m);
+        host.saved_history = history.len();
+        host.saved_cwd = Some(cwd.to_owned());
+        fault::hit(Point::AfterCommit);
+        Ok(())
+    }
+
     /// The apps in Dream's own `/apps`: each folder with a `main.ts` file.
     fn logical_apps(&self) -> Vec<String> {
-        self.peek(|fs| {
+        self.peek(|Machine { fs, .. }| {
             fs.peek_dirs("/apps")
                 .into_iter()
                 .filter(|name| fs.peek_is_file(&logical_main(name)))
@@ -261,40 +501,13 @@ impl Host for Line<'_> {
     }
 
     fn last_login(&mut self) -> Result<Option<Login>, String> {
-        let path = self.host.last_login_path();
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-        };
-        let bad = || format!("{} is not a login record", path.display());
-        let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| bad())?;
-        let unix_ms = json["unix_ms"].as_i64().ok_or_else(bad)?;
-        let offset_min = json["offset_min"]
-            .as_i64()
-            .and_then(|n| i32::try_from(n).ok())
-            .ok_or_else(bad)?;
-        let client = json["client"]
-            .as_str()
-            .and_then(Client::from_name)
-            .ok_or_else(bad)?;
-        Ok(Some(Login {
-            at: Time {
-                unix_ms,
-                offset_min,
-            },
-            client,
-        }))
+        Ok(self.peek(|m| m.last_login))
     }
 
     fn record_login(&mut self, login: &Login) -> Result<(), String> {
-        let json = serde_json::json!({
-            "unix_ms": login.at.unix_ms,
-            "offset_min": login.at.offset_min,
-            "client": login.client.name(),
-        });
-        let path = self.host.last_login_path();
-        fs::write(&path, format!("{json}\n")).map_err(|e| e.to_string())
+        // It commits with the rest of the session start's transition.
+        self.login = Some(*login);
+        Ok(())
     }
 
     fn running_apps(&mut self) -> usize {
@@ -345,13 +558,23 @@ impl Host for Line<'_> {
     }
 
     fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
-        match self.host.parked.take() {
-            Some(parked) if keep => self.fs().resume(parked),
-            Some(parked) => {
-                self.fs().drop_parked(parked);
-                Ok(())
+        // A dropped line's changes were set aside: dropping them is all.
+        let Some(parked) = self.host.parked.take().filter(|_| keep) else {
+            return Ok(());
+        };
+        // The check reads the journal inside the store's transaction, which
+        // stays open to the end of the update: nothing commits in between.
+        let m = self.machine();
+        let recent = m
+            .store
+            .begin()
+            .and_then(|()| m.store.changed_since(parked.seq(), MAX_LOG));
+        match recent {
+            Ok(recent) => m.fs.resume(parked, &recent),
+            Err(e) => {
+                self.failed = Some(e);
+                Err(FsError::Changed)
             }
-            None => Ok(()),
         }
     }
 
@@ -413,7 +636,7 @@ impl Host for Line<'_> {
             return Ok(None);
         }
         let main = logical_main(name);
-        if let Some(text) = self.peek(|fs| fs.peek_read(&main)) {
+        if let Some(text) = self.peek(|m| m.fs.peek_read(&main)) {
             return Ok(Some(AppSource {
                 name: name.to_owned(),
                 path: main,
@@ -453,6 +676,14 @@ impl Host for Line<'_> {
     fn app_engine(&self) -> Option<&dyn Engine> {
         Some(&self.host.engine)
     }
+}
+
+/// The saved session key in a query string (`session=<key>`), if any.
+pub fn session_from_query(query: Option<&str>) -> Option<String> {
+    query?
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("session="))
+        .map(str::to_owned)
 }
 
 /// Parse `cols` and `rows` from a query string. Missing or bad values keep
@@ -514,8 +745,19 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     // A Ctrl-C stopped an app call: the Ctrl-C key that did it is dropped,
     // with the keys typed before it, as a running line drops them.
     let mut drop_ctrl_c = false;
+    // The page keeps the key, to go on with this session when it reconnects.
+    let key = serde_json::json!({ "session": host.key }).to_string();
+    if socket
+        .send(Message::Binary(key.into_bytes().into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let mut host = host;
+    let first = host.first_state();
     let Some((mut host, mut state, effects)) =
-        update(&mut socket, host, Drsh::init(), start, &mut queue).await
+        update(&mut socket, host, first, start, &mut queue).await
     else {
         return;
     };
@@ -614,7 +856,8 @@ fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next
 /// Run one update on a blocking thread, and read the socket while it runs:
 /// a Ctrl-C (or the socket closing) raises the session's interrupt, and
 /// every message is queued for after the update. `None` if the update
-/// panicked (a bug): the session ends.
+/// panicked (a bug), or if the store could not commit it: the session ends
+/// (with the store's error), and nothing of the update was kept or sent.
 async fn update(
     socket: &mut WebSocket,
     mut host: DreamHost,
@@ -624,13 +867,25 @@ async fn update(
 ) -> Option<(DreamHost, State, Vec<Effect>)> {
     let interrupt = host.interrupt.clone();
     let mut task = tokio::task::spawn_blocking(move || {
-        let (state, effects) = host.update(state, input);
-        (host, state, effects)
+        let done = host.update(state, input);
+        (host, done)
     });
     let mut open = true;
     loop {
         tokio::select! {
-            done = &mut task => return done.ok(),
+            done = &mut task => {
+                return match done.ok()? {
+                    (host, Ok((state, effects))) => Some((host, state, effects)),
+                    (_, Err(e)) => {
+                        let note = Role::ErrorTitle.paint(&format!(
+                            "Session ended: Dream could not save this line ({e}). Nothing of it was saved."
+                        ));
+                        let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
+                        let _ = socket.send(Message::Close(None)).await;
+                        None
+                    }
+                };
+            }
             message = socket.recv(), if open => {
                 match &message {
                     Some(Ok(Message::Text(text))) if text.as_str().contains('\x03') => interrupt.raise(),

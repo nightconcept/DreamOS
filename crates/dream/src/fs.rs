@@ -1,10 +1,13 @@
-//! Dream's own filesystem: an in-memory tree that all sessions of the
-//! computer share. It is never the host's filesystem, and it has no mapping
-//! to host paths at all.
+//! Dream's own filesystem: a tree in memory that all sessions of the
+//! computer share, loaded from the [`Store`](crate::store::Store) at boot
+//! and kept in step with it. It is never the host's filesystem, and it has
+//! no mapping to host paths at all. `boot.rs` makes the layout
+//! (`/home /apps /config /tmp`) at each boot.
 //!
-//! This store is interim: it is lost when dream stops, and F3-02 replaces
-//! it with the SQLite journal, so files survive a restart. It starts empty;
-//! `boot.rs` makes the layout (`/home /apps /config /tmp`) at each boot.
+//! A line that commits is staged here ([`Fs::end`]); the session commits the
+//! staged lines to the store with the rest of its transition
+//! ([`Fs::transition`]), then calls [`Fs::durable`]. If the store fails,
+//! [`Fs::revert`] undoes them, so the tree never holds what the store lost.
 //!
 //! `/sys` is never stored here. drsh makes its live views on demand, and
 //! this store refuses every change at or below `/sys` with
@@ -19,22 +22,26 @@
 //! # Concurrency
 //!
 //! A line's changes are one unit, and units commit in one global order: the
-//! commit sequence [`Fs::seq`]. A session holds the lock for a whole update,
-//! so a line that does not wait runs and commits with nothing in between.
+//! commit sequence `seq`. A session holds the lock for a whole update, so a
+//! line that does not wait runs and commits with nothing in between.
 //!
 //! A line that waits (`sleep`) is different: it ran against the tree at
 //! commit `seq`, but it commits only when the wait ends. So [`Fs::end`]
 //! undoes its changes and keeps a [`Parked`] line: the operations to do
-//! again, and every path the line read or changed. Each commit logs the
-//! paths it changed. When the wait ends, [`Fs::resume`] checks the log of the
-//! commits after `seq`: if one of them changed a path the line used, it
-//! applies nothing and fails with [`FsError::Changed`]. Otherwise it does the
-//! operations again, each with all its limit checks, and commits them as
+//! again, and every path the line read or changed. Each commit records the
+//! paths it changed in the store's journal. When the wait ends, the session
+//! begins the store's transaction and reads the paths of the commits after
+//! `seq` ([`Store::changed_since`](crate::store::Store::changed_since)), and
+//! [`Fs::resume`] checks them: if one of them changed a path the line used,
+//! it applies nothing and fails with [`FsError::Changed`]. Otherwise it does
+//! the operations again, each with all its limit checks, and stages them as
 //! one unit. It never writes back a stale copy of a path.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 
 use drsh::{FsEntry, FsError, FsKind, LineEnd, Time};
+
+use crate::store::{Changed, Commit, Entry, FileChange, Recent};
 
 /// The largest file, in bytes.
 pub const MAX_FILE: u64 = 1024 * 1024;
@@ -60,9 +67,9 @@ const SYS: &str = "sys";
 const MAX_USED: usize = 256;
 /// The most paths one commit logs. A commit that changes more logs `/`.
 const MAX_CHANGED: usize = 256;
-/// The most changes the commit log keeps. When it drops older ones, a line
-/// that waited since then fails, as if they changed its paths.
-const MAX_LOG: usize = 4096;
+/// The most changed paths a waiting line checks. If more were committed
+/// while it waited, it fails, as if they changed its paths.
+pub const MAX_LOG: usize = 4096;
 
 /// A clone is a deep copy. Only `copy` makes one, and drsh charges its
 /// bytes and entries as work first. Its recursion is bounded by [`MAX_DEPTH`].
@@ -139,6 +146,30 @@ impl Node {
                 .map(|(k, _)| k.clone())
                 .collect(),
             Node::File { .. } => Vec::new(),
+        }
+    }
+
+    fn modified(&self) -> Time {
+        match self {
+            Node::File { modified, .. } | Node::Dir { modified, .. } => *modified,
+        }
+    }
+
+    /// This node alone (not what is below it) as a stored row at `path`.
+    fn entry_row(&self, path: &str) -> Entry {
+        match self {
+            Node::File { text, modified } => Entry {
+                path: path.to_owned(),
+                kind: FsKind::File,
+                text: text.clone(),
+                modified: *modified,
+            },
+            Node::Dir { modified, .. } => Entry {
+                path: path.to_owned(),
+                kind: FsKind::Dir,
+                text: String::new(),
+                modified: *modified,
+            },
         }
     }
 
@@ -254,12 +285,6 @@ impl Mark {
     }
 }
 
-/// One logged change: the commit that made it, and the path.
-struct Change {
-    seq: u64,
-    mark: Mark,
-}
-
 /// The record of the line that runs now.
 #[derive(Default)]
 struct LineLog {
@@ -319,6 +344,60 @@ impl LineLog {
     }
 }
 
+/// A line that committed in memory, staged until the store has it.
+struct Pending {
+    seq: u64,
+    undo: Vec<Undo>,
+    changed: BTreeSet<Mark>,
+}
+
+impl Pending {
+    /// It changed more paths than a commit records one by one.
+    fn overflow(&self) -> bool {
+        self.changed.len() > MAX_CHANGED
+    }
+
+    /// The paths to record in the journal.
+    fn recorded(&self) -> Vec<Mark> {
+        if self.overflow() {
+            vec![Mark {
+                parts: Vec::new(),
+                shallow: false,
+            }]
+        } else {
+            self.changed.iter().cloned().collect()
+        }
+    }
+}
+
+/// The absolute path of `parts` (`/` for the root).
+fn path_of(parts: &[String]) -> String {
+    if parts.is_empty() {
+        "/".to_owned()
+    } else {
+        parts.iter().fold(String::new(), |mut p, part| {
+            p.push('/');
+            p.push_str(part);
+            p
+        })
+    }
+}
+
+/// A mark from the journal. A path that is not normal (it cannot be, as
+/// only [`path_of`] writes them) counts as a change of every path.
+fn mark_of(changed: &Changed) -> Mark {
+    match parts(&changed.path) {
+        Ok(parts) => Mark {
+            parts,
+            shallow: changed.shallow,
+        },
+        Err(_) => Mark {
+            parts: Vec::new(),
+            shallow: false,
+        },
+    }
+}
+
 /// A waiting line's changes, set aside until its wait ends.
 pub struct Parked {
     /// The last commit before the line ran.
@@ -329,6 +408,13 @@ pub struct Parked {
     all: bool,
 }
 
+impl Parked {
+    /// The last commit before the line ran.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+}
+
 /// The filesystem of one computer.
 pub struct Fs {
     root: Node,
@@ -336,33 +422,66 @@ pub struct Fs {
     entries: usize,
     /// The line that runs now.
     line: LineLog,
-    /// The last commit. Commits are numbered in the one order they happen.
+    /// The last commit, staged ones included. Commits are numbered in the
+    /// one order they happen.
     seq: u64,
-    /// The paths each commit after `floor` changed, oldest first.
-    log: VecDeque<Change>,
-    floor: u64,
-    /// The `seq` of each waiting line, and how many wait from it.
-    waiting: BTreeMap<u64, usize>,
+    /// Lines that committed in memory and wait for the store, oldest first.
+    pending: Vec<Pending>,
+    /// The store has a row for the root.
+    root_saved: bool,
 }
 
 impl Fs {
-    /// An empty filesystem: only `/`. `boot.rs` makes the layout.
-    pub fn new(now: Time) -> Fs {
-        let root = Node::Dir {
+    /// The filesystem as the store saved it, at commit `seq`. A new
+    /// computer has no entries: only `/`, made `now`. `boot.rs` makes the
+    /// layout. An entry whose folder is missing, or whose path is not
+    /// normal, is an error that names it.
+    pub fn load(mut saved: Vec<Entry>, seq: u64, now: Time) -> Result<Fs, String> {
+        // A folder sorts before every path below it.
+        saved.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut root = Node::Dir {
             entries: BTreeMap::new(),
             modified: now,
         };
+        let mut root_saved = false;
+        for entry in saved {
+            let bad = |why: &str| format!("the stored entry {:?} {why}", entry.path);
+            let parts = parts(&entry.path).map_err(|_| bad("is not a normal path"))?;
+            let node = match entry.kind {
+                FsKind::File => Node::File {
+                    text: entry.text,
+                    modified: entry.modified,
+                },
+                FsKind::Dir => Node::Dir {
+                    entries: BTreeMap::new(),
+                    modified: entry.modified,
+                },
+            };
+            let Some((name, parent)) = parts.split_last() else {
+                if !matches!(node, Node::Dir { .. }) {
+                    return Err(bad("is the root, but not a folder"));
+                }
+                root = node;
+                root_saved = true;
+                continue;
+            };
+            match root.at_mut(parent) {
+                Some(Node::Dir { entries, .. }) => {
+                    entries.insert(name.clone(), node);
+                }
+                _ => return Err(bad("has no folder")),
+            }
+        }
         let m = root.measure("");
-        Fs {
+        Ok(Fs {
             root,
             bytes: m.bytes,
             entries: m.entries,
             line: LineLog::default(),
-            seq: 0,
-            log: VecDeque::new(),
-            floor: 0,
-            waiting: BTreeMap::new(),
-        }
+            seq,
+            pending: Vec::new(),
+            root_saved,
+        })
     }
 
     fn get(&self, parts: &[String]) -> Result<&Node, FsError> {
@@ -655,7 +774,7 @@ impl Fs {
     pub fn end(&mut self, end: LineEnd) -> Option<Parked> {
         match end {
             LineEnd::Commit => {
-                self.commit();
+                self.stage();
                 None
             }
             LineEnd::Rollback => {
@@ -668,7 +787,6 @@ impl Fs {
                 if line.ops.is_empty() {
                     return None;
                 }
-                *self.waiting.entry(self.seq).or_default() += 1;
                 let (used, all) = (line.marks(), line.used_all);
                 Some(Parked {
                     seq: self.seq,
@@ -682,19 +800,20 @@ impl Fs {
 
     /// Commit a waiting line whose wait ended: if no commit since it ran
     /// changed a path it used, do its operations again (with every limit
-    /// check) and commit them as one unit. Else, or if a limit fails now,
-    /// change nothing.
-    pub fn resume(&mut self, parked: Parked) -> Result<(), FsError> {
-        self.unwait(parked.seq);
+    /// check) and stage them as one unit. Else, or if a limit fails now,
+    /// change nothing. `recent` holds the paths of the commits after
+    /// `parked.seq` that the store has; lines staged here are checked too.
+    pub fn resume(&mut self, parked: Parked, recent: &Recent) -> Result<(), FsError> {
         self.line = LineLog::default();
-        let stale = parked.seq < self.floor
-            || self
-                .log
-                .iter()
-                .filter(|c| c.seq > parked.seq)
-                .any(|c| parked.all || parked.used.iter().any(|u| c.mark.hits(u)));
+        let staged = self
+            .pending
+            .iter()
+            .filter(|p| p.seq > parked.seq)
+            .flat_map(Pending::recorded);
+        let mut changed = recent.changed.iter().map(mark_of).chain(staged);
+        let stale = recent.more
+            || changed.any(|c| parked.all || parked.used.iter().any(|u| c.hits(u)));
         if stale {
-            self.prune();
             return Err(FsError::Changed);
         }
         for op in parked.ops {
@@ -708,68 +827,122 @@ impl Fs {
             };
             if let Err(e) = done {
                 self.rollback();
-                self.prune();
                 return Err(e);
             }
         }
-        self.commit();
+        self.stage();
         Ok(())
     }
 
-    /// Drop a waiting line's changes: it was stopped (Ctrl-C, or its
-    /// session ended).
-    pub fn drop_parked(&mut self, parked: Parked) {
-        self.unwait(parked.seq);
-        self.prune();
-    }
-
-    fn unwait(&mut self, seq: u64) {
-        if let Some(n) = self.waiting.get_mut(&seq) {
-            *n -= 1;
-            if *n == 0 {
-                self.waiting.remove(&seq);
-            }
-        }
-    }
-
-    /// Keep the line's changes as the next commit, and log what it changed.
-    fn commit(&mut self) {
+    /// Stage the line's changes as the next commit, with the paths it
+    /// changed. A line that changed nothing is no commit.
+    fn stage(&mut self) {
         let line = std::mem::take(&mut self.line);
         if !line.undo.is_empty() {
             self.seq += 1;
-            if line.changed.len() > MAX_CHANGED {
-                self.log.push_back(Change {
-                    seq: self.seq,
-                    mark: Mark {
-                        parts: Vec::new(),
-                        shallow: false,
-                    },
-                });
-            } else {
-                for mark in line.changed {
-                    self.log.push_back(Change {
-                        seq: self.seq,
-                        mark,
-                    });
-                }
-            }
+            self.pending.push(Pending {
+                seq: self.seq,
+                undo: line.undo,
+                changed: line.changed,
+            });
         }
-        self.prune();
     }
 
-    /// Forget the changes that no waiting line needs to check, and keep the
-    /// log to [`MAX_LOG`] changes.
-    fn prune(&mut self) {
-        let oldest = self.waiting.keys().next().copied().unwrap_or(self.seq);
-        while self.log.front().is_some_and(|c| c.seq <= oldest) {
-            self.log.pop_front();
+    /// What the staged lines commit: a record of each, and the changes to
+    /// the store's file table that make it match the tree.
+    pub fn transition(&self) -> (Vec<Commit>, Vec<FileChange>) {
+        let commits = self
+            .pending
+            .iter()
+            .map(|p| Commit {
+                seq: p.seq,
+                changed: p
+                    .recorded()
+                    .iter()
+                    .map(|m| Changed {
+                        path: path_of(&m.parts),
+                        shallow: m.shallow,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut files = Vec::new();
+        if !self.root_saved {
+            files.push(FileChange::Put(self.root.entry_row("/")));
         }
-        self.floor = self.floor.max(oldest);
-        while self.log.len() > MAX_LOG {
-            if let Some(c) = self.log.pop_front() {
-                self.floor = self.floor.max(c.seq);
+        if self.pending.iter().any(Pending::overflow) {
+            files.push(FileChange::Remove("/".to_owned()));
+            files.extend(self.rows(&[]).into_iter().map(FileChange::Put));
+            return (commits, files);
+        }
+        let marks: BTreeSet<&Mark> = self.pending.iter().flat_map(|p| &p.changed).collect();
+        let deep: Vec<&Vec<String>> = marks
+            .iter()
+            .filter(|m| !m.shallow)
+            .map(|m| &m.parts)
+            .collect();
+        // A deep mark below another one is part of it.
+        let covered = |parts: &[String], strict: bool| {
+            deep.iter()
+                .any(|d| parts.starts_with(d) && (!strict || d.len() < parts.len()))
+        };
+        for parts in &deep {
+            if covered(parts, true) {
+                continue;
+            }
+            files.push(FileChange::Remove(path_of(parts)));
+            files.extend(self.rows(parts).into_iter().map(FileChange::Put));
+        }
+        for m in marks.iter().filter(|m| m.shallow) {
+            if covered(&m.parts, false) {
+                continue;
+            }
+            if let Ok(node) = self.get(&m.parts) {
+                files.push(FileChange::Touch {
+                    path: path_of(&m.parts),
+                    modified: node.modified(),
+                });
             }
         }
+        (commits, files)
+    }
+
+    /// The store has the staged lines.
+    pub fn durable(&mut self) {
+        self.pending.clear();
+        self.root_saved = true;
+    }
+
+    /// The store lost the staged lines: undo them, newest first.
+    pub fn revert(&mut self) {
+        while let Some(p) = self.pending.pop() {
+            self.undo(p.undo);
+            self.seq = p.seq - 1;
+        }
+    }
+
+    /// The entries at `parts` and below it, as stored rows. None if there
+    /// is nothing there. A loop with a stack.
+    fn rows(&self, parts: &[String]) -> Vec<Entry> {
+        let Ok(node) = self.get(parts) else {
+            return Vec::new();
+        };
+        let mut rows = Vec::new();
+        let mut stack = vec![(path_of(parts), node)];
+        while let Some((path, node)) = stack.pop() {
+            if let Node::Dir { entries, .. } = node {
+                for (name, child) in entries {
+                    let child_path = if path == "/" {
+                        format!("/{name}")
+                    } else {
+                        format!("{path}/{name}")
+                    };
+                    stack.push((child_path, child));
+                }
+            }
+            rows.push(node.entry_row(&path));
+        }
+        rows
     }
 
     /// Undo the line's changes, and forget the line.
@@ -778,10 +951,15 @@ impl Fs {
         self.line = LineLog::default();
     }
 
-    /// Undo the line's changes, newest first, so each parent comes back
-    /// before its child.
+    /// Undo the line's changes.
     fn rollback_changes(&mut self) {
         let undo = std::mem::take(&mut self.line.undo);
+        self.undo(undo);
+    }
+
+    /// Undo changes, newest first, so each parent comes back before its
+    /// child.
+    fn undo(&mut self, undo: Vec<Undo>) {
         for undo in undo.into_iter().rev() {
             match undo {
                 Undo::Node(parts, old) => {
@@ -801,9 +979,9 @@ impl Fs {
         }
     }
 
-    /// Commit what an update left, if it left anything (every line ends
+    /// Stage what an update left, if it left anything (every line ends
     /// with [`Fs::end`], so this is only a guard).
     pub fn settle(&mut self) {
-        self.commit();
+        self.stage();
     }
 }

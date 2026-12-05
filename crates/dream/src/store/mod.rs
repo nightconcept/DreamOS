@@ -1,0 +1,193 @@
+//! All persistence of a computer goes through the [`Store`] trait (decision
+//! 0005). SQLite ([`sqlite::Sqlite`]) is the only backend. The e2e
+//! conformance suite (`tests/e2e/tests/store.rs`) runs against every
+//! backend that [`open`] knows.
+//!
+//! The trait speaks Dream's own operations, not a generic key-value API:
+//!
+//! - [`Store::accept`] appends an accepted input to the ordered journal,
+//!   durably, before it runs (decision 0001, PRD §5 step 1).
+//! - [`Store::commit`] commits one shell transition atomically: one commit
+//!   record for each line, the files the lines changed, the session's
+//!   history and folder, and the last login (PRD §5 step 5).
+//! - [`Store::begin`] and [`Store::changed_since`] are the F2-04
+//!   concurrency check: a waiting line commits only if no commit after the
+//!   one it ran at changed a path it used. The check reads the journal
+//!   inside the writer's transaction, so nothing can commit in between.
+//!
+//! The rules (paths, limits, what counts as a conflict) stay in `fs.rs`:
+//! the store keeps what it is given. That keeps it a narrow seam that the
+//! DreamKernel can call through host calls later (decision 0007).
+
+pub mod sqlite;
+
+use std::fmt;
+use std::path::Path;
+
+use drsh::{FsKind, Login, Time};
+
+/// One stored entry of Dream's filesystem: a row of the flat file table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// The absolute path, like `/home/notes.txt` (`/` for the root).
+    pub path: String,
+    pub kind: FsKind,
+    /// A file's text. Empty for a folder.
+    pub text: String,
+    pub modified: Time,
+}
+
+/// A path that a commit changed, for the concurrency check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Changed {
+    pub path: String,
+    /// Only the entry's `modified` time changed, not what it is or holds.
+    pub shallow: bool,
+}
+
+/// One change to the file table, in a transition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileChange {
+    /// Remove the entry at this path and every entry below it.
+    Remove(String),
+    /// Add the entry, or replace the one at its path (not those below it).
+    Put(Entry),
+    /// Only the `modified` time of the entry at `path` changed.
+    Touch { path: String, modified: Time },
+}
+
+/// One committed line: its place in the one global commit order, and the
+/// paths it changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub seq: u64,
+    pub changed: Vec<Changed>,
+}
+
+/// The saved state of a session after a transition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionWrite {
+    pub key: String,
+    pub cwd: String,
+    /// The history lines from index `from` on, to append.
+    pub from: usize,
+    pub lines: Vec<String>,
+}
+
+/// One shell transition, committed as one unit.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Transition {
+    /// The accepted input this transition completes.
+    pub input: Option<u64>,
+    pub at: Option<Time>,
+    /// The lines that committed, in order. Their `seq`s follow the last
+    /// committed one with no gap.
+    pub commits: Vec<Commit>,
+    /// The changes to the file table, applied in order.
+    pub files: Vec<FileChange>,
+    pub session: Option<SessionWrite>,
+    pub login: Option<Login>,
+}
+
+impl Transition {
+    /// Does it change nothing at all?
+    pub fn is_empty(&self) -> bool {
+        self.input.is_none()
+            && self.commits.is_empty()
+            && self.files.is_empty()
+            && self.session.is_none()
+            && self.login.is_none()
+    }
+}
+
+/// An input to append to the journal before it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Accepted<'a> {
+    /// The session key, or `None` for the boot.
+    pub session: Option<&'a str>,
+    /// `boot`, `start`, `keys` or `timer`.
+    pub kind: &'a str,
+    pub data: &'a str,
+    pub at: Time,
+}
+
+/// The committed computer, as a restart finds it.
+#[derive(Clone, Debug, Default)]
+pub struct Saved {
+    /// Every entry of the filesystem, in no set order.
+    pub entries: Vec<Entry>,
+    /// The last commit in the one global order (0 for a new computer).
+    pub seq: u64,
+    pub last_login: Option<Login>,
+}
+
+/// A saved session: what a reconnecting tab gets back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedSession {
+    pub cwd: String,
+    pub history: Vec<String>,
+}
+
+/// The paths the commits after some `seq` changed, oldest first.
+#[derive(Clone, Debug, Default)]
+pub struct Recent {
+    pub changed: Vec<Changed>,
+    /// There were more than the asked-for most: treat it as a change of
+    /// every path.
+    pub more: bool,
+}
+
+/// A storage failure. The message says what failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoreError(pub String);
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The persistence of one computer. One process writes it (the supervisor,
+/// which holds the computer's lock), one transition at a time.
+pub trait Store: Send {
+    /// Load the committed computer, and mark the inputs that a dead
+    /// process left unfinished as `interrupted` (restart recovery).
+    fn load(&mut self) -> Result<Saved, StoreError>;
+    /// The saved session with this key, if there is one.
+    fn session(&mut self, key: &str) -> Result<Option<SavedSession>, StoreError>;
+    /// Append an accepted input to the journal, durably, before it runs.
+    /// Gives its id: its place in the order of inputs.
+    fn accept(&mut self, input: &Accepted<'_>) -> Result<u64, StoreError>;
+    /// Start the writer's transaction, if it has not started. Nothing else
+    /// can commit until [`Store::commit`] or [`Store::rollback`].
+    fn begin(&mut self) -> Result<(), StoreError>;
+    /// Inside the transaction: the paths that the commits after `seq`
+    /// changed, at most `max` of them.
+    fn changed_since(&mut self, seq: u64, max: usize) -> Result<Recent, StoreError>;
+    /// Commit the transition as one unit, durably, and end the
+    /// transaction. On an error nothing of it is kept.
+    fn commit(&mut self, transition: &Transition) -> Result<(), StoreError>;
+    /// End the transaction and keep nothing of it.
+    fn rollback(&mut self);
+}
+
+/// The backends [`open`] knows, by the name `DREAM_STORE` takes.
+pub const BACKENDS: [&str; 1] = ["sqlite"];
+
+/// Open the store of the computer in `dir`: the backend `DREAM_STORE`
+/// names (`sqlite` if it is unset), at `dir/dream.db` for SQLite.
+pub fn open(dir: &Path) -> Result<Box<dyn Store>, String> {
+    let name = std::env::var("DREAM_STORE").unwrap_or_default();
+    match name.as_str() {
+        "" | "sqlite" => {
+            let path = dir.join("dream.db");
+            sqlite::Sqlite::open(&path)
+                .map(|s| Box::new(s) as Box<dyn Store>)
+                .map_err(|e| format!("cannot open {}: {e}", path.display()))
+        }
+        other => Err(format!(
+            "DREAM_STORE must be one of {}, not {other:?}",
+            BACKENDS.join(", ")
+        )),
+    }
+}

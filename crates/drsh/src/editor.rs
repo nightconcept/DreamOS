@@ -190,6 +190,14 @@ pub struct History {
 }
 
 impl History {
+    /// A history that holds `lines`, oldest first (a resumed session).
+    pub fn from_lines(lines: Vec<String>) -> History {
+        History {
+            lines,
+            ..History::default()
+        }
+    }
+
     /// The run lines, oldest first.
     pub fn lines(&self) -> &[String] {
         &self.lines

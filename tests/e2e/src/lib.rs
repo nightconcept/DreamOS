@@ -467,6 +467,7 @@ fn ws_connect(addr: &str, path: &str) -> Result<Terminal, Error> {
         ws,
         screen: String::new(),
         cursor: 0,
+        controls: Vec::new(),
     })
 }
 
@@ -556,6 +557,8 @@ pub struct Terminal {
     screen: String,
     // `expect` matches only output after the previous match.
     cursor: usize,
+    // Binary messages from the server (JSON control messages), in order.
+    controls: Vec<String>,
 }
 
 impl Terminal {
@@ -588,6 +591,57 @@ impl Terminal {
         Ok(text.strip_suffix("\r\n\r\n").unwrap_or("").to_owned())
     }
 
+    /// The key of this session, from the server's first control message
+    /// (`{"session":"<key>"}`). Open `/ws/terminal?session=<key>` to go on
+    /// with the session, as the page does when it reconnects.
+    pub fn session_key(&mut self, timeout: Duration) -> Result<String, Error> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let key = self.controls.iter().find_map(|c| {
+                let json: serde_json::Value = serde_json::from_str(c).ok()?;
+                json.get("session")?.as_str().map(str::to_owned)
+            });
+            if let Some(key) = key {
+                return Ok(key);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(self.screen_error(&format!(
+                    "terminal: no session key within {timeout:?} (controls: {:?})",
+                    self.controls
+                )));
+            }
+            self.read_one(deadline - now, "the session key")?;
+        }
+    }
+
+    /// The binary control messages received so far, as text.
+    pub fn controls(&self) -> &[String] {
+        &self.controls
+    }
+
+    /// Read one message, waiting at most `left`: text goes to the screen,
+    /// binary to the controls. A timeout is not an error.
+    fn read_one(&mut self, left: Duration, what: &str) -> Result<(), Error> {
+        self.ws.get_mut().set_read_timeout(Some(left))?;
+        match self.ws.read() {
+            Ok(Message::Text(t)) => self.screen.push_str(t.as_str()),
+            Ok(Message::Binary(b)) => self.controls.push(String::from_utf8_lossy(&b).into_owned()),
+            Ok(Message::Close(_)) => {
+                return Err(self.screen_error(&format!("terminal: closed before {what} appeared")));
+            }
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+            Err(e) => {
+                return Err(self.screen_error(&format!(
+                    "terminal: read failed while waiting for {what}: {e}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Everything received so far, escapes included.
     pub fn screen(&self) -> &str {
         &self.screen
@@ -618,27 +672,7 @@ impl Terminal {
                     "terminal: did not see {text:?} within {timeout:?}"
                 )));
             }
-            self.ws.get_mut().set_read_timeout(Some(deadline - now))?;
-            match self.ws.read() {
-                Ok(Message::Text(t)) => self.screen.push_str(t.as_str()),
-                Ok(Message::Binary(b)) => self.screen.push_str(&String::from_utf8_lossy(&b)),
-                Ok(Message::Close(_)) => {
-                    return Err(
-                        self.screen_error(&format!("terminal: closed before {text:?} appeared"))
-                    );
-                }
-                Ok(_) => {}
-                Err(tungstenite::Error::Io(e))
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-                    ) => {}
-                Err(e) => {
-                    return Err(self.screen_error(&format!(
-                        "terminal: read failed while waiting for {text:?}: {e}"
-                    )));
-                }
-            }
+            self.read_one(deadline - now, &format!("{text:?}"))?;
         }
     }
 

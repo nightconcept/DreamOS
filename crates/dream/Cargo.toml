@@ -18,6 +18,10 @@ socket2 = "0.6.5"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "fs", "signal", "sync", "time"] }
 toml = "1.2.3"
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache"] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2.191"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Networking_WinSock"] }

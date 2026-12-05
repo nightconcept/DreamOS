@@ -337,6 +337,17 @@ impl Drsh {
         }
     }
 
+    /// A session that goes on from a saved one: its history (oldest first)
+    /// and its current folder. Session variables are not saved, as in
+    /// Nushell, so it starts with none.
+    pub fn resume(history: Vec<String>, cwd: String) -> State {
+        State {
+            history: History::from_lines(history),
+            cwd,
+            ..State::default()
+        }
+    }
+
     /// Apply one input, and return the next state and the effects.
     pub fn update(mut state: State, input: Input, host: &mut dyn Host) -> (State, Vec<Effect>) {
         let mut out = Out::default();
@@ -374,6 +385,16 @@ impl Out {
 }
 
 impl State {
+    /// The lines run in this session, oldest first: what the host saves.
+    pub fn history(&self) -> &[String] {
+        self.history.lines()
+    }
+
+    /// The current folder in Dream's filesystem: what the host saves.
+    pub fn cwd(&self) -> &str {
+        &self.cwd
+    }
+
     fn start(
         &mut self,
         client: Client,

@@ -1,0 +1,458 @@
+//! The SQLite backend of [`Store`]: `computers/<name>/dream.db`.
+//!
+//! - **Durability.** WAL mode with `synchronous=FULL`: a commit is on disk
+//!   when [`Store::commit`] returns, and a process killed at any moment
+//!   leaves the last commit whole (SQLite rolls back a half-written
+//!   transaction on the next open). On macOS `fullfsync` is on too, so a
+//!   commit also survives a power cut there.
+//! - **One writer.** Only the `dream` process that holds the computer's
+//!   lock (`dream.lock`, see `session.rs`) opens the database, and it
+//!   writes one transition at a time under the computer's mutex. Each
+//!   transition is one `BEGIN IMMEDIATE` transaction, so commits keep one
+//!   order.
+//! - **Busy and locks.** No other writer exists, so `SQLITE_BUSY` comes only
+//!   from an outside reader (such as the `sqlite3` tool) that holds a lock
+//!   during a WAL checkpoint. The connection waits up to 5 s for it
+//!   (`busy_timeout`); after that the commit fails, nothing of it is kept,
+//!   and the session that sent it ends with the error.
+//! - **Schema.** Versioned from the start: `schema_migrations` lists the
+//!   migrations that ran. Version 1 is the journal (`inputs`, `commits`,
+//!   `commit_paths`), a flat file table (`files`), the sessions
+//!   (`sessions`, `history`) and `meta` (the last login). Decision 0001's
+//!   tree nodes and revision records come later as new tables (`nodes`) and
+//!   new columns of `commits` (a root hash and a parent), which a migration
+//!   adds without changing any table of version 1: `commits` is already one
+//!   record for each commit, in order.
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use drsh::{Client, FsKind, Login, Time};
+
+use super::{
+    Accepted, Changed, FileChange, Recent, Saved, SavedSession, Store, StoreError, Transition,
+};
+use crate::fault::{self, Point};
+
+/// The migrations, in order. Each runs once, in its own transaction.
+const MIGRATIONS: [(i64, &str); 1] = [(1, SCHEMA_1)];
+
+const SCHEMA_1: &str = "
+-- The ordered journal of inputs: each one is appended before it runs.
+CREATE TABLE inputs (
+    id     INTEGER PRIMARY KEY,   -- the order inputs were accepted in
+    session TEXT,                 -- the session key; NULL for the boot
+    kind   TEXT NOT NULL,         -- boot, start, keys or timer
+    data   TEXT NOT NULL,
+    at_ms  INTEGER NOT NULL,
+    status TEXT NOT NULL          -- accepted, done or interrupted
+);
+-- One record for each committed line, in the one global order (F2-04).
+CREATE TABLE commits (
+    seq   INTEGER PRIMARY KEY,
+    input INTEGER REFERENCES inputs(id),
+    at_ms INTEGER NOT NULL
+);
+-- The paths each commit changed, for the concurrency check.
+CREATE TABLE commit_paths (
+    seq     INTEGER NOT NULL REFERENCES commits(seq),
+    path    TEXT NOT NULL,
+    shallow INTEGER NOT NULL,     -- 1: only the modified time changed
+    PRIMARY KEY (seq, path, shallow)
+) WITHOUT ROWID;
+-- Dream's filesystem as it is now: one row for each entry.
+CREATE TABLE files (
+    path        TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL CHECK (kind IN ('file', 'dir')),
+    text        TEXT NOT NULL,
+    modified_ms INTEGER NOT NULL,
+    offset_min  INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE sessions (
+    key        TEXT PRIMARY KEY,
+    cwd        TEXT NOT NULL,
+    created_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE history (
+    session TEXT NOT NULL REFERENCES sessions(key),
+    n       INTEGER NOT NULL,
+    line    TEXT NOT NULL,
+    PRIMARY KEY (session, n)
+) WITHOUT ROWID;
+CREATE TABLE meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+";
+
+/// One SQLite database for one computer.
+pub struct Sqlite {
+    db: Connection,
+    in_tx: bool,
+}
+
+fn err(what: &str) -> impl Fn(rusqlite::Error) -> StoreError + '_ {
+    move |e| StoreError(format!("{what}: {e}"))
+}
+
+/// A count or id as SQLite's integer. They stay far below `i64::MAX`.
+fn int(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+fn kind_name(kind: FsKind) -> &'static str {
+    match kind {
+        FsKind::File => "file",
+        FsKind::Dir => "dir",
+    }
+}
+
+impl Sqlite {
+    /// Open (or make) the database at `path`, and run the migrations it
+    /// has not had.
+    pub fn open(path: &std::path::Path) -> Result<Sqlite, StoreError> {
+        let db = Connection::open(path).map_err(err("open"))?;
+        db.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(err("busy_timeout"))?;
+        let mode: String = db
+            .query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))
+            .map_err(err("journal_mode"))?;
+        if !mode.eq_ignore_ascii_case("wal") {
+            return Err(StoreError(format!(
+                "the database cannot use WAL mode (it uses {mode})"
+            )));
+        }
+        db.execute_batch(
+            "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ON;",
+        )
+        .map_err(err("pragmas"))?;
+        let mut store = Sqlite { db, in_tx: false };
+        store.migrate()?;
+        Ok(store)
+    }
+
+    fn migrate(&mut self) -> Result<(), StoreError> {
+        self.db
+            .execute_batch(
+                "CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version    INTEGER PRIMARY KEY,
+                    applied_ms INTEGER NOT NULL
+                )",
+            )
+            .map_err(err("schema_migrations"))?;
+        let have: i64 = self
+            .db
+            .query_row(
+                "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err("schema version"))?;
+        let newest = MIGRATIONS.last().map_or(0, |m| m.0);
+        if have > newest {
+            return Err(StoreError(format!(
+                "the database has schema version {have}, newer than this dream knows ({newest}); \
+                 use a newer dream"
+            )));
+        }
+        for (version, sql) in MIGRATIONS {
+            if version <= have {
+                continue;
+            }
+            let tx = self.db.transaction().map_err(err("migration"))?;
+            tx.execute_batch(sql)
+                .map_err(|e| StoreError(format!("migration {version}: {e}")))?;
+            tx.execute(
+                "INSERT INTO schema_migrations (version, applied_ms) VALUES (?1, ?2)",
+                params![version, now_ms()],
+            )
+            .map_err(err("migration"))?;
+            tx.commit().map_err(err("migration"))?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, t: &Transition) -> Result<(), StoreError> {
+        let at = t.at.map_or_else(now_ms, |at| at.unix_ms);
+        if let Some(input) = t.input {
+            self.db
+                .execute(
+                    "UPDATE inputs SET status = 'done' WHERE id = ?1",
+                    params![int(input)],
+                )
+                .map_err(err("journal"))?;
+        }
+        let input = t.input.map(int);
+        for commit in &t.commits {
+            self.db
+                .execute(
+                    "INSERT INTO commits (seq, input, at_ms) VALUES (?1, ?2, ?3)",
+                    params![int(commit.seq), input, at],
+                )
+                .map_err(err("journal"))?;
+            let mut insert = self
+                .db
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO commit_paths (seq, path, shallow) VALUES (?1, ?2, ?3)",
+                )
+                .map_err(err("journal"))?;
+            for c in &commit.changed {
+                insert
+                    .execute(params![int(commit.seq), c.path, c.shallow])
+                    .map_err(err("journal"))?;
+            }
+        }
+        for change in &t.files {
+            match change {
+                FileChange::Remove(path) if path == "/" => {
+                    self.db
+                        .execute("DELETE FROM files", [])
+                        .map_err(err("files"))?;
+                }
+                FileChange::Remove(path) => {
+                    // The path, and every path below it: `<path>/` up to
+                    // `<path>0` ('0' is the byte after '/').
+                    self.db
+                        .execute(
+                            "DELETE FROM files WHERE path = ?1 OR (path >= ?2 AND path < ?3)",
+                            params![path, format!("{path}/"), format!("{path}0")],
+                        )
+                        .map_err(err("files"))?;
+                }
+                FileChange::Put(entry) => {
+                    self.db
+                        .prepare_cached(
+                            "INSERT OR REPLACE INTO files (path, kind, text, modified_ms, offset_min)
+                             VALUES (?1, ?2, ?3, ?4, ?5)",
+                        )
+                        .and_then(|mut s| {
+                            s.execute(params![
+                                entry.path,
+                                kind_name(entry.kind),
+                                entry.text,
+                                entry.modified.unix_ms,
+                                entry.modified.offset_min
+                            ])
+                        })
+                        .map_err(err("files"))?;
+                }
+                FileChange::Touch { path, modified } => {
+                    self.db
+                        .execute(
+                            "UPDATE files SET modified_ms = ?2, offset_min = ?3 WHERE path = ?1",
+                            params![path, modified.unix_ms, modified.offset_min],
+                        )
+                        .map_err(err("files"))?;
+                }
+            }
+        }
+        if let Some(s) = &t.session {
+            self.db
+                .execute(
+                    "INSERT INTO sessions (key, cwd, created_ms) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (key) DO UPDATE SET cwd = excluded.cwd",
+                    params![s.key, s.cwd, at],
+                )
+                .map_err(err("session"))?;
+            let mut insert = self
+                .db
+                .prepare_cached("INSERT INTO history (session, n, line) VALUES (?1, ?2, ?3)")
+                .map_err(err("history"))?;
+            for (i, line) in s.lines.iter().enumerate() {
+                let n = u64::try_from(s.from + i).unwrap_or(u64::MAX);
+                insert
+                    .execute(params![s.key, int(n), line])
+                    .map_err(err("history"))?;
+            }
+        }
+        if let Some(login) = &t.login {
+            let json = serde_json::json!({
+                "unix_ms": login.at.unix_ms,
+                "offset_min": login.at.offset_min,
+                "client": login.client.name(),
+            });
+            self.db
+                .execute(
+                    "INSERT OR REPLACE INTO meta (key, value) VALUES ('last_login', ?1)",
+                    params![json.to_string()],
+                )
+                .map_err(err("last login"))?;
+        }
+        Ok(())
+    }
+}
+
+/// The host clock, for journal times when a transition gives none.
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+fn parse_login(text: &str) -> Result<Login, StoreError> {
+    let bad = || StoreError(format!("the last login is not a login record: {text}"));
+    let json: serde_json::Value = serde_json::from_str(text).map_err(|_| bad())?;
+    let unix_ms = json["unix_ms"].as_i64().ok_or_else(bad)?;
+    let offset_min = json["offset_min"]
+        .as_i64()
+        .and_then(|n| i32::try_from(n).ok())
+        .ok_or_else(bad)?;
+    let client = json["client"]
+        .as_str()
+        .and_then(Client::from_name)
+        .ok_or_else(bad)?;
+    Ok(Login {
+        at: Time {
+            unix_ms,
+            offset_min,
+        },
+        client,
+    })
+}
+
+impl Store for Sqlite {
+    fn load(&mut self) -> Result<Saved, StoreError> {
+        // Inputs that were accepted but never completed by a commit: the
+        // process died while they ran.
+        self.db
+            .execute(
+                "UPDATE inputs SET status = 'interrupted' WHERE status = 'accepted'",
+                [],
+            )
+            .map_err(err("recover the journal"))?;
+        let mut stmt = self
+            .db
+            .prepare("SELECT path, kind, text, modified_ms, offset_min FROM files")
+            .map_err(err("load files"))?;
+        let entries = stmt
+            .query_map([], |r| {
+                let kind: String = r.get(1)?;
+                Ok(super::Entry {
+                    path: r.get(0)?,
+                    kind: if kind == "dir" {
+                        FsKind::Dir
+                    } else {
+                        FsKind::File
+                    },
+                    text: r.get(2)?,
+                    modified: Time {
+                        unix_ms: r.get(3)?,
+                        offset_min: r.get(4)?,
+                    },
+                })
+            })
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .map_err(err("load files"))?;
+        drop(stmt);
+        let seq: i64 = self
+            .db
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| r.get(0))
+            .map_err(err("load the journal"))?;
+        let login: Option<String> = self
+            .db
+            .query_row("SELECT value FROM meta WHERE key = 'last_login'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err("load the last login"))?;
+        Ok(Saved {
+            entries,
+            seq: u64::try_from(seq).unwrap_or(0),
+            last_login: login.as_deref().map(parse_login).transpose()?,
+        })
+    }
+
+    fn session(&mut self, key: &str) -> Result<Option<SavedSession>, StoreError> {
+        let cwd: Option<String> = self
+            .db
+            .query_row("SELECT cwd FROM sessions WHERE key = ?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err("load the session"))?;
+        let Some(cwd) = cwd else {
+            return Ok(None);
+        };
+        let mut stmt = self
+            .db
+            .prepare_cached("SELECT line FROM history WHERE session = ?1 ORDER BY n")
+            .map_err(err("load the history"))?;
+        let history = stmt
+            .query_map([key], |r| r.get(0))
+            .and_then(Iterator::collect::<Result<Vec<String>, _>>)
+            .map_err(err("load the history"))?;
+        Ok(Some(SavedSession { cwd, history }))
+    }
+
+    fn accept(&mut self, input: &Accepted<'_>) -> Result<u64, StoreError> {
+        // Outside a transition's transaction this is its own durable commit.
+        self.db
+            .execute(
+                "INSERT INTO inputs (session, kind, data, at_ms, status)
+                 VALUES (?1, ?2, ?3, ?4, 'accepted')",
+                params![input.session, input.kind, input.data, input.at.unix_ms],
+            )
+            .map_err(err("journal the input"))?;
+        u64::try_from(self.db.last_insert_rowid())
+            .map_err(|_| StoreError("journal the input: a negative id".to_owned()))
+    }
+
+    fn begin(&mut self) -> Result<(), StoreError> {
+        if !self.in_tx {
+            self.db
+                .execute_batch("BEGIN IMMEDIATE")
+                .map_err(err("begin"))?;
+            self.in_tx = true;
+        }
+        Ok(())
+    }
+
+    fn changed_since(&mut self, seq: u64, max: usize) -> Result<Recent, StoreError> {
+        let mut stmt = self
+            .db
+            .prepare_cached(
+                "SELECT path, shallow FROM commit_paths WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            )
+            .map_err(err("read the journal"))?;
+        let limit = int(u64::try_from(max).unwrap_or(u64::MAX).saturating_add(1));
+        let mut changed = stmt
+            .query_map(params![int(seq), limit], |r| {
+                Ok(Changed {
+                    path: r.get(0)?,
+                    shallow: r.get(1)?,
+                })
+            })
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .map_err(err("read the journal"))?;
+        let more = changed.len() > max;
+        changed.truncate(max);
+        Ok(Recent { changed, more })
+    }
+
+    fn commit(&mut self, transition: &Transition) -> Result<(), StoreError> {
+        self.begin()?;
+        if let Err(e) = self.write(transition) {
+            self.rollback();
+            return Err(e);
+        }
+        fault::hit(Point::MidCommit);
+        match self.db.execute_batch("COMMIT") {
+            Ok(()) => {
+                self.in_tx = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.rollback();
+                Err(StoreError(format!("commit: {e}")))
+            }
+        }
+    }
+
+    fn rollback(&mut self) {
+        if self.in_tx {
+            // A failed rollback leaves SQLite to roll the transaction back
+            // itself (it does on any error that ends one).
+            let _ = self.db.execute_batch("ROLLBACK");
+            self.in_tx = false;
+        }
+    }
+}
