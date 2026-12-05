@@ -36,7 +36,7 @@ const { isSafeInteger, isInteger, isNaN: numberIsNaN } = Number;
 const { isArray } = Array;
 const { stringify: jsonStringify } = JSON;
 const { imul } = Math;
-const { getTime, toString: dateText } = RealDate.prototype;
+const { getTime } = RealDate.prototype;
 const ObjectPrototype = Object.prototype;
 const { toString: functionText } = Function.prototype;
 const { startsWith } = String.prototype;
@@ -50,6 +50,7 @@ const ErrorOf = Error;
 
 // The snapshot's fields, read once, before the app's code runs.
 const NOW_MS = snapshot.now_ms;
+const OFFSET_MIN = snapshot.offset_min;
 const SEED = snapshot.seed;
 const MAX_TEXT = snapshot.max_text;
 
@@ -70,6 +71,112 @@ function define(name, value) {
 
 // --- Time and randomness: only recorded sources -------------------------
 
+// Local time is the recorded UTC offset of the call (`offset_min`), not the
+// host's time zone: the local-time methods of `Date` (`getHours`,
+// `setDate`, `toString`, `getTimezoneOffset`, …), the constructor with
+// year, month, … and parsing a time with no zone all use that one fixed
+// offset, with no daylight saving rules. So a replayed call sees the same
+// local time, and the host's time zone never reaches the app.
+const DateProto = RealDate.prototype;
+const {
+  setTime,
+  getTimezoneOffset: hostZoneOffset,
+  getUTCFullYear, getUTCMonth, getUTCDate, getUTCDay, getUTCHours, getUTCMinutes, getUTCSeconds,
+  getUTCMilliseconds, setUTCFullYear, setUTCMonth, setUTCDate, setUTCHours, setUTCMinutes,
+  setUTCSeconds, setUTCMilliseconds,
+} = DateProto;
+const { UTC: realUTC, parse: realParse } = RealDate;
+const OFFSET_MS = OFFSET_MIN * 60000;
+// A date whose UTC fields are `d`'s local fields.
+const shifted = (d) => new RealDate(apply(getTime, d, []) + OFFSET_MS);
+const fromLocal = (ms) => ms - OFFSET_MS;
+// A time with a zone (`Z`, `GMT`, `UTC`, `+01:00`), or a date-only ISO
+// form (`2024-01-15`, UTC by the spec), is parsed as it is; any other time
+// was read in the host's zone, so it is moved to the recorded offset.
+const HAS_ZONE = /(?:Z|GMT|UTC|UT|[+-]\d{2}(?::?\d{2})?)(?:\s*\([^)]*\))?\s*$/i;
+function localParse(text) {
+  const s = StringOf(text);
+  const t = realParse(s);
+  if (numberIsNaN(t) || apply(exec, HAS_ZONE, [s]) !== null) return t;
+  const host = apply(hostZoneOffset, new RealDate(t), []);
+  return t - host * 60000 - OFFSET_MS;
+}
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad = (n, width) => {
+  let t = StringOf(n);
+  while (t.length < width) t = `0${t}`;
+  return t;
+};
+const yearText = (y) => (y < 0 ? `-${pad(-y, 4)}` : pad(y, 4));
+const zoneText = () => {
+  const m = OFFSET_MIN < 0 ? -OFFSET_MIN : OFFSET_MIN;
+  return `GMT${OFFSET_MIN < 0 ? "-" : "+"}${pad((m / 60) | 0, 2)}${pad(m % 60, 2)}`;
+};
+// The local fields of a date, or `undefined` if it is invalid.
+function fields(d) {
+  const s = shifted(d);
+  if (numberIsNaN(apply(getTime, s, []))) return undefined;
+  return {
+    y: apply(getUTCFullYear, s, []),
+    mo: apply(getUTCMonth, s, []),
+    d: apply(getUTCDate, s, []),
+    wd: apply(getUTCDay, s, []),
+    h: apply(getUTCHours, s, []),
+    mi: apply(getUTCMinutes, s, []),
+    se: apply(getUTCSeconds, s, []),
+  };
+}
+const dateOnly = (f) => `${DAYS[f.wd]} ${MONTHS[f.mo]} ${pad(f.d, 2)} ${yearText(f.y)}`;
+const timeOnly = (f) => `${pad(f.h, 2)}:${pad(f.mi, 2)}:${pad(f.se, 2)} ${zoneText()}`;
+const localeDate = (f) => `${pad(f.mo + 1, 2)}/${pad(f.d, 2)}/${yearText(f.y)}`;
+const localeTime = (f) => `${pad(f.h % 12 === 0 ? 12 : f.h % 12, 2)}:${pad(f.mi, 2)}:${pad(f.se, 2)} ${f.h < 12 ? "AM" : "PM"}`;
+function text(make) {
+  return function () {
+    const f = fields(this);
+    return f === undefined ? "Invalid Date" : make(f);
+  };
+}
+const localString = text((f) => `${dateOnly(f)} ${timeOnly(f)}`);
+const local = create(null);
+local.toString = localString;
+local.toDateString = text(dateOnly);
+local.toTimeString = text(timeOnly);
+local.toLocaleString = text((f) => `${localeDate(f)}, ${localeTime(f)}`);
+local.toLocaleDateString = text(localeDate);
+local.toLocaleTimeString = text(localeTime);
+local.getTimezoneOffset = function getTimezoneOffset() {
+  return numberIsNaN(apply(getTime, this, [])) ? NaN : -OFFSET_MIN;
+};
+for (const [name, utc] of [
+  ["getFullYear", getUTCFullYear], ["getMonth", getUTCMonth], ["getDate", getUTCDate],
+  ["getDay", getUTCDay], ["getHours", getUTCHours], ["getMinutes", getUTCMinutes],
+  ["getSeconds", getUTCSeconds], ["getMilliseconds", getUTCMilliseconds],
+]) {
+  local[name] = function () {
+    return apply(utc, shifted(this), []);
+  };
+}
+for (const [name, utc] of [
+  ["setFullYear", setUTCFullYear], ["setMonth", setUTCMonth], ["setDate", setUTCDate],
+  ["setHours", setUTCHours], ["setMinutes", setUTCMinutes], ["setSeconds", setUTCSeconds],
+  ["setMilliseconds", setUTCMilliseconds],
+]) {
+  local[name] = function (...args) {
+    const s = shifted(this);
+    apply(utc, s, args);
+    return apply(setTime, this, [fromLocal(apply(getTime, s, []))]);
+  };
+}
+local.getYear = function getYear() {
+  return apply(getUTCFullYear, shifted(this), []) - 1900;
+};
+for (const name of keys(local)) {
+  defineProperty(DateProto, name, data(local[name], true, false, true));
+}
+// `Date.parse` reads a time with no zone at the recorded offset too.
+defineProperty(RealDate, "parse", data(localParse, true, false, true));
+
 // `Date` reads the recorded clock, not the host's. A proxy keeps
 // `Date.prototype`, so `instanceof Date` still holds for every date, a
 // `Datetime` too. It is installed before `Datetime` is defined, so
@@ -83,9 +190,16 @@ function define(name, value) {
 // their `target`.
 const recordedNow = () => NOW_MS;
 const dateHandler = create(null);
-dateHandler.construct = (target, args, newTarget) =>
-  construct(target, args.length === 0 ? [recordedNow()] : args, newTarget);
-dateHandler.apply = () => apply(dateText, new RealDate(recordedNow()), []);
+dateHandler.construct = (target, args, newTarget) => {
+  if (args.length === 0) return construct(target, [recordedNow()], newTarget);
+  if (args.length === 1) {
+    const v = args[0];
+    return construct(target, [typeof v === "string" ? localParse(v) : v], newTarget);
+  }
+  // Year, month, … are local time.
+  return construct(target, [fromLocal(apply(realUTC, RealDate, args))], newTarget);
+};
+dateHandler.apply = () => apply(localString, new RealDate(recordedNow()), []);
 dateHandler.get = (target, key, receiver) => (key === "now" ? recordedNow : reflectGet(target, key, receiver));
 const RecordedDate = new Proxy(RealDate, freeze(dateHandler));
 defineProperty(RealDate, "now", data(recordedNow, false, false, false));
@@ -94,6 +208,32 @@ defineProperty(globalThis, "Date", data(RecordedDate, true, false, true));
 
 // `performance.now()` reads the host clock.
 deleteProperty(globalThis, "performance");
+
+// --- No eval and no Function constructors (PRD §5 safety profile) ---------
+
+// An app may not compile code at run time: `eval`, `new Function(…)`, and
+// the constructors of generator, async and async generator functions
+// (reachable as `(function* () {}).constructor`). Each is replaced by a
+// proxy whose call and construct throw an `EvalError`; the proxy keeps
+// `.prototype`, so `instanceof Function` still holds.
+const EvalErrorOf = EvalError;
+const noEval = (what) => () => {
+  throw new EvalErrorOf(`an app may not use ${what}: it compiles code at run time (PRD §5)`);
+};
+const evalHandler = (what) => {
+  const h = create(null);
+  h.apply = noEval(what);
+  h.construct = noEval(what);
+  return freeze(h);
+};
+defineProperty(globalThis, "eval", data(new Proxy(eval, evalHandler("`eval`")), true, false, true));
+for (const sample of [function () {}, function* () {}, async function () {}, async function* () {}]) {
+  const proto = getPrototypeOf(sample);
+  const Real = proto.constructor;
+  const blocked = new Proxy(Real, evalHandler("the Function constructor"));
+  defineProperty(proto, "constructor", data(blocked, false, false, false));
+  if (Real === Function) defineProperty(globalThis, "Function", data(blocked, true, false, true));
+}
 
 // `Math.random` is seeded, so a replayed call draws the same numbers.
 // Mulberry32: small and fast, not for cryptography.
