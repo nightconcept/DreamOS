@@ -1,0 +1,151 @@
+// F3-04: the verify-dream helper (.claude/skills/verify-dream/scripts/verify-dream.mjs)
+// launches Dream, drives it through the terminal socket and the page, keeps
+// the evidence and cleans up. These tests run it as an agent does, so the
+// skill cannot rot.
+
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { connect } from "node:net";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { dreamBin } from "./dream.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const HELPER = join(ROOT, ".claude", "skills", "verify-dream", "scripts", "verify-dream.mjs");
+const TARGET = resolve(ROOT, process.env.CARGO_TARGET_DIR || "target");
+
+/** A fresh evidence folder for one test, under target/. */
+function verifyDir(name) {
+  const dir = join(TARGET, "browser", "verify-dream", `${name}-${process.pid}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Run the helper; give its exit code and its parsed --json output. */
+function helper(dir, ...args) {
+  const r = spawnSync(process.execPath, [HELPER, ...args, "--json"], {
+    env: { ...process.env, DREAM_VERIFY_DIR: dir, DREAM_BIN: dreamBin() },
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  let json;
+  try {
+    json = JSON.parse(r.stdout);
+  } catch {
+    throw new Error(`verify-dream ${args.join(" ")} printed no JSON (exit ${r.status}):\n${r.stdout}\n${r.stderr}`);
+  }
+  return { code: r.status, json };
+}
+
+function portOpen(port) {
+  return new Promise((done) => {
+    const sock = connect({ host: "127.0.0.1", port });
+    sock.once("connect", () => { sock.destroy(); done(true); });
+    sock.once("error", () => done(false));
+  });
+}
+
+test("verify-dream launches Dream, drives it, keeps the evidence and leaves nothing behind", async () => {
+  test.setTimeout(180_000);
+  const dir = verifyDir("end-to-end");
+  try {
+    const up = helper(dir, "up", "--name", "e2e");
+    expect(up.code, JSON.stringify(up.json)).toBe(0);
+    expect(up.json.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(existsSync(up.json.home)).toBe(true);
+    const runDir = join(dir, "e2e");
+    expect(up.json.run_dir).toBe(runDir);
+
+    // A second up while one runs is refused, and says what to do.
+    const again = helper(dir, "up");
+    expect(again.code).toBe(1);
+    expect(again.json.error).toContain("already up");
+    expect(again.json.hint).toContain("down");
+
+    const doctor = helper(dir, "doctor");
+    expect(doctor.code, JSON.stringify(doctor.json)).toBe(0);
+    expect(doctor.json).toMatchObject({ ok: true, healthy: true, ready: true });
+    expect(doctor.json.checks.map((c) => c.name)).toEqual(["process", "page", "config", "terminal"]);
+
+    const run = helper(dir, "run", "mkdir notes", "ls", "nope", "let x = 3", "$x + 1", "--expect", "notes");
+    expect(run.code, JSON.stringify(run.json)).toBe(0);
+    expect(run.json.results.map((r) => [r.line, r.status, r.error])).toEqual([
+      ["mkdir notes", "ok", null],
+      ["ls", "ok", null],
+      ["nope", "error", "drsh::parser::unknown_command"],
+      ["let x = 3", "ok", null],
+      ["$x + 1", "ok", null],
+    ]);
+    expect(run.json.results[0].output).toBe("");
+    expect(run.json.results[1].output).toContain("│ 0 │ notes │ dir  │");
+    expect(run.json.results[2].output).toMatch(/^Error: drsh::parser::unknown_command\n {2}× unknown command `nope`/);
+    expect(run.json.results[4].output).toBe("4");
+
+    // The next run goes on in the same session: same folder, no variables.
+    const cd = helper(dir, "run", "cd notes");
+    expect(cd.code).toBe(0);
+    const resumed = helper(dir, "run", "pwd", "sleep 1sec");
+    expect(resumed.json.resumed).toBe(true);
+    expect(resumed.json.results.map((r) => [r.output, r.status])).toEqual([["/home/notes", "ok"], ["", "ok"]]);
+
+    // A missing --expect fails the run, and a stuck line times out.
+    const missing = helper(dir, "run", "echo hello", "sleep 10sec", "echo after", "--expect", "goodbye", "--timeout", "2");
+    expect(missing.code).toBe(1);
+    expect(missing.json.results.map((r) => r.status)).toEqual(["ok", "timeout", "ok"]);
+    expect(missing.json.expect).toEqual([{ text: "goodbye", found: false }]);
+    expect(missing.json.problems.join("\n")).toContain("--expect \"goodbye\" is not in the output");
+
+    const shot = helper(dir, "shot", "--type", "ls /\\n", "--wait-for", "/config", "--name", "ls");
+    expect(shot.code, JSON.stringify(shot.json)).toBe(0);
+    expect(shot.json.png).toBe(join(runDir, "shot-1-ls.png"));
+    expect(existsSync(shot.json.png)).toBe(true);
+    expect(readFileSync(shot.json.txt, "utf8")).toContain("/config");
+
+    const down = helper(dir, "down");
+    expect(down.code, JSON.stringify(down.json)).toBe(0);
+    expect(down.json.checks.map((c) => [c.name, c.ok])).toEqual([["process", true], ["port", true], ["home", true]]);
+
+    // Nothing is left: no process, port, DREAM_HOME or state.
+    expect(await portOpen(up.json.port)).toBe(false);
+    expect(existsSync(up.json.home)).toBe(false);
+    expect(existsSync(join(dir, "current.json"))).toBe(false);
+    let running = true;
+    try { process.kill(up.json.pid, 0); } catch { running = false; }
+    expect(running).toBe(false);
+
+    // The evidence survived the cleanup.
+    for (const f of ["dream.log", "transcript.txt", "transcript.jsonl", "summary.json", "shot-1-ls.png", "shot-1-ls.txt"]) {
+      expect(existsSync(join(runDir, f)), f).toBe(true);
+    }
+    const transcript = readFileSync(join(runDir, "transcript.txt"), "utf8");
+    expect(transcript).toContain("❯ ls\n╭");
+    expect(transcript).toContain("[error drsh::parser::unknown_command]");
+    expect(transcript).toContain("❯ pwd\n/home/notes\n[ok]");
+    expect(transcript).toContain("## shot 1:");
+    expect(transcript).toContain("ok   home");
+    expect(readFileSync(join(runDir, "dream.log"), "utf8")).toContain("DREAM v");
+    expect(JSON.parse(readFileSync(join(runDir, "summary.json"), "utf8")).ok).toBe(true);
+  } finally {
+    helper(dir, "down");
+  }
+});
+
+test("verify-dream says what to do when Dream is not up", () => {
+  const dir = verifyDir("not-up");
+  for (const cmd of [["run", "ls"], ["doctor"], ["shot"]]) {
+    const r = helper(dir, ...cmd);
+    expect(r.code, cmd.join(" ")).toBe(1);
+    expect(r.json).toMatchObject({ ok: false, error: "Dream is not up", hint: "run: verify-dream up" });
+  }
+  const down = helper(dir, "down");
+  expect(down.code).toBe(0);
+  expect(down.json).toMatchObject({ ok: true, nothing: true });
+  const usage = helper(dir, "run");
+  expect(usage.code).toBe(2);
+  expect(usage.json.error).toBe("no line to run");
+  const unknown = helper(dir, "start");
+  expect(unknown.code).toBe(2);
+  expect(unknown.json.hint).toContain("up, doctor, run, shot, down");
+});

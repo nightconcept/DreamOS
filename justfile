@@ -47,6 +47,11 @@ screenshot url *args:
     @[ -d tests/browser/node_modules ] || (cd tests/browser && npm ci --silent >/dev/null 2>&1) || true
     @node tests/browser/screenshot.mjs "$@"
 
+# launch and drive Dream for evidence: up, doctor, run, shot, down (see .claude/skills/verify-dream)
+[positional-arguments]
+verify *args:
+    @node .claude/skills/verify-dream/scripts/verify-dream.mjs "$@"
+
 # format code (tidy only)
 fmt:
     cargo fmt --all
