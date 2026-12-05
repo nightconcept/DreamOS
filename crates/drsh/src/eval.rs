@@ -811,6 +811,55 @@ pub(crate) fn order(left: &Value, right: &Value) -> Option<Option<Ordering>> {
     })
 }
 
+/// `==`: the same value. An int and a float are equal if they are the same
+/// number, at any depth (`[1] == [1.0]`, as `1 == 1.0`). A walk with a
+/// stack, not recursion.
+fn equal(left: &Value, right: &Value) -> bool {
+    use Value::{Float, Int, List, Record, Table};
+    let mut stack = vec![(left, right)];
+    while let Some(pair) = stack.pop() {
+        match pair {
+            (Int(a), Int(b)) if a != b => return false,
+            (Int(n), Float(f)) | (Float(f), Int(n))
+                if compare_int_float(*n, *f) != Some(Ordering::Equal) =>
+            {
+                return false;
+            }
+            (Int(_), Int(_) | Float(_)) | (Float(_), Int(_)) => {}
+            (List(a), List(b)) => {
+                if a.len() != b.len() {
+                    return false;
+                }
+                stack.extend(a.iter().zip(b));
+            }
+            (Record(a), Record(b)) => {
+                if a.len() != b.len() || a.iter().zip(b).any(|((x, _), (y, _))| x != y) {
+                    return false;
+                }
+                stack.extend(a.iter().zip(b).map(|((_, x), (_, y))| (x, y)));
+            }
+            (
+                Table {
+                    columns: ca,
+                    rows: ra,
+                },
+                Table {
+                    columns: cb,
+                    rows: rb,
+                },
+            ) => {
+                if ca != cb || ra.len() != rb.len() {
+                    return false;
+                }
+                stack.extend(ra.iter().flatten().zip(rb.iter().flatten()));
+            }
+            (a, b) if a != b => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Apply a comparison or arithmetic operator.
 pub(crate) fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error> {
     use Value::{Duration, Filesize, Float, Int};
@@ -835,14 +884,7 @@ pub(crate) fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error
     };
     match op {
         Op::Eq | Op::Ne => {
-            let same = match (left, right) {
-                (Int(a), Int(b)) => a == b,
-                (Int(n), Float(f)) | (Float(f), Int(n)) => {
-                    compare_int_float(*n, *f) == Some(Ordering::Equal)
-                }
-                _ => left == right,
-            };
-            Ok(Value::Bool(same == (op == Op::Eq)))
+            Ok(Value::Bool(equal(left, right) == (op == Op::Eq)))
         }
         Op::Lt | Op::Le | Op::Gt | Op::Ge => {
             let order = match order(left, right) {

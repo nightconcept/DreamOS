@@ -79,7 +79,7 @@ Details of the grammar as built (F2-02):
 - `==` and `!=` compare any two values. Two ints compare as ints, exactly. An
   int and a float are equal only if they are the same number (no rounding:
   `9007199254740993 == 9007199254740992.0` is false), and they order the same
-  way. `<`,
+  way. The same holds inside lists, records and tables: `[1] == [1.0]`. `<`,
   `<=`, `>`, `>=` compare numbers, strings, filesizes, durations or
   datetimes of one kind. Comparisons do not chain: `a < b < c` is an error.
   `not` binds looser than comparisons: `not a == b` is `not (a == b)`.

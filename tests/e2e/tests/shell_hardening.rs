@@ -184,3 +184,21 @@ fn which_reads_a_subcommand_from_two_words() -> Result<(), Error> {
     run(&mut term, "which date | get type.0", "builtin")?;
     Ok(())
 }
+
+// --- Equality (F2-02 r2) ---
+
+#[test]
+fn an_int_equals_the_same_float_inside_lists_and_records() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "1 == 1.0", "true")?;
+    run(&mut term, "[1] == [1.0]", "true")?;
+    run(&mut term, "{a: [1, 2]} == {a: [1.0, 2]}", "true")?;
+    run(&mut term, "[{n: 1}, {n: 2}] == [{n: 1.0}, {n: 2.0}]", "true")?;
+    run(&mut term, "[1] != [1.0]", "false")?;
+    run(&mut term, "[1] == [1.5]", "false")?;
+    run(&mut term, "[1, 2] == [1]", "false")?;
+    run(&mut term, "{a: 1} == {b: 1.0}", "false")?;
+    run(&mut term, "[9007199254740993] == [9007199254740992.0]", "false")?;
+    Ok(())
+}
