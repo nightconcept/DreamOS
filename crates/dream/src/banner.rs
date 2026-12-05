@@ -12,49 +12,76 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::{MAIN_SEPARATOR, Path};
 
-use crate::home::user_home;
+use drsh::theme::Role;
 
-const BOLD: &str = "\x1b[1m";
-const DIM: &str = "\x1b[2m";
-const GREEN: &str = "\x1b[32m";
-const MAGENTA: &str = "\x1b[35m";
-const CYAN: &str = "\x1b[36m";
-const RESET: &str = "\x1b[0m";
+use crate::home::user_home;
 
 /// Write the banner. Colors only go to a terminal, and never when
 /// `NO_COLOR` is set to a non-empty value.
 pub fn write(out: &mut impl Write, ready_ms: u128, local: &str, home: &Path) -> io::Result<()> {
     let color =
         io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
-    let paint = |code: &str, text: &str| {
+    let paint = |role: Role, text: &str| {
         if color {
-            format!("{code}{text}{RESET}")
+            role.paint(text)
         } else {
             text.to_owned()
         }
     };
-    let arrow = paint(GREEN, "➜");
-    let title = paint(
-        &format!("{BOLD}{MAGENTA}"),
-        &format!("DREAM v{}", env!("CARGO_PKG_VERSION")),
+    let arrow = paint(Role::BannerArrow, "➜");
+    let title = format!(
+        "{} {}",
+        paint(Role::BannerName, "DREAM"),
+        paint(
+            Role::BannerVersion,
+            &format!("v{}", env!("CARGO_PKG_VERSION"))
+        ),
     );
-    let ready = paint(DIM, &format!("ready in {ready_ms} ms"));
+    let ready = format!(
+        "{}{}{}",
+        paint(Role::BannerReadyText, "ready in "),
+        paint(Role::BannerReadyTime, &ready_ms.to_string()),
+        paint(Role::BannerReadyText, " ms"),
+    );
     writeln!(out)?;
     writeln!(out, "  {title}  {ready}")?;
     writeln!(out)?;
     writeln!(
         out,
         "  {arrow}  {}   {}",
-        paint(BOLD, "Local:"),
-        paint(CYAN, local)
+        paint(Role::BannerLabel, "Local:"),
+        url(local, &paint)
     )?;
     writeln!(
         out,
         "  {arrow}  {}    {}",
-        paint(BOLD, "Data:"),
-        tilde(home)
+        paint(Role::BannerLabel, "Data:"),
+        paint(Role::BannerData, &tilde(home))
     )?;
     writeln!(out)
+}
+
+/// Paint a URL in the URL role, with its port in the port role.
+fn url(local: &str, paint: &impl Fn(Role, &str) -> String) -> String {
+    let host_start = local.find("://").map_or(0, |i| i + 3);
+    let Some(colon) = local[host_start..].find(':').map(|i| host_start + i + 1) else {
+        return paint(Role::BannerUrl, local);
+    };
+    let digits = local[colon..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .count();
+    if digits == 0 {
+        return paint(Role::BannerUrl, local);
+    }
+    let (head, rest) = local.split_at(colon);
+    let (port, tail) = rest.split_at(digits);
+    format!(
+        "{}{}{}",
+        paint(Role::BannerUrl, head),
+        paint(Role::BannerPort, port),
+        paint(Role::BannerUrl, tail)
+    )
 }
 
 /// Show `path` with the user's home dir as `~`.

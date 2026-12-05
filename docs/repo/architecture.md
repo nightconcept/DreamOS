@@ -105,7 +105,9 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-- `crates/drsh`: the shell library (empty so far).
+- `crates/drsh`: the shell library. `build.rs` generates `drsh::theme` (the
+  `Role` enum and both palettes) from `web/theme/tokyo-night.json`. The `dream`
+  banner takes its colors from `Role`.
 - `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`) and the tests.
   Dependencies: tempfile, tungstenite, ureq, serde_json.
 - `tests/browser`: Playwright tests (`*.spec.mjs`, `playwright.config.mjs`).

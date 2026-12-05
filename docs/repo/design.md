@@ -9,6 +9,9 @@ The files are:
 - [`web/theme/tokyo-night.json`](../../web/theme/tokyo-night.json): the source
   schemes, the patched palette, the semantic tokens and an xterm.js `ITheme`
   for each theme. F1-04 loads the `xterm` object as it is.
+- `roles` in the JSON: every role in the tables of
+  [drsh and banner roles](#drsh-and-banner-roles), as `{ ansi, bold }`. An
+  `ansi` of `null` means the terminal's default foreground (SGR `39`).
 - [`web/theme/tokyo-night.css`](../../web/theme/tokyo-night.css): the same
   values as CSS custom properties.
 - [`web/theme/LICENSE-tokyo-night`](../../web/theme/LICENSE-tokyo-night): the
@@ -28,7 +31,11 @@ The files are:
    `--ansi-N`.
 5. Body text uses `fg`. Do not put essential text in `fg-muted`, and never put
    text in `fg-subtle`. See [Contrast](#contrast).
-6. If you change a value, change the JSON and the CSS together, and run the
+6. Code uses `drsh::theme::Role`, and never raw ANSI indices, SGR codes or hex.
+   `build.rs` in `crates/drsh` generates `drsh::theme` from the JSON: the
+   `Role` enum (`Role::ansi()`, `Role::sgr()`), and both palettes as `const`
+   data. Add a role to the `roles` object in the JSON, and then use it.
+7. If you change a value, change the JSON and the CSS together, and run the
    contrast check again.
 
 ## Sources and licenses
@@ -270,11 +277,25 @@ hints. Numbers use base09 orange, as base16 styling and Tokyo Night do.
 | `$` after a failed command | 1 red | `31` |
 | typed input | default | `39` |
 
+### Session start and prompt
+
+Roles for the greeting and the two-line prompt in [drsh.md](drsh.md).
+
+| Role | Index | SGR |
+|---|---|---|
+| crescent glyph (accent) | 4 blue | `34` |
+| greeting name and version | default, bold | `1` |
+| active theme name, `muted` | 20 muted | `38;5;20` |
+| `❯` after success | 2 green | `32` |
+| `❯` after an error | 1 red | `31` |
+| `❯` while a line runs | 4 blue | `34` |
+| clock | 20 muted | `38;5;20` |
+
 ### `dream up` banner (host terminal, indices 0–15 only)
 
 | Role | Index | SGR |
 |---|---|---|
-| `dream` name | 4 blue, bold | `1;34` |
+| `DREAM` name | 4 blue, bold | `1;34` |
 | version `v0.1.0` | 5 magenta | `35` |
 | `ready in` text | default | `39` |
 | ready time value `212` | default, bold | `1` |

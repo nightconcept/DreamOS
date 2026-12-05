@@ -294,6 +294,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "clap",
+ "drsh",
  "notify",
  "open",
  "rust-embed",
@@ -308,6 +309,7 @@ dependencies = [
 name = "dream-e2e"
 version = "0.1.0"
 dependencies = [
+ "drsh",
  "libc",
  "serde_json",
  "tempfile",
@@ -318,6 +320,9 @@ dependencies = [
 [[package]]
 name = "drsh"
 version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
 
 [[package]]
 name = "equivalent"

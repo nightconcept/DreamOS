@@ -14,3 +14,6 @@ ureq = { version = "3.5.2", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
+
+[dev-dependencies]
+drsh = { path = "../../crates/drsh" }
