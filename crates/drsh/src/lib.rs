@@ -477,6 +477,14 @@ impl State {
             Ok(_) => Role::PromptOk,
             Err(_) => Role::PromptError,
         };
+        // A line that moved to another folder sets the title first (it
+        // moves no cursor), so the line's output and its gap stay together.
+        if let Ok(done) = &outcome
+            && done.wait_ms == 0
+            && let Some(cwd) = &done.cwd
+        {
+            self.set_title(cwd, out);
+        }
         out.text.push_str(&self.editor.flush_full(role, cols));
         // The cursor is on the last row of the line; the break goes one lower.
         let up = self.editor.row() + 1;
@@ -590,11 +598,11 @@ impl State {
     /// Print the two-line prompt on a new line. `blank` puts an empty line
     /// before it, to set it apart from the output above.
     fn prompt(&mut self, host: &mut dyn Host, out: &mut Out, blank: bool) {
+        let cwd = self.cwd.clone();
+        self.set_title(&cwd, out);
         if blank {
             out.text.push_str("\r\n");
         }
-        // After the blank line, so a line's output and its gap stay whole.
-        self.set_title(out);
         self.info_line(host, out);
         self.editor.forget_position();
         let cols = host.term_size().cols;
@@ -603,8 +611,8 @@ impl State {
     }
 
     /// Set the terminal title (OSC 2) to `dream — <folder>` when it changes.
-    fn set_title(&mut self, out: &mut Out) {
-        let title = format!("dream — {}", prompt::short_folder(&self.cwd));
+    fn set_title(&mut self, cwd: &str, out: &mut Out) {
+        let title = format!("dream — {}", prompt::short_folder(cwd));
         if title != self.title {
             let _ = write!(out.text, "\x1b]2;{title}\x07");
             self.title = title;
