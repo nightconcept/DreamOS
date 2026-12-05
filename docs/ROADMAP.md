@@ -120,7 +120,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The GitHub CI `test` job is green on `windows-latest` and `ubuntu-latest` for the fix commit. The implementer may push the item branch and start the workflow with `workflow_dispatch` on that ref to prove it, since Windows cannot run locally.
 
 ### F1-09 · Premium terminal look (direction A, "Ghostty clean")
-- status: implementing
+- status: reviewing
 - deps: F1-07
 - model: opus
 - done when:

@@ -74,3 +74,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:17 | F1-09 | implementer | opus | item/F1-09 | started
 - 2026-12-04 21:25 | F1-08 | implementer | opus | item/F1-08 | done 6afafd4, CI green run 47483282668
 - 2026-12-04 21:25 | F1-08 | reviewer | opus | item/F1-08 | started r1
+- 2026-12-04 21:31 | F1-09 | implementer | opus | item/F1-09 | done ee497b7
+- 2026-12-04 21:31 | F1-09 | reviewer | opus | item/F1-09 | started r1
