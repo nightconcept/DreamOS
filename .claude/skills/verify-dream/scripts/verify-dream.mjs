@@ -692,7 +692,8 @@ function portOpen(port) {
   return new Promise((done) => {
     const sock = connect({ host: "127.0.0.1", port });
     const end = (open) => { sock.destroy(); done(open); };
-    sock.setTimeout(2000, () => end(true));
+    // A refused loopback connect takes about 2 s on Windows: wait longer.
+    sock.setTimeout(10_000, () => end(true));
     sock.once("connect", () => end(true));
     sock.once("error", () => end(false));
   });

@@ -56,7 +56,7 @@ tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
 scripts/             clean.py, release.py (Python 3.13, stdlib only)
-.claude/skills/       agent skills; verify-dream/ has the helper `just verify` runs and the feature map
+.claude/skills/      agent skills; verify-dream/ has the helper `just verify` runs and the feature map
 target/              every build and test output (gitignored)
 ```
 
