@@ -62,7 +62,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests cover the banner fields, the port fallback, `DREAM_HOME` creation, and clean shutdown.
 
 ### F1-04 · Web terminal page
-- status: todo
+- status: implementing
 - deps: F1-03
 - model: opus
 - done when:
