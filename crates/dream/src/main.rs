@@ -57,7 +57,9 @@ struct UpArgs {
     #[arg(long)]
     dev: bool,
     /// Address to listen on, for example 0.0.0.0 for every interface (default:
-    /// 127.0.0.1 and [::1], loopback only)
+    /// 127.0.0.1 and [::1], loopback only). Warning: a non-loopback address
+    /// exposes Dream's terminal on the network with no authentication; only do
+    /// this inside a container or on a trusted network
     #[arg(long, value_name = "ADDR")]
     host: Option<IpAddr>,
 }

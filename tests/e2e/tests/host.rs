@@ -4,7 +4,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::time::Duration;
 
-use dream_e2e::{Dream, Error};
+use dream_e2e::{Dream, Error, dream_bin};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -138,4 +138,18 @@ fn host_that_is_not_an_ip_address_is_an_error() {
     assert!(err.contains("--host"), "{err}");
     assert!(err.contains("example"), "{err}");
     assert!(!err.contains("panicked"), "{err}");
+}
+
+#[test]
+fn up_help_warns_that_a_non_loopback_host_has_no_authentication() {
+    let out = std::process::Command::new(dream_bin())
+        .args(["up", "--help"])
+        .output()
+        .expect("run dream up --help");
+    let text = String::from_utf8_lossy(&out.stdout).replace('\n', " ");
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("exposes Dream's terminal on the network with no authentication"),
+        "{text}"
+    );
 }

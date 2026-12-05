@@ -82,7 +82,9 @@ target/              every build and test output (gitignored)
     `NO_COLOR` turns them off. It opens the default browser unless
     `--no-open` is set or `open_browser = false` is in `config.toml`.
   - `--host <addr>` (an IP address) listens on exactly that address, with
-    one socket, instead of the two loopback ones. A taken port moves to the
+    one socket, instead of the two loopback ones. Dream has no
+    authentication: binding a non-loopback address exposes its terminal on the
+    network, so only do this inside a container or on a trusted network. A taken port moves to the
     next one in the same way. With a wildcard address (`0.0.0.0` or `::`,
     which is IPv6 only) the banner shows `➜  Local:   http://localhost:<port>/`
     and then `➜  Network: http://<address>:<port>/`, where the address is the
@@ -140,7 +142,12 @@ repo root, filtered by `.dockerignore`).
   runs as the user `dream` (uid and gid 10001), with `DREAM_HOME=/data` as a
   volume, and exposes 7777. Its command is
   `dream up --host 0.0.0.0 --no-open`, and `dream` is PID 1.
-- `HEALTHCHECK` runs busybox `wget` on `http://127.0.0.1:7777/` every 10 s.
+- The image binds `0.0.0.0` and Dream has no authentication, so anyone who
+  can reach the published port gets the terminal. Publish it only on
+  `127.0.0.1` (`-p 127.0.0.1:7777:7777`) or on a trusted network.
+- `HEALTHCHECK` runs busybox `wget` on `http://127.0.0.1:${DREAM_PORT:-7777}/`
+  every 10 s. If you run the image with another `--port`, set `DREAM_PORT` to
+  the same number.
 - `STOPSIGNAL SIGINT`: `docker stop` shuts dream down cleanly (exit code 0).
 - Build info: the context has no `.git`, so the build args
   `DREAM_BUILD_SHA` (short hash) and `DREAM_BUILD_DATE` (commit date, UTC)

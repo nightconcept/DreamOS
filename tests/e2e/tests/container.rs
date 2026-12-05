@@ -59,7 +59,8 @@ fn container_data_persists_in_the_volume_across_a_restart() -> Result<(), Error>
     // A new container on the same volume reads the edited file.
     let dream = dream.restart()?;
     let body = dream.get("/api/config")?.body;
-    assert_eq!(body, r#"{"theme":"tokyo-night-light"}"#);
+    let config: serde_json::Value = serde_json::from_str(&body).expect("config is JSON");
+    assert_eq!(config["theme"], "tokyo-night-light", "{body}");
     let config = dream.exec(&["cat", "/data/config.toml"])?;
     assert!(
         config.ends_with("theme = \"tokyo-night-light\"\n"),

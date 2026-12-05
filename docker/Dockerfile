@@ -41,6 +41,6 @@ USER dream:dream
 # dream shuts down cleanly (exit 0) on Ctrl-C, so `docker stop` sends SIGINT.
 STOPSIGNAL SIGINT
 HEALTHCHECK --interval=10s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1:7777/ || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:${DREAM_PORT:-7777}/ || exit 1
 ENTRYPOINT ["dream"]
 CMD ["up", "--host", "0.0.0.0", "--no-open"]
