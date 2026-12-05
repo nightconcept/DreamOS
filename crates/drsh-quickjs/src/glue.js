@@ -1,0 +1,401 @@
+// The glue: run first in every sandbox, before the app's code. `sandbox.rs`
+// wraps this file as
+//
+//   (function (snapshot) { <this file> })({ now_ms, offset_min, seed, max_text })
+//
+// and keeps the object it returns. That object never reaches a global, so
+// the app cannot reach it or change it.
+//
+// The glue:
+//
+// - takes the JS built-ins that it calls later, once, before the app's code
+//   runs, and calls them as local functions (prototype methods through
+//   `apply`). An app that patches a built-in (`Object.is = () => true`,
+//   `Array.prototype.map = …`) changes only what its own code sees. Nothing
+//   below looks up a built-in's method at run time; keep it so.
+// - makes time and randomness recorded: `Date` reads the recorded clock
+//   (the moment the call started), `performance` is gone, and
+//   `Math.random` is seeded.
+// - defines the globals an app may use: `command`, and the value types
+//   `Filesize`, `Duration`, `Datetime` and `Float`, frozen.
+// - reads the app's definition (`describe`), and calls its `run` and
+//   writes its value as wire text (`call`). The wire format is in
+//   `crates/drsh/src/value.rs`. Values from drsh into the app are built in
+//   Rust (`sandbox.rs`), not here.
+
+const RealDate = Date;
+const { apply, construct, get: reflectGet, defineProperty: reflectDefine, deleteProperty } = Reflect;
+const { defineProperty, freeze, getPrototypeOf, keys, is, create } = Object;
+const { isSafeInteger, isInteger, isNaN: numberIsNaN } = Number;
+const { isArray } = Array;
+const { stringify: jsonStringify } = JSON;
+const { imul } = Math;
+const { getTime, toString: dateText } = RealDate.prototype;
+const ObjectPrototype = Object.prototype;
+const { toString: functionText } = Function.prototype;
+const { startsWith } = String.prototype;
+const { exec } = RegExp.prototype;
+const BigIntOf = BigInt;
+const NumberOf = Number;
+const StringOf = String;
+const RangeErrorOf = RangeError;
+const TypeErrorOf = TypeError;
+const ErrorOf = Error;
+
+function define(name, value) {
+  defineProperty(globalThis, name, { value, writable: false, enumerable: false, configurable: false });
+}
+
+// --- Time and randomness: only recorded sources -------------------------
+
+// `Date` reads the recorded clock, not the host's. A proxy keeps
+// `Date.prototype`, so `instanceof Date` still holds for every date, a
+// `Datetime` too. It is installed before `Datetime` is defined, so
+// `Datetime` extends it, and `Date.prototype.constructor` points at it: no
+// path leads to the host clock.
+const recordedNow = () => snapshot.now_ms;
+const RecordedDate = new Proxy(RealDate, {
+  construct: (target, args, newTarget) => construct(target, args.length === 0 ? [recordedNow()] : args, newTarget),
+  apply: () => apply(dateText, new RealDate(recordedNow()), []),
+  get: (target, key, receiver) => (key === "now" ? recordedNow : reflectGet(target, key, receiver)),
+});
+defineProperty(RealDate, "now", { value: recordedNow, writable: false, enumerable: false, configurable: false });
+defineProperty(RealDate.prototype, "constructor", {
+  value: RecordedDate,
+  writable: false,
+  enumerable: false,
+  configurable: false,
+});
+defineProperty(globalThis, "Date", { value: RecordedDate, writable: true, enumerable: false, configurable: true });
+
+// `performance.now()` reads the host clock.
+deleteProperty(globalThis, "performance");
+
+// `Math.random` is seeded, so a replayed call draws the same numbers.
+// Mulberry32: small and fast, not for cryptography.
+let randomState = snapshot.seed >>> 0;
+reflectDefine(Math, "random", {
+  value: function random() {
+    randomState = (randomState + 0x6d2b79f5) >>> 0;
+    let t = randomState;
+    t = imul(t ^ (t >>> 15), t | 1);
+    t ^= t + imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  },
+  writable: true,
+  enumerable: false,
+  configurable: true,
+});
+
+// --- The value types ------------------------------------------------------
+
+const I64_MIN = -9223372036854775808n;
+const I64_MAX = 9223372036854775807n;
+
+// A whole number as drsh keeps it: a number when it is safe, else a BigInt.
+function whole(n, what) {
+  if (typeof n === "bigint") {
+    if (n < I64_MIN || n > I64_MAX) throw new RangeErrorOf(`${what} must fit in 64 bits`);
+    return isSafeInteger(NumberOf(n)) ? NumberOf(n) : n;
+  }
+  if (!isSafeInteger(n)) throw new RangeErrorOf(`${what} must be a whole number`);
+  return n;
+}
+
+// A size in bytes. It compares and adds like its number of bytes.
+class Filesize {
+  constructor(bytes) {
+    this.bytes = whole(bytes, "a Filesize");
+    freeze(this);
+  }
+  valueOf() {
+    return NumberOf(this.bytes);
+  }
+}
+
+// A length of time in nanoseconds. It compares and adds like its number of
+// nanoseconds.
+class Duration {
+  constructor(ns) {
+    this.ns = whole(ns, "a Duration");
+    freeze(this);
+  }
+  valueOf() {
+    return NumberOf(this.ns);
+  }
+}
+
+// A moment, with the UTC offset (in minutes) it was taken in. It is a
+// `Date`, so every `Date` method works on it.
+class Datetime extends RecordedDate {
+  constructor(ms, offsetMin = 0) {
+    super(ms);
+    if (numberIsNaN(apply(getTime, this, []))) throw new RangeErrorOf("a Datetime must be a valid time");
+    if (!isInteger(offsetMin)) throw new RangeErrorOf("a UTC offset is whole minutes");
+    this.offsetMin = offsetMin;
+  }
+}
+
+// A float that is a whole number, like `2.0`. JS has one number type, so a
+// whole float comes to the app as a `Float`, to stay a float when the app
+// returns it. Other floats are plain numbers.
+class Float {
+  constructor(value) {
+    this.value = NumberOf(value);
+    freeze(this);
+  }
+  valueOf() {
+    return this.value;
+  }
+  toString() {
+    return StringOf(this.value);
+  }
+  toJSON() {
+    return this.value;
+  }
+}
+
+for (const type of [Filesize, Duration, Datetime, Float]) {
+  freeze(type.prototype);
+  freeze(type);
+}
+
+// --- command() -------------------------------------------------------------
+
+let defined;
+let calls = 0;
+
+// `export default command({ name, description, params, run })`. The
+// compiler turns the export into a plain call, so this records the
+// definition.
+function command(definition) {
+  calls++;
+  if (calls > 1) throw new ErrorOf("main.ts calls command() more than once; an app defines one command");
+  if (definition === null || typeof definition !== "object") {
+    throw new TypeErrorOf("command() needs an object: command({ name, description, params, run })");
+  }
+  defined = definition;
+  return definition;
+}
+freeze(command);
+
+define("command", command);
+define("Filesize", Filesize);
+define("Duration", Duration);
+define("Datetime", Datetime);
+define("Float", Float);
+
+// --- Values to wire text ---------------------------------------------------
+
+const MAX_DEPTH = 128;
+const MAX_TEXT = snapshot.max_text;
+
+function floatText(n) {
+  return is(n, -0) ? "-0" : StringOf(n);
+}
+
+// The fields of a value type, checked: an app can make an object with such
+// a prototype (`Object.setPrototypeOf({ bytes: "x" }, Filesize.prototype)`).
+function wholeText(n, what) {
+  const ok = typeof n === "number" ? isSafeInteger(n) : typeof n === "bigint" && n >= I64_MIN && n <= I64_MAX;
+  return ok ? StringOf(n) : unsupported(`a broken ${what}`);
+}
+
+// `v instanceof C`, without `Symbol.hasInstance`, which an app can define.
+function isA(v, C) {
+  const target = C.prototype;
+  for (let p = getPrototypeOf(v); p !== null; p = getPrototypeOf(p)) {
+    if (p === target) return true;
+  }
+  return false;
+}
+
+// The time of a `Date` (a `Datetime` too), or `undefined` for anything else.
+// `getTime` checks the internal date slot, which no app can fake.
+function dateTime(v) {
+  try {
+    return apply(getTime, v, []);
+  } catch {
+    return undefined;
+  }
+}
+
+function isPlain(v) {
+  const proto = getPrototypeOf(v);
+  return proto === ObjectPrototype || proto === null;
+}
+
+// A lone surrogate (half of a UTF-16 pair) is no Rust string.
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
+
+function stringText(s) {
+  if (apply(exec, LONE_SURROGATE, [s]) !== null) return unsupported("a string with a lone surrogate");
+  return jsonStringify(s);
+}
+
+// Thrown inside `encode` to stop it. App code never sees it.
+const stop = { wire: "" };
+
+function unsupported(what) {
+  stop.wire = `{"unsupported":${jsonStringify(what)}}`;
+  throw stop;
+}
+
+// Any JS value as `{"value": <wire>}`, or `{"unsupported": "<what>"}`, or
+// `{"too_big": true}` past `MAX_TEXT` bytes. The text is built by hand, so
+// an app that sets `toJSON` on a prototype cannot change it.
+function encode(value) {
+  let text = "";
+  const put = (s) => {
+    text += s;
+    if (text.length > MAX_TEXT) {
+      stop.wire = '{"too_big":true}';
+      throw stop;
+    }
+  };
+  const ancestors = [];
+  const walk = (v) => {
+    switch (typeof v) {
+      case "undefined":
+        return put("null");
+      case "boolean":
+        return put(v ? "true" : "false");
+      case "string":
+        return put(stringText(v));
+      case "number":
+        if (isSafeInteger(v) && !is(v, -0)) return put(`{"int":"${StringOf(v)}"}`);
+        return put(`{"float":"${floatText(v)}"}`);
+      case "bigint":
+        if (v >= I64_MIN && v <= I64_MAX) return put(`{"int":"${StringOf(v)}"}`);
+        return unsupported("an integer that does not fit in 64 bits");
+      case "function":
+        return unsupported(apply(startsWith, apply(functionText, v, []), ["class"]) ? "a class" : "a function");
+      case "symbol":
+        return unsupported("a symbol");
+    }
+    if (v === null) return put("null");
+    for (let i = 0; i < ancestors.length; i++) {
+      if (ancestors[i] === v) return unsupported("a value that contains itself");
+    }
+    if (ancestors.length >= MAX_DEPTH) return unsupported(`a value nested deeper than ${MAX_DEPTH} levels`);
+    if (isA(v, Float)) {
+      const n = v.value;
+      return put(`{"float":"${typeof n === "number" ? floatText(n) : unsupported("a broken Float")}"}`);
+    }
+    if (isA(v, Filesize)) return put(`{"filesize":"${wholeText(v.bytes, "Filesize")}"}`);
+    if (isA(v, Duration)) return put(`{"duration":"${wholeText(v.ns, "Duration")}"}`);
+    const ms = dateTime(v);
+    if (ms !== undefined) {
+      if (numberIsNaN(ms)) return unsupported("an invalid Date");
+      const offset = isA(v, Datetime) ? v.offsetMin : 0;
+      if (!isSafeInteger(offset) || offset < -2147483648 || offset > 2147483647) {
+        return unsupported("a broken Datetime");
+      }
+      return put(`{"datetime":{"ms":"${StringOf(ms)}","offset":${StringOf(offset)}}}`);
+    }
+    const depth = ancestors.length;
+    reflectDefine(ancestors, depth, { value: v, writable: true, enumerable: true, configurable: true });
+    if (isArray(v)) {
+      put("[");
+      const length = v.length;
+      for (let i = 0; i < length; i++) {
+        if (i > 0) put(",");
+        walk(v[i]);
+      }
+      put("]");
+    } else if (isPlain(v)) {
+      put('{"record":[');
+      const fields = keys(v);
+      for (let i = 0; i < fields.length; i++) {
+        if (i > 0) put(",");
+        put(`[${stringText(fields[i])},`);
+        walk(v[fields[i]]);
+        put("]");
+      }
+      put("]}");
+    } else {
+      const ctor = getPrototypeOf(v).constructor;
+      const name = typeof ctor === "function" && typeof ctor.name === "string" ? ctor.name : "";
+      return unsupported(name ? `a ${name}` : "an object with a prototype");
+    }
+    ancestors.length = depth;
+  };
+  try {
+    walk(value);
+  } catch (e) {
+    if (e === stop) return stop.wire;
+    throw e;
+  }
+  return `{"value":${text}}`;
+}
+
+// --- What `sandbox.rs` calls ----------------------------------------------
+
+const NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+
+// The definition as JSON text: `{"ok": {name, description, params}}`, or
+// `{"error": "<what is wrong>"}`. Reading it runs the app's getters, if it
+// has any, inside the sandbox's limits.
+function describe() {
+  try {
+    return describeText();
+  } catch (e) {
+    if (e === stop) return errorText("a name or a description is not valid text (it has a lone surrogate)");
+    throw e;
+  }
+}
+
+// `{"error": "<message>"}`, built by hand.
+function errorText(message) {
+  return `{"error":${jsonStringify(StringOf(message))}}`;
+}
+
+function describeText() {
+  const bad = errorText;
+  if (calls === 0) return bad("main.ts never calls command()");
+  const { name, description, params, run } = defined;
+  if (typeof name !== "string") return bad("`name` must be a string");
+  if (typeof description !== "string") return bad("`description` must be a string");
+  if (typeof run !== "function") return bad("`run` must be a function: run(args, input) { … }");
+  let text = `{"ok":{"name":${stringText(name)},"description":${stringText(description)},"params":[`;
+  if (params !== undefined) {
+    if (params === null || typeof params !== "object" || isArray(params)) {
+      return bad("`params` must be an object, like { top: { type: \"int\", default: 10 } }");
+    }
+    const names = keys(params);
+    for (let i = 0; i < names.length; i++) {
+      const key = names[i];
+      if (apply(exec, NAME, [key]) === null) {
+        return bad(`the param \`${key}\` needs a name of letters, digits, \`-\` and \`_\` that starts with a letter`);
+      }
+      const spec = params[key];
+      if (spec === null || typeof spec !== "object") {
+        return bad(`the param \`${key}\` must be an object, like { type: "int" }`);
+      }
+      const { type, description: about } = spec;
+      if (typeof type !== "string") return bad(`the param \`${key}\` needs a \`type\`, like "int"`);
+      if (about !== undefined && typeof about !== "string") {
+        return bad(`the \`description\` of the param \`${key}\` must be a string`);
+      }
+      if (i > 0) text += ",";
+      text += `{"name":${stringText(key)},"type":${stringText(type)},"description":${stringText(about ?? "")}`;
+      if (spec.default !== undefined) {
+        const wire = encode(spec.default);
+        if (!apply(startsWith, wire, ['{"value":'])) return bad(`the default of the param \`${key}\` has no drsh value`);
+        text += `,"default":${wire}`;
+      }
+      text += "}";
+    }
+  }
+  return `${text}]}}`;
+}
+
+// Run the app on `args` and `input` (built by `sandbox.rs`), and give its
+// value as wire text (see `encode`).
+function call(args, input) {
+  const { run } = defined;
+  if (typeof run !== "function") return errorText("`run` must be a function");
+  return encode(apply(run, defined, [args, input]));
+}
+
+return freeze({ describe, call, Filesize, Duration, Datetime, Float });

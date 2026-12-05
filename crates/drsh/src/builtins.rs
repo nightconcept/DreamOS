@@ -744,6 +744,11 @@ pub fn first_words() -> impl Iterator<Item = &'static str> {
         .map(|b| b.name.split(' ').next().unwrap_or(b.name))
 }
 
+/// Is `word` the first word of a builtin (`ls`, `date`)?
+pub fn is_first_word(word: &str) -> bool {
+    first_words().any(|w| w == word)
+}
+
 /// The subcommands of `word` (like `date now` for `date`), if it has any.
 pub fn subcommands(word: &str) -> Vec<&'static Builtin> {
     ALL.iter()

@@ -99,7 +99,9 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
             format!("the line is too long (the limit is {MAX_INPUT} bytes)"),
         ));
     }
-    let parsed = parser::parse(lexer::lex(line)?, line.len())?;
+    let toks = lexer::lex(line)?;
+    let apps = ctx.host.app_names();
+    let parsed = parser::parse(toks, line.len(), &apps)?;
     let cols = ctx.cols;
     let mut eval = Eval {
         vars: ctx.vars,
@@ -255,6 +257,7 @@ impl Eval<'_> {
                 };
                 self.builtin(&call, input)
             }
+            Call::App { name, args } => self.app(name, args, at, input),
         }
     }
 

@@ -14,6 +14,7 @@
 //! The `dream` crate feeds it [`Input`]s (session start, keystrokes, timers)
 //! and carries out the [`Effect`]s (terminal output, timers).
 
+mod app;
 mod builtins;
 mod clock;
 mod commands;
@@ -35,6 +36,10 @@ mod value;
 
 use std::fmt::Write as _;
 
+pub use app::{
+    AppError, AppInfo, AppSource, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, Param,
+    ParamType, Place, check_default, is_app_name,
+};
 use config::ShellConfig;
 use editor::{Editor, History};
 use keys::Key;
@@ -159,6 +164,17 @@ pub trait Host {
     fn kill(&mut self, id: u64) -> bool;
     /// How long this computer has run, in milliseconds.
     fn uptime_ms(&mut self) -> u64;
+
+    // Apps (see `app.rs`).
+
+    /// The names of the installed apps, sorted: each folder of the apps
+    /// folder that holds a `main.ts` and whose name is an app name
+    /// ([`is_app_name`]). drsh leaves out a name that a builtin has.
+    fn app_names(&mut self) -> Vec<String>;
+    /// The `main.ts` of the app `name`, or `None` if there is no such app.
+    fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String>;
+    /// The engine that runs apps, if this host has one.
+    fn app_engine(&self) -> Option<&dyn Engine>;
 }
 
 /// What a filesystem entry is.
@@ -379,6 +395,14 @@ impl State {
         });
         if let Err(e) = host.record_login(&Login { at: now, client }) {
             warnings.push(format!("cannot record this login: {e}"));
+        }
+        // An app may not take a builtin's name: such an app does not load.
+        for name in host.app_names() {
+            if app::is_builtin_name(&name)
+                && let Ok(Some(source)) = host.app_source(&name)
+            {
+                warnings.push(app::builtin_name_message(&name, &source.path));
+            }
         }
         for warning in &warnings {
             let _ = write!(

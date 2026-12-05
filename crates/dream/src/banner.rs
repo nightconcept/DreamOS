@@ -104,7 +104,7 @@ fn url(local: &str, paint: &impl Fn(Role, &str) -> String) -> String {
 }
 
 /// Show `path` with the user's home dir as `~`.
-fn tilde(path: &Path) -> String {
+pub fn tilde(path: &Path) -> String {
     let rest = user_home().and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf));
     match rest {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),

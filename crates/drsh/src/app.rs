@@ -1,0 +1,645 @@
+//! Apps: TypeScript commands that a pipeline calls like a builtin
+//! (`ls | where size > 1kb | wordcount`). See "Apps" in `docs/repo/drsh.md`.
+//!
+//! drsh does no host I/O, and it runs no JS itself. The host gives it an
+//! app's source ([`crate::Host::app_source`]) and the [`Engine`] that runs
+//! it ([`crate::Host::app_engine`]). The native engine is QuickJS, in the
+//! `drsh-quickjs` crate; drsh only knows this trait, so drsh still builds
+//! for `wasm32`.
+//!
+//! One call of an app:
+//!
+//! 1. The engine loads `main.ts` in a fresh sandbox ([`Engine::load`]) and
+//!    reads its definition: name, description and params.
+//! 2. drsh binds the call's arguments and flags to the params, checks the
+//!    size of the input, and charges the copies as the line's work.
+//! 3. The engine runs `run(args, input)` in another fresh sandbox
+//!    ([`Loaded::call`]), with copies of the args and the input, and gives
+//!    back a copy of its value.
+//!
+//! Each sandbox has a time limit, a memory limit and the recorded clock
+//! ([`Env`]).
+
+use std::fmt::Write as _;
+use std::time::Duration;
+
+use crate::Time;
+use crate::builtins;
+use crate::error::{Error, Span, name};
+use crate::eval::{Eval, shown};
+use crate::parser::AppArg;
+use crate::value::Value;
+
+/// The most time one call may run.
+pub const CALL_TIME: Duration = Duration::from_secs(2);
+/// The most memory one sandbox may allocate: 64 MiB.
+pub const MEMORY: usize = 64 * 1024 * 1024;
+/// The largest input (the args and the pipeline input together) of one
+/// call, in bytes of their JSON form (see `value.rs`): 4 MiB.
+pub const MAX_INPUT: usize = 4 * 1024 * 1024;
+/// The largest `main.ts`, in bytes: 64 KiB. The TypeScript compiler
+/// recurses once for each level of nesting, so this also bounds how deep
+/// an app's source can nest, inside the stack of the engine's thread.
+pub const MAX_SOURCE: usize = 64 * 1024;
+
+/// An app's `main.ts`, as the host read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppSource {
+    /// The app's name: its folder's name.
+    pub name: String,
+    /// Where `main.ts` is, as errors, `which` and `help` show it.
+    pub path: String,
+    /// The TypeScript text.
+    pub text: String,
+}
+
+/// The limits of one sandbox.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The most time the sandbox may run, from its start.
+    pub time: Duration,
+    /// The most memory it may allocate, in bytes.
+    pub memory: usize,
+}
+
+/// What one sandbox runs with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Env {
+    /// The recorded clock: `Date` and `Date.now()` give this moment.
+    pub now: Time,
+    /// The seed of `Math.random`.
+    pub seed: u64,
+    pub limits: Limits,
+}
+
+/// The type a param takes, from `params: { top: { type: "int" } }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParamType {
+    Any,
+    String,
+    Int,
+    Float,
+    Number,
+    Bool,
+    Filesize,
+    Duration,
+    Datetime,
+    List,
+    Record,
+    Table,
+}
+
+impl ParamType {
+    const ALL: [ParamType; 12] = [
+        ParamType::Any,
+        ParamType::String,
+        ParamType::Int,
+        ParamType::Float,
+        ParamType::Number,
+        ParamType::Bool,
+        ParamType::Filesize,
+        ParamType::Duration,
+        ParamType::Datetime,
+        ParamType::List,
+        ParamType::Record,
+        ParamType::Table,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ParamType::Any => "any",
+            ParamType::String => "string",
+            ParamType::Int => "int",
+            ParamType::Float => "float",
+            ParamType::Number => "number",
+            ParamType::Bool => "bool",
+            ParamType::Filesize => "filesize",
+            ParamType::Duration => "duration",
+            ParamType::Datetime => "datetime",
+            ParamType::List => "list",
+            ParamType::Record => "record",
+            ParamType::Table => "table",
+        }
+    }
+
+    /// The type with this [`ParamType::name`].
+    pub fn from_name(name: &str) -> Option<ParamType> {
+        ParamType::ALL.into_iter().find(|t| t.name() == name)
+    }
+
+    /// The names, for an error: `any`, `string`, ….
+    pub fn names() -> String {
+        ParamType::ALL
+            .iter()
+            .map(|t| format!("`{}`", t.name()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// `value` as this type, or `None` if it is not one. An int is a
+    /// float where a float is wanted, as in Nushell.
+    fn accept(self, value: Value) -> Option<Value> {
+        match (self, value) {
+            (ParamType::Any, v) => Some(v),
+            (ParamType::Float, Value::Int(n)) => Some(Value::Float(n as f64)),
+            (ParamType::Number, v @ (Value::Int(_) | Value::Float(_))) => Some(v),
+            (ParamType::List, v @ (Value::List(_) | Value::Table { .. })) => Some(v),
+            (t, v) if t.name() == v.type_name() => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// One param of an app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub name: String,
+    pub kind: ParamType,
+    /// The value when the call does not give it. A param with no default
+    /// must be given, except a bool, which is `false`.
+    pub default: Option<Value>,
+    pub description: String,
+}
+
+/// An app's definition, from `command({ name, description, params, run })`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppInfo {
+    pub name: String,
+    pub description: String,
+    /// In the order the app lists them.
+    pub params: Vec<Param>,
+}
+
+/// A place in `main.ts`: 1-based line and column (in characters).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// Why an app did not give a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppError {
+    /// `main.ts` is not valid TypeScript, or uses what an app may not
+    /// (`import`).
+    Syntax { message: String, at: Option<Place> },
+    /// `main.ts` does not define one command as `export default command({
+    /// … })`, or its definition is wrong.
+    Definition { message: String, at: Option<Place> },
+    /// The app threw. `message` is like `TypeError: x is not a function`.
+    Thrown { message: String, at: Option<Place> },
+    /// It ran past [`Limits::time`].
+    TimeLimit,
+    /// It needed more than [`Limits::memory`].
+    MemoryLimit,
+    /// It returned a value that drsh has no form for: `what` says which,
+    /// like `a function`.
+    BadValue(String),
+    /// Its value is past [`MAX_INPUT`] bytes of JSON.
+    TooBig,
+    /// The engine itself failed (a bug): the call was stopped.
+    Crashed(String),
+}
+
+/// A JS engine that runs apps. Each call to [`Engine::load`] and to
+/// [`Loaded::call`] runs in a fresh sandbox: no host functions, no
+/// modules, no I/O, and nothing kept from one sandbox to the next.
+pub trait Engine: Send + Sync {
+    /// Compile `main.ts` (types stripped), run it in a sandbox, and read
+    /// its definition.
+    fn load(&self, app: &AppSource, env: Env) -> Result<Box<dyn Loaded>, AppError>;
+}
+
+/// An app that [`Engine::load`] compiled.
+pub trait Loaded {
+    fn info(&self) -> &AppInfo;
+    /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
+    /// record, one field per param) and `input`, and give a copy of its
+    /// value.
+    fn call(&self, args: &Value, input: &Value, env: Env) -> Result<Value, AppError>;
+}
+
+/// The error names of apps.
+mod names {
+    pub const FAILED: &str = "drsh::app::failed";
+    pub const SYNTAX: &str = "drsh::app::syntax";
+    pub const DEFINITION: &str = "drsh::app::bad_definition";
+    pub const TIME_LIMIT: &str = "drsh::app::time_limit";
+    pub const MEMORY_LIMIT: &str = "drsh::app::memory_limit";
+    pub const INPUT_TOO_BIG: &str = "drsh::app::input_too_big";
+    pub const BAD_VALUE: &str = "drsh::app::bad_value";
+    pub const NO_ENGINE: &str = "drsh::app::no_engine";
+}
+
+/// Can `name` be an app's name? A letter, then letters, digits, `-` and
+/// `_`, as a builtin's name is.
+pub fn is_app_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && name.len() <= 64
+}
+
+/// Is `name` taken by a builtin (`ls`, or the `str` of `str upcase`)?
+pub fn is_builtin_name(name: &str) -> bool {
+    builtins::is_first_word(name)
+}
+
+/// The name to suggest for an app that took a builtin's name: `my-ls`.
+pub fn suggest(name: &str) -> String {
+    format!("my-{name}")
+}
+
+/// The message for an app folder with a builtin's name.
+pub fn builtin_name_message(name: &str, path: &str) -> String {
+    format!(
+        "the app `{name}` in {path} does not load: `{name}` is a builtin, and no app may take a builtin's name. Rename its folder, such as `{}`",
+        suggest(name)
+    )
+}
+
+/// The size of `value` in its JSON form, in bytes.
+fn json_len(value: &Value) -> usize {
+    value.to_json().to_string().len()
+}
+
+/// `1.5 MB`
+fn bytes_text(bytes: usize) -> String {
+    crate::value::filesize_display(i64::try_from(bytes).unwrap_or(i64::MAX))
+}
+
+impl Eval<'_> {
+    /// Run the app `app` (its name at `at`) with `args` and the pipeline
+    /// `input`.
+    pub(crate) fn app(
+        &mut self,
+        app: &str,
+        args: &[AppArg],
+        at: Span,
+        input: Value,
+    ) -> Result<Value, Error> {
+        let source = self.load_source(app, at)?;
+        let loaded = self.load_app(&source, at)?;
+        let info = loaded.info();
+        let args = self.bind(app, info, args, at)?;
+        let size = json_len(&args).saturating_add(json_len(&input));
+        if size > MAX_INPUT {
+            return Err(Error::new(
+                names::INPUT_TOO_BIG,
+                format!(
+                    "the input of `{app}` is too big: it is {} as JSON, and an app call may get at most {}",
+                    bytes_text(size),
+                    bytes_text(MAX_INPUT)
+                ),
+            )
+            .label("too big an input")
+            .help("filter the input first, with `where`, `select` or `first`")
+            .at(at));
+        }
+        // The app gets copies.
+        self.charge_copy(&args)?;
+        self.charge_copy(&input)?;
+        let env = self.env();
+        loaded
+            .call(&args, &input, env)
+            .map_err(|e| app_error(e, &source, at))
+    }
+
+    /// The source of `app`.
+    pub(crate) fn load_source(&mut self, app: &str, at: Span) -> Result<AppSource, Error> {
+        match self.host.app_source(app) {
+            Ok(Some(source)) => Ok(source),
+            Ok(None) => Err(Error::new(
+                name::UNKNOWN_COMMAND,
+                format!("unknown command `{}`", shown(app)),
+            )
+            .label("unknown command")
+            .help("run `help` to see the commands")
+            .at(at)),
+            Err(e) => Err(
+                Error::new(names::FAILED, format!("cannot read the app `{app}`: {e}"))
+                    .label("cannot read")
+                    .at(at),
+            ),
+        }
+    }
+
+    /// Load `source` in a sandbox and check its definition.
+    pub(crate) fn load_app(
+        &mut self,
+        source: &AppSource,
+        at: Span,
+    ) -> Result<Box<dyn Loaded>, Error> {
+        if source.text.len() > MAX_SOURCE {
+            return Err(Error::new(
+                names::SYNTAX,
+                format!(
+                    "{} is too big: it has {}, and an app's main.ts may have at most {} bytes",
+                    source.path,
+                    bytes_text(source.text.len()),
+                    MAX_SOURCE
+                ),
+            )
+            .label("too big a main.ts")
+            .at(at));
+        }
+        let env = self.env();
+        let Some(engine) = self.host.app_engine() else {
+            return Err(Error::new(
+                names::NO_ENGINE,
+                "apps cannot run here: this Dream has no app engine",
+            )
+            .label("cannot run")
+            .at(at));
+        };
+        let loaded = engine
+            .load(source, env)
+            .map_err(|e| app_error(e, source, at))?;
+        let declared = &loaded.info().name;
+        if *declared != source.name {
+            return Err(Error::new(
+                names::DEFINITION,
+                format!(
+                    "the app in {} calls itself `{}`, but its folder is `{}`; the two names must be the same",
+                    source.path,
+                    shown(declared),
+                    source.name
+                ),
+            )
+            .label("names differ")
+            .help(format!(
+                "set `name: \"{}\"` in its `command({{ … }})`",
+                source.name
+            ))
+            .at(at));
+        }
+        Ok(loaded)
+    }
+
+    /// The sandbox's recorded clock (now), its seed and its limits.
+    fn env(&mut self) -> Env {
+        let now = self.host.now();
+        Env {
+            now,
+            seed: now.unix_ms.unsigned_abs(),
+            limits: Limits {
+                time: CALL_TIME,
+                memory: MEMORY,
+            },
+        }
+    }
+
+    /// The args record of a call: one field per param, in the app's order.
+    /// A param is given by position, or as a flag (`--top 5`). A bool
+    /// param is a switch: `--verbose` alone is true.
+    fn bind(
+        &mut self,
+        app: &str,
+        info: &AppInfo,
+        args: &[AppArg],
+        at: Span,
+    ) -> Result<Value, Error> {
+        let usage = usage(info);
+        let mut given: Vec<Option<(Value, Span)>> = vec![None; info.params.len()];
+        // The params that take a position: all but the bools.
+        let positional: Vec<usize> = (0..info.params.len())
+            .filter(|&i| info.params[i].kind != ParamType::Bool)
+            .collect();
+        let mut next = 0;
+        let mut i = 0;
+        while i < args.len() {
+            match &args[i] {
+                AppArg::Flag { name: flag, span } => {
+                    let Some(index) = info.params.iter().position(|p| p.name == *flag) else {
+                        return Err(Error::new(
+                            name::BAD_FLAG,
+                            format!("`{app}` has no flag `--{}`", shown(flag)),
+                        )
+                        .label("unknown flag")
+                        .help(usage)
+                        .at(*span));
+                    };
+                    if info.params[index].kind == ParamType::Bool {
+                        given[index] = Some((Value::Bool(true), *span));
+                        i += 1;
+                        continue;
+                    }
+                    let Some(AppArg::Value(expr)) = args.get(i + 1) else {
+                        return Err(Error::new(
+                            name::BAD_ARGUMENT,
+                            format!("the flag `--{flag}` of `{app}` needs a value"),
+                        )
+                        .label("no value")
+                        .help(usage)
+                        .at(*span));
+                    };
+                    let value = self.expr(expr)?;
+                    given[index] = Some((value, expr.span));
+                    i += 2;
+                }
+                AppArg::Value(expr) => {
+                    // A param given as a flag takes no position.
+                    while positional.get(next).is_some_and(|&p| given[p].is_some()) {
+                        next += 1;
+                    }
+                    let Some(&index) = positional.get(next) else {
+                        return Err(Error::new(
+                            name::BAD_ARGUMENT,
+                            format!("`{app}` takes no more arguments"),
+                        )
+                        .label("unexpected argument")
+                        .help(usage)
+                        .at(expr.span));
+                    };
+                    let value = self.expr(expr)?;
+                    given[index] = Some((value, expr.span));
+                    next += 1;
+                    i += 1;
+                }
+            }
+        }
+        let mut fields = Vec::with_capacity(info.params.len());
+        for (param, given) in info.params.iter().zip(given) {
+            let value = match given {
+                Some((value, span)) => {
+                    let kind = value.type_name();
+                    param.kind.accept(value).ok_or_else(|| {
+                        Error::new(
+                            name::TYPE_MISMATCH,
+                            format!(
+                                "`{}` of `{app}` needs {}, not {kind}",
+                                param.name,
+                                a(param.kind)
+                            ),
+                        )
+                        .label(format!("this is {kind}"))
+                        .help(usage.clone())
+                        .at(span)
+                    })?
+                }
+                None => match &param.default {
+                    Some(value) => value.clone(),
+                    None if param.kind == ParamType::Bool => Value::Bool(false),
+                    None => {
+                        return Err(Error::new(
+                            name::BAD_ARGUMENT,
+                            format!("`{app}` needs `{}`", param.name),
+                        )
+                        .label(format!("missing `{}`", param.name))
+                        .help(usage)
+                        .at(at));
+                    }
+                },
+            };
+            fields.push((param.name.clone(), value));
+        }
+        Ok(Value::Record(fields))
+    }
+}
+
+/// `an int`, `a string`.
+fn a(kind: ParamType) -> String {
+    let name = kind.name();
+    let article = if matches!(name.as_bytes().first(), Some(b'a' | b'i')) {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {name}")
+}
+
+/// `usage: wordcount [--top <int>] [--verbose]`
+fn usage(info: &AppInfo) -> String {
+    let mut out = format!("usage: {}", info.name);
+    for param in &info.params {
+        let _ = match (param.kind, &param.default) {
+            (ParamType::Bool, _) => write!(out, " [--{}]", param.name),
+            (kind, Some(_)) => write!(out, " [--{} <{}>]", param.name, kind.name()),
+            (kind, None) => write!(out, " <{}: {}>", param.name, kind.name()),
+        };
+    }
+    out
+}
+
+/// The help text of an app, like a builtin's (`builtins::help`).
+pub fn help(info: &AppInfo, path: &str) -> String {
+    let mut out = format!(
+        "{}: {}\n\n{}\n",
+        info.name,
+        info.description,
+        usage(info).replacen("usage: ", "Usage:\n  ", 1)
+    );
+    if !info.params.is_empty() {
+        out.push_str("\nParams:\n");
+        let rows: Vec<(String, String)> = info
+            .params
+            .iter()
+            .map(|p| {
+                let mut what = format!("({})", p.kind.name());
+                if !p.description.is_empty() {
+                    what = format!("{} {what}", p.description);
+                }
+                if let Some(default) = &p.default {
+                    let shown = default.render(80).unwrap_or_else(|| "…".to_owned());
+                    let _ = write!(what, ", default {shown}");
+                }
+                (format!("--{}", p.name), what)
+            })
+            .collect();
+        let wide = rows.iter().map(|(f, _)| f.len()).max().unwrap_or(0);
+        for (flag, what) in rows {
+            let _ = writeln!(out, "  {flag:<wide$}  {what}");
+        }
+    }
+    let _ = write!(out, "\nSource:\n  {path}\n");
+    out
+}
+
+/// An [`AppError`] as a drsh error. An error at a place in `main.ts`
+/// shows that line.
+fn app_error(error: AppError, source: &AppSource, at: Span) -> Error {
+    let app = &source.name;
+    // At its place in main.ts with the full message as the label, or at
+    // the command's name with a short label.
+    let in_file = |error: Error, place: Option<Place>, label: &str| match place {
+        Some(place) => error.in_file(&source.path, &source.text, place.line, place.column, label),
+        None => error.label("failed").at(at),
+    };
+    match error {
+        AppError::Syntax { message, at: place } => in_file(
+            Error::new(
+                names::SYNTAX,
+                format!("the app `{app}` does not compile: {message}"),
+            ),
+            place,
+            &message,
+        ),
+        AppError::Definition { message, at: place } => in_file(
+            Error::new(
+                names::DEFINITION,
+                format!("the app `{app}` is not defined right: {message}"),
+            )
+            .help("an app's main.ts ends with `export default command({ name, description, params, run(args, input) { … } })`"),
+            place,
+            &message,
+        ),
+        AppError::Thrown { message, at: place } => in_file(
+            Error::new(names::FAILED, format!("the app `{app}` failed: {message}")),
+            place,
+            &message,
+        ),
+        AppError::TimeLimit => Error::new(
+            names::TIME_LIMIT,
+            format!(
+                "the app `{app}` was stopped: it ran past its time limit of {} s",
+                CALL_TIME.as_secs()
+            ),
+        )
+        .label("stopped")
+        .at(at),
+        AppError::MemoryLimit => Error::new(
+            names::MEMORY_LIMIT,
+            format!(
+                "the app `{app}` was stopped: it needed more than {} MiB, its memory limit",
+                MEMORY >> 20
+            ),
+        )
+        .label("stopped")
+        .at(at),
+        AppError::BadValue(what) => Error::new(
+            names::BAD_VALUE,
+            format!("the app `{app}` returned {what}, which has no drsh value"),
+        )
+        .label("bad value")
+        .help("return nothing, a bool, a number, a string, a Filesize, a Duration, a Date, an array or a plain object")
+        .at(at),
+        AppError::TooBig => Error::new(
+            names::BAD_VALUE,
+            format!(
+                "the app `{app}` returned too big a value: an app may return at most {} as JSON",
+                bytes_text(MAX_INPUT)
+            ),
+        )
+        .label("too big a value")
+        .at(at),
+        AppError::Crashed(e) => Error::new(
+            names::FAILED,
+            format!("the app `{app}` was stopped: the app engine failed ({e})"),
+        )
+        .label("stopped")
+        .at(at),
+    }
+}
+
+/// Check a param's default against its type (the engine reads it).
+pub fn check_default(param: &Param) -> Result<(), String> {
+    match &param.default {
+        Some(value) if param.kind.accept(value.clone()).is_none() => Err(format!(
+            "the default of the param `{}` is {}, not {}",
+            param.name,
+            value.type_name(),
+            a(param.kind)
+        )),
+        _ => Ok(()),
+    }
+}

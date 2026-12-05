@@ -94,6 +94,20 @@ struct Detail {
     /// The error is about the whole line (a limit), so [`Error::at`] adds no
     /// span.
     whole: bool,
+    /// The error is in a file, not in the line: an app's `main.ts`.
+    file: Option<File>,
+}
+
+/// A place in a file that an error shows instead of the line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct File {
+    path: String,
+    /// The 1-based line number.
+    number: usize,
+    /// The text of that line.
+    text: String,
+    /// The span in `text`.
+    span: Span,
 }
 
 impl Error {
@@ -106,6 +120,7 @@ impl Error {
             label: None,
             help: None,
             whole: false,
+            file: None,
         }))
     }
 
@@ -136,6 +151,37 @@ impl Error {
         self
     }
 
+    /// Point at line `line`, column `column` (1-based, in characters) of
+    /// the file at `path`, whose text is `text`, with `label`. The span
+    /// covers the word that starts there.
+    pub fn in_file(
+        mut self,
+        path: &str,
+        text: &str,
+        line: usize,
+        column: usize,
+        label: &str,
+    ) -> Error {
+        let row = text.lines().nth(line.saturating_sub(1)).unwrap_or("");
+        let start = row
+            .char_indices()
+            .nth(column.saturating_sub(1))
+            .map_or(row.len(), |(i, _)| i);
+        let word = row[start..]
+            .char_indices()
+            .find(|&(_, c)| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .map_or(row.len() - start, |(i, _)| i);
+        let end = start + word.max(row[start..].chars().next().map_or(0, char::len_utf8));
+        self.0.file = Some(File {
+            path: path.to_owned(),
+            number: line.max(1),
+            text: row.to_owned(),
+            span: Span::new(start, end),
+        });
+        self.0.label = Some(label.to_owned());
+        self
+    }
+
     /// The message, after `×`.
     pub fn message(&self) -> &str {
         &self.0.message
@@ -154,14 +200,29 @@ impl Error {
             Role::ErrorMessage.paint(error.name),
             Role::ErrorMessage.paint(&format!("× {}", error.message))
         );
-        if let Some(span) = error.span {
-            let source = Source::new(line, span, usize::from(cols).saturating_sub(5));
+        let shown = match &error.file {
+            Some(file) => Some((
+                file.path.as_str(),
+                file.number,
+                file.text.as_str(),
+                file.span,
+            )),
+            None => error.span.map(|span| ("input", 1, line, span)),
+        };
+        if let Some((path, number, text, span)) = shown {
+            let number = number.to_string();
+            let pad = " ".repeat(number.len() + 2);
+            let source = Source::new(
+                text,
+                span,
+                usize::from(cols).saturating_sub(number.len() + 4),
+            );
             let label = error.label.as_deref().unwrap_or(&error.message);
             let _ = write!(
                 out,
-                "   {}\r\n {} {}\r\n   {} {}\r\n   {} {}\r\n   {}\r\n",
-                gutter(&format!("╭─[input:1:{}]", source.column)),
-                gutter("1 │"),
+                "{pad}{}\r\n {} {}\r\n{pad}{} {}\r\n{pad}{} {}\r\n{pad}{}\r\n",
+                gutter(&format!("╭─[{path}:{number}:{}]", source.column)),
+                gutter(&format!("{number} │")),
                 Role::ErrorSource.paint(&source.text),
                 gutter("·"),
                 Role::ErrorSpan.paint(&source.underline()),

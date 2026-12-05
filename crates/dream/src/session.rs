@@ -9,10 +9,21 @@
 //! a line that does not wait runs and commits with nothing in between. A
 //! line that waits commits when its wait ends, and only if no other commit
 //! changed a path it used (see "Concurrency" in `fs.rs`).
+//!
+//! A session takes the filesystem lock only when its update first uses the
+//! filesystem, and holds it to the end of the update. So a line that only
+//! runs an app (which can take up to its time limit) does not hold up the
+//! other sessions. Each update runs in `block_in_place`, so a long one does
+//! not hold up the other tasks of its tokio worker either.
+//!
+//! Apps (until F3 moves them into Dream's own `/apps`) are the folders of
+//! the interim host folder `DREAM_HOME/computers/default/apps/<name>/`,
+//! each with a `main.ts`. Only this crate reads them; drsh runs them on the
+//! QuickJS engine (`drsh-quickjs`).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read as _};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -21,8 +32,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use axum::extract::ws::{Message, WebSocket};
 use drsh::theme::Role;
 use drsh::{
-    Client, Drsh, Effect, FsEntry, FsError, Host, Input, LineEnd, Login, Proc, Size, State, Time,
+    AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Host, Input, LineEnd, Login, Proc,
+    Size, State, Time,
 };
+use drsh_quickjs::QuickJs;
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
@@ -67,6 +80,8 @@ struct Sessions {
 pub struct Computer {
     dir: PathBuf,
     booted: Instant,
+    /// Runs the apps.
+    engine: QuickJs,
     fs: Mutex<Fs>,
     sessions: Mutex<Sessions>,
 }
@@ -76,6 +91,7 @@ impl Computer {
         Arc::new(Computer {
             dir,
             booted: Instant::now(),
+            engine: QuickJs,
             fs: Mutex::new(Fs::new(clock_now())),
             sessions: Mutex::new(Sessions::default()),
         })
@@ -125,20 +141,24 @@ impl DreamHost {
         self.computer.dir.join("last-login.json")
     }
 
-    /// Run one drsh update, with the filesystem locked for all of it.
+    /// Run one drsh update. The filesystem is locked from its first use to
+    /// the end of the update.
     fn update(&mut self, state: State, input: Input) -> (State, Vec<Effect>) {
         let computer = self.computer.clone();
-        let mut fs = lock(&computer.fs);
-        let result = Drsh::update(
-            state,
-            input,
-            &mut Line {
-                host: self,
-                fs: &mut fs,
-            },
-        );
-        fs.settle();
+        let mut line = Line {
+            host: self,
+            fs: None,
+            mutex: &computer.fs,
+        };
+        let result = tokio::task::block_in_place(|| Drsh::update(state, input, &mut line));
+        if let Some(mut fs) = line.fs.take() {
+            fs.settle();
+        }
         result
+    }
+
+    fn apps_dir(&self) -> PathBuf {
+        self.computer.dir.join("apps")
     }
 
     /// Note input now, for the idle time in `ps`.
@@ -168,10 +188,19 @@ impl Drop for DreamHost {
     }
 }
 
-/// The host for one update: the session, and the locked filesystem.
+/// The host for one update: the session, and the filesystem, locked once
+/// the update uses it.
 struct Line<'a> {
     host: &'a mut DreamHost,
-    fs: &'a mut Fs,
+    fs: Option<MutexGuard<'a, Fs>>,
+    mutex: &'a Mutex<Fs>,
+}
+
+impl Line<'_> {
+    /// The filesystem, locked until the update ends.
+    fn fs(&mut self) -> &mut Fs {
+        self.fs.get_or_insert_with(|| lock(self.mutex))
+    }
 }
 
 impl Host for Line<'_> {
@@ -235,52 +264,52 @@ impl Host for Line<'_> {
     }
 
     fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
-        self.fs.stat(path)
+        self.fs().stat(path)
     }
 
     fn fs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
-        self.fs.list(path)
+        self.fs().list(path)
     }
 
     fn fs_read(&mut self, path: &str) -> Result<String, FsError> {
-        self.fs.read(path)
+        self.fs().read(path)
     }
 
     fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {
-        self.fs.write(path, text, clock_now())
+        self.fs().write(path, text, clock_now())
     }
 
     fn fs_touch(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs.touch(path, clock_now())
+        self.fs().touch(path, clock_now())
     }
 
     fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs.mkdir(path, clock_now())
+        self.fs().mkdir(path, clock_now())
     }
 
     fn fs_remove(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs.remove(path)
+        self.fs().remove(path)
     }
 
     fn fs_move(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        self.fs.rename(from, to)
+        self.fs().rename(from, to)
     }
 
     fn fs_copy(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        self.fs.copy(from, to)
+        self.fs().copy(from, to)
     }
 
     fn fs_end(&mut self, end: LineEnd) {
-        if let Some(parked) = self.fs.end(end) {
+        if let Some(parked) = self.fs().end(end) {
             self.host.parked = Some(parked);
         }
     }
 
     fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
         match self.host.parked.take() {
-            Some(parked) if keep => self.fs.resume(parked),
+            Some(parked) if keep => self.fs().resume(parked),
             Some(parked) => {
-                self.fs.drop_parked(parked);
+                self.fs().drop_parked(parked);
                 Ok(())
             }
             None => Ok(()),
@@ -320,6 +349,58 @@ impl Host for Line<'_> {
 
     fn uptime_ms(&mut self) -> u64 {
         u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn app_names(&mut self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.host.apps_dir()) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|name| drsh::is_app_name(name))
+            .filter(|name| self.host.apps_dir().join(name).join("main.ts").is_file())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String> {
+        if !drsh::is_app_name(name) {
+            return Ok(None);
+        }
+        let path = self.host.apps_dir().join(name).join("main.ts");
+        let file = match fs::File::open(&path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.to_string()),
+        };
+        // Read at most one byte past the limit: drsh says the file is too
+        // big, and a huge file is never read whole.
+        let mut bytes = Vec::new();
+        let limit = u64::try_from(drsh::MAX_SOURCE).unwrap_or(u64::MAX) + 1;
+        file.take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        let shown = crate::banner::tilde(&path);
+        let text = String::from_utf8(bytes).or_else(|e| {
+            // A cut in the middle of a character, past the limit, is
+            // still too big; anything else is not UTF-8.
+            if e.as_bytes().len() > drsh::MAX_SOURCE {
+                Ok(String::from_utf8_lossy(e.as_bytes()).into_owned())
+            } else {
+                Err(format!("{shown} is not UTF-8 text"))
+            }
+        })?;
+        Ok(Some(AppSource {
+            name: name.to_owned(),
+            path: shown,
+            text,
+        }))
+    }
+
+    fn app_engine(&self) -> Option<&dyn Engine> {
+        Some(&self.host.computer.engine)
     }
 }
 

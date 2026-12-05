@@ -63,6 +63,23 @@ pub enum Call {
         flags: Vec<String>,
         block: Option<Block>,
     },
+    /// A call to an app (see `app.rs`): its name and its arguments.
+    App {
+        name: String,
+        args: Vec<AppArg>,
+    },
+}
+
+/// One argument of an app call. Which param a flag sets, and whether it
+/// takes the next value, is known only when the app is loaded.
+#[derive(Debug)]
+pub enum AppArg {
+    /// `--name`
+    Flag {
+        name: String,
+        span: Span,
+    },
+    Value(Expr),
 }
 
 /// `{ |it| <pipeline> }`
@@ -148,13 +165,15 @@ enum Mode {
     Row,
 }
 
-/// Parse the tokens of a line that is `len` bytes long.
-pub fn parse(toks: Vec<Token>, len: usize) -> Result<Line, Error> {
+/// Parse the tokens of a line that is `len` bytes long. `apps` are the
+/// names of the apps that a call may name, besides the builtins.
+pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Line, Error> {
     let mut p = Parser {
         toks,
         pos: 0,
         depth: 0,
         end: Span::new(len, len),
+        apps,
     };
     if p.toks.is_empty() {
         return Ok(Line::Empty);
@@ -264,15 +283,16 @@ pub(crate) fn closest(word: &str) -> Option<&'static str> {
         .map(|(.., c)| c)
 }
 
-struct Parser {
+struct Parser<'a> {
     toks: Vec<Token>,
     pos: usize,
     depth: usize,
     /// An empty span at the end of the line.
     end: Span,
+    apps: &'a [String],
 }
 
-impl Parser {
+impl Parser<'_> {
     fn peek(&self) -> Option<&Tok> {
         self.toks.get(self.pos).map(|t| &t.tok)
     }
@@ -421,6 +441,7 @@ impl Parser {
             }
             "each" => self.each(at),
             other if builtins::first_words().any(|w| w == other) => self.builtin(other, at),
+            other if self.apps.iter().any(|a| a == other) => self.app(other),
             other => {
                 let error = Error::new(
                     name::UNKNOWN_COMMAND,
@@ -512,6 +533,45 @@ impl Parser {
                 args,
                 flags: set,
                 block,
+            },
+            lift(height)?,
+        ))
+    }
+
+    /// The arguments of a call to the app `name`, after its name. As for a
+    /// builtin, a bare operator word is a string.
+    fn app(&mut self, name: &str) -> Result<(Call, usize), Error> {
+        let mut args = Vec::new();
+        let mut height = 0;
+        while !self.at_element_end() {
+            if let Some(flag) = self
+                .peek_word()
+                .and_then(|w| w.strip_prefix("--"))
+                .filter(|f| !f.is_empty())
+            {
+                args.push(AppArg::Flag {
+                    name: flag.to_owned(),
+                    span: self.here(),
+                });
+                self.pos += 1;
+                continue;
+            }
+            if let Some(w) = self.peek_word().filter(|w| Op::from_word(w).is_some()) {
+                args.push(AppArg::Value(Expr {
+                    kind: Kind::Lit(Value::String(w.to_owned())),
+                    span: self.here(),
+                }));
+                self.pos += 1;
+                continue;
+            }
+            let (arg, h) = self.term(Mode::Normal)?;
+            height = height.max(h);
+            args.push(AppArg::Value(arg));
+        }
+        Ok((
+            Call::App {
+                name: name.to_owned(),
+                args,
             },
             lift(height)?,
         ))
