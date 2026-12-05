@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build one self-contained page with the latest Dream screenshots.
 
-  screens.py build     write target/screens/index.html
+  screens.py build     write target/screens/index.html (images inlined, one file)
+  screens.py site      write target/screens/site/ (index.html + image files, for a Claude artifact)
   screens.py publish   build, then publish to Artifact Share (same link each time)
 
 Screens are the named PNGs in target/browser/screenshots/ (timestamped ad-hoc
@@ -15,6 +16,7 @@ import base64
 import datetime as dt
 import html
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SHOTS = ROOT / "target" / "browser" / "screenshots"
 OUT = ROOT / "target" / "screens" / "index.html"
+SITE = ROOT / "target" / "screens" / "site"
 THEME_CSS = ROOT / "web" / "theme" / "tokyo-night.css"
 LOGO = ROOT / "docs" / "assets" / "dreamos-logo.png"
 PUBLISH = Path.home() / "git" / "home" / "skills" / "publish-artifact" / "scripts" / "publish.py"
@@ -50,8 +53,19 @@ def screens() -> list[Path]:
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def build() -> Path:
+def build(site: bool = False) -> Path:
     shots = screens()
+    out = SITE / "index.html" if site else OUT
+    if site:
+        shutil.rmtree(SITE, ignore_errors=True)
+        (SITE / "shots").mkdir(parents=True)
+
+    def src(path: Path, name: str) -> str:
+        if not site:
+            return data_uri(path)
+        shutil.copy2(path, SITE / name)
+        return name
+
     sha = git("rev-parse", "--short", "HEAD") or "unknown"
     branch = git("branch", "--show-current") or "detached"
     now = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -60,11 +74,11 @@ def build() -> Path:
     for p in shots:
         when = dt.datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
         cards.append(
-            f'<figure><img src="{data_uri(p)}" alt="{html.escape(caption(p.stem))}" loading="lazy">'
+            f'<figure><img src="{src(p, "shots/" + p.name)}" alt="{html.escape(caption(p.stem))}" loading="lazy">'
             f'<figcaption><b>{html.escape(caption(p.stem))}</b><span>{when} · {html.escape(p.name)}</span></figcaption></figure>'
         )
     body = "\n".join(cards) or '<p class="empty">No screens yet. Run <code>just test</code> to make them.</p>'
-    logo = f'<img class="logo" src="{data_uri(LOGO)}" alt="DreamOS">' if LOGO.exists() else "<h1>DreamOS</h1>"
+    logo = f'<img class="logo" src="{src(LOGO, "logo.png")}" alt="DreamOS">' if LOGO.exists() else "<h1>DreamOS</h1>"
     page = f"""<!doctype html>
 <html lang="en" data-theme="tokyo-night-dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{TITLE}</title>
@@ -91,14 +105,14 @@ code {{ color: var(--accent); }}
 </main>
 </body></html>
 """
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(page)
-    size = OUT.stat().st_size
-    print(f"wrote {OUT.relative_to(ROOT)} ({len(shots)} screens, {size / 1e6:.2f} MB)")
-    if size > LIMIT:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page)
+    size = sum(f.stat().st_size for f in out.parent.rglob("*") if f.is_file()) if site else out.stat().st_size
+    print(f"wrote {out.relative_to(ROOT)} ({len(shots)} screens, {size / 1e6:.2f} MB)")
+    if not site and size > LIMIT:
         print(f"ERROR screens: page is {size / 1e6:.2f} MB; Artifact Share allows 2 MiB. Remove or shrink screenshots.")
         sys.exit(1)
-    return OUT
+    return out
 
 
 def publish() -> None:
@@ -112,4 +126,4 @@ def publish() -> None:
 
 if __name__ == "__main__":
     cmd = sys.argv[1] if len(sys.argv) > 1 else "build"
-    {"build": build, "publish": publish}.get(cmd, lambda: (print(__doc__), sys.exit(2)))()
+    {"build": build, "site": lambda: build(site=True), "publish": publish}.get(cmd, lambda: (print(__doc__), sys.exit(2)))()

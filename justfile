@@ -58,3 +58,7 @@ screens:
 # build and publish the latest-screens page to Artifact Share (same link each time)
 screens-publish:
     python3 scripts/screens.py publish
+
+# build the latest-screens page as files for the Claude artifact (target/screens/site/)
+screens-site:
+    python3 scripts/screens.py site
