@@ -157,3 +157,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 13:25 | F3-03b | implementer | opus | item/F3-03b | started
 - 2026-12-05 13:52 | F3-03a | implementer | opus | item/F3-03a | done b50250c (17 fixed, 4 proposed after MVP), CI green 47572897407
 - 2026-12-05 13:52 | F3-03a | reviewer | opus | item/F3-03a | started r1
+- 2026-12-05 14:02 | F3-03a | reviewer | opus | item/F3-03a | CHANGES_REQUESTED r1 ($in in command args)
+- 2026-12-05 14:02 | F3-03a | fixer | sonnet | item/F3-03a | started r1
