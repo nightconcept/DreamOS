@@ -179,7 +179,7 @@ test("each feature file has the four headings", () => {
   const files = readdirSync(FEATURES).filter((f) => f.endsWith(".md"));
   expect(files.length).toBeGreaterThan(0);
   for (const f of files) {
-    const headings = readFileSync(join(FEATURES, f), "utf8").split("\n").filter((l) => l.startsWith("## "));
+    const headings = readFileSync(join(FEATURES, f), "utf8").split(/\r?\n/).filter((l) => l.startsWith("## "));
     expect(headings, f).toEqual(["## What it is", "## How to drive it", "## What proves it works", "## Known limits"]);
   }
 });
