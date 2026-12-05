@@ -143,7 +143,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 [docs/repo/drsh.md](repo/drsh.md). Every item below must match it.
 
 ### F2-01 · drsh crate, line editor and session
-- status: fixing
+- status: reviewing
 - deps: F1-04
 - model: opus
 - done when:
