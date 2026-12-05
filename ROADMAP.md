@@ -75,6 +75,30 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - Using the existing Playwright setup in `tests/browser` (from the `dream-screenshot` skill), add `playwright.config` with output in `target/browser/`. Add a test that opens the page, types `hello`, sees the echo, and saves `target/browser/screenshots/terminal-dark.png` and `terminal-light.png` (emulating each color scheme).
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
+### F1-05 · Theme in code
+- status: todo
+- deps: F1-04
+- model: sonnet
+- done when:
+  - `web/theme/tokyo-night.json` is the only place where colors are defined. A `build.rs` in `crates/drsh` generates `drsh::theme` from it: a `Role` enum (every role in the role table in `docs/repo/design.md`), `Role::ansi() -> u8`, and both palettes (hex, semantic tokens, ANSI 0–21) as `const` data.
+  - The `dream up` banner takes its colors from `Role`. It hard-codes no ANSI codes.
+  - A check fails the build if `tokyo-night.css` and `tokyo-night.json` disagree on any token or ANSI value. It is an e2e test of the shipped assets.
+  - `docs/repo/design.md` says that code uses `drsh::theme::Role`, and never raw indices or hex.
+  - e2e tests: the banner in a pseudo-TTY uses the role colors, and the generated palette matches the JSON.
+
+### F1-06 · Alpine container image and container e2e
+- status: todo
+- deps: F1-05
+- model: opus
+- done when:
+  - `docker/Dockerfile` is a multi-stage build. A `rust:1.100.1-alpine` stage builds a static musl `dream`, and the final image is `alpine` (pinned) with only that binary. It runs as a non-root user, with `DREAM_HOME=/data` as a volume, exposes 7777, and has a `HEALTHCHECK` on `/`.
+  - `dream up --host <addr>` binds the given address (default: loopback only, as now). The image runs `dream up --host 0.0.0.0 --no-open`.
+  - `just docker` builds the image (`dream:dev`). `just docker-test` runs the container e2e suite.
+  - The e2e harness gains `Dream::container()`. It runs the image with a temp volume and a free host port, reads the ready line from the container logs, and gives the same `get()` and `terminal()` API. Container e2e tests cover: the page serves, the terminal round-trips, the data persists in the volume across a container restart, and the process is non-root.
+  - The tests skip with a clear message when Docker is not available. Locally, colima provides Docker.
+  - CI has a `container` job on `ubuntu-latest` that builds the image (with layer caching) and runs `just docker-test`.
+  - The image size is reported in the job summary. The target is under 30 MB.
+
 ## F2 · drsh, the Dream shell
 
 drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
@@ -102,6 +126,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - TypeScript lines work (`const x = 1 + 2`, then `x`). Session variables persist as `Value`s between lines.
   - A `Value` type (nothing, bool, int, float, string, filesize, duration, datetime, list, record, table) crosses the Rust and JS boundary losslessly.
   - A runaway loop is stopped with a clear error, and the session keeps working.
+  - The JS engine sits behind an `Engine` trait, with QuickJS as the native implementation, so the browser build (F7) can supply its own. drsh's own code has no dependency that blocks `wasm32` (only the QuickJS implementation may).
   - The stdlib is sealed, as `docs/repo/drsh.md` describes: the prelude exports are frozen, and a declaration that takes a stdlib name (`const ls = 1`) fails with an error that suggests another name.
   - e2e tests cover a TypeScript line, persistence of variables, the loop limit, calling a stdlib function from TypeScript, and attempts to shadow or patch a stdlib command.
 
@@ -268,18 +293,55 @@ HTML or JS.
   - Scripted e2e (an MCP client, with no LLM): write `/apps/counter/main.ts` (an app with + and − buttons), run it, click + in the browser three times and see `3`, change the source live to step by 2 and see the state kept, kill and restart `dream`, and see the counter come back with its state.
   - `help agents` walks through this flow as a tutorial.
 
-## F7 · Polish and release
+## F7 · Dream in the browser (GitHub Pages)
 
-### F7-01 · UX pass from Danny's feedback
-- status: blocked
+The PRD lists a browser-contained mode (§16). It runs the same page and drsh
+fully in the browser, with no server, and is published on GitHub Pages so
+anyone can try Dream.
+
+### F7-01 · Spike: drsh in WebAssembly
+- status: todo
 - deps: F6-03
+- model: opus
+- done when:
+  - A decision record, `docs/decisions/0001-browser-runtime.md`, compares at least two options with measurements:
+    - QuickJS built for `wasm32-wasip1` and run with a browser WASI shim
+    - a browser-native `Engine` that runs the TypeScript in a sandboxed Web Worker
+  - For each option it records the size, the cold-start time, the sandbox guarantees (no ambient I/O, limits) and the effort, and it recommends one.
+  - A throwaway proof of concept runs `ls | where size > 1kb` in the browser with the recommended option. It is not merged.
+  - The verdict is `NEEDS_DANNY`. Danny picks the option before F7-02 starts.
+
+### F7-02 · Browser build
+- status: blocked
+- deps: F7-01
+- model: opus
+- done when:
+  - `just web-build` produces a static site in `target/web/`: the same `web/` page, plus drsh compiled to WebAssembly with the engine Danny chose.
+  - The page detects that no server is present and runs drsh in the browser. The filesystem layout and persistence use IndexedDB or OPFS. Files survive a reload.
+  - The Tokyo Night themes, the fonts and the coreutils all behave as they do in the native build. Agent RPC and MCP are left out, and `help` says why.
+  - Playwright e2e tests run the static site from a local static server: type commands, reload, and see the data persist, with screenshots in both themes.
+
+### F7-03 · Publish to GitHub Pages
+- status: blocked
+- deps: F7-02
+- model: sonnet
+- done when:
+  - A `pages` workflow builds `just web-build` and deploys it to GitHub Pages on each push to the dev branch, and later to `main`, with caching.
+  - The README links to the live page.
+  - A Playwright smoke test runs against the deployed URL after each deploy.
+
+## F8 · Polish and release
+
+### F8-01 · UX pass from Danny's feedback
+- status: blocked
+- deps: F7-03
 - model: opus
 - done when:
   - Danny fills this in from the screenshots.
 
-### F7-02 · Release v0.1.0
+### F8-02 · Release v0.1.0
 - status: blocked
-- deps: F7-01
+- deps: F8-01
 - model: sonnet
 - done when:
   - The README's quick start is checked by hand on macOS, and has a screenshot.
@@ -288,7 +350,7 @@ HTML or JS.
 ## Later (after the MVP)
 
 - An in-Dream editor, and a Dream-side TypeScript checker
-- A dev container for the loop (colima, `docker/`)
+- A dev container for running the loop itself (colima)
 - PRD M0: tools in WASM on Wasmtime, actors with state, ports and effects
 - A deterministic simulator, fault injection and replay (PRD §9)
 - Capabilities, crash bundles, kernel replacement, the Apollo desktop
