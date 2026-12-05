@@ -990,7 +990,10 @@ fn the_session_variables_together_stay_under_16_mib() -> Result<(), Error> {
         quiet(&mut term, &format!("let v{i} = $s"))?;
     }
     term.send("let v15 = $s\r")?;
-    term.expect("\x1b[1;31mError:\x1b[0m \x1b[31mdrsh::shell::variables_full", WAIT)?;
+    term.expect(
+        "\x1b[1;31mError:\x1b[0m \x1b[31mdrsh::shell::variables_full",
+        WAIT,
+    )?;
     term.expect(&format!("× {VARIABLES_FULL}"), WAIT)?;
     fails(&mut term, "$v15", "the variable `$v15` is not defined")?;
     // The variables before it are all there, and a new value for an old

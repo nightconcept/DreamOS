@@ -162,10 +162,13 @@ target/              every build and test output (gitignored)
     refusal and is closed with code 1013, and the page waits for a reload
     (drsh.md, "Sessions and their cost", also for what a session costs).
   - All sessions share one `Computer` (`session.rs`): Dream's filesystem
-    and its store under one lock, and the list of open sessions (`ps`,
-    `kill`, session ids from 1 in each run). A session takes the filesystem
-    lock when an update first uses the filesystem, and holds it to the end
-    of the update, so a line that only runs an app holds no lock.
+    and its store under two locks (always the filesystem first), a
+    snapshot of the committed `/apps`, and the list of open sessions
+    (`ps`, `kill`, session ids from 1 in each run). A session takes the
+    filesystem lock when an update first uses the filesystem, and holds it
+    to the end of the update. It takes the store lock only to journal an
+    input and to commit, so a line that uses no file (an `echo`, an app)
+    never waits for another session's line.
     **Transitions:** an input that can run a line (keys with Enter, a
     timer, a session start) is appended to the store's journal before it
     runs. After the update, one store commit holds its committed lines,

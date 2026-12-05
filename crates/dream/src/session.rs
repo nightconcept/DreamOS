@@ -5,9 +5,9 @@
 //! from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
 //!
 //! All sessions share one [`Computer`]: its filesystem, its store and its
-//! list of processes. A session holds the filesystem lock for each whole
-//! update, so a line that does not wait runs and commits with nothing in
-//! between. A line that waits commits when its wait ends, and only if no
+//! list of processes. Once an update uses the filesystem, its session
+//! holds it to the end of the update, so a line that does not wait runs and
+//! commits with nothing in between. A line that waits commits when its wait ends, and only if no
 //! other commit changed a path it used (see "Concurrency" in `fs.rs`).
 //!
 //! # Transitions
@@ -32,14 +32,21 @@
 //! is unknown, or that an open socket already uses (a duplicated tab), gets
 //! a new session and a new key.
 //!
-//! A session takes the filesystem lock only when its update first uses the
-//! filesystem, and holds it to the end of the update. So a line that only
-//! runs an app (which can take up to its time limit) does not hold up the
-//! other sessions. Each update runs on a blocking thread
-//! (`spawn_blocking`), so a long one holds up no tokio worker, and the
-//! session reads its socket meanwhile: Ctrl-C while a line runs raises the
-//! session's [`Interrupt`], which stops the line's app call at once. The
-//! other messages wait and are handled in order when the update ends.
+//! # Locks
+//!
+//! The computer has two locks, always taken in this order: the machine
+//! (the filesystem and the last login), then the store. An update takes
+//! the machine only when it first uses the filesystem, and holds it to the
+//! end of the update. It takes the store only for a moment to journal its
+//! input, and then at its end to commit (or from the begin of a waiting
+//! line's check to that commit). So a line that uses no file (`echo`, or
+//! an app from `/apps`, found in a snapshot of the committed `/apps`)
+//! never waits for another session's line, even one that holds the
+//! filesystem through a long app call. Each update runs on a blocking
+//! thread (`spawn_blocking`), so a long one holds up no tokio worker, and
+//! the session reads its socket meanwhile: Ctrl-C while a line runs raises
+//! the session's [`Interrupt`], which stops the line's app call at once.
+//! The other messages wait and are handled in order when the update ends.
 //!
 //! # Panics
 //!
@@ -111,9 +118,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The store, locked. If a panic poisoned it, its open transaction (if
+/// any) is rolled back first: it held half of a transition.
+fn lock_store(mutex: &Mutex<Box<dyn Store>>) -> MutexGuard<'_, Box<dyn Store>> {
+    match mutex.lock() {
+        Ok(store) => store,
+        Err(poisoned) => {
+            mutex.clear_poison();
+            let mut store = poisoned.into_inner();
+            store.rollback();
+            store
+        }
+    }
+}
+
 /// Lock the machine. If a panic poisoned it, or a reload failed before,
-/// load it again from the store first (see "Panics" above).
-fn lock_machine(mutex: &Mutex<Machine>) -> MutexGuard<'_, Machine> {
+/// load it again from the store first (see "Panics" above). It may lock
+/// the store too: the machine always comes first, so no two locks wait on
+/// each other.
+fn lock_machine(computer: &Computer) -> MutexGuard<'_, Machine> {
+    let mutex = &computer.machine;
     let mut machine = match mutex.lock() {
         Ok(machine) => machine,
         Err(poisoned) => {
@@ -125,7 +149,10 @@ fn lock_machine(mutex: &Mutex<Machine>) -> MutexGuard<'_, Machine> {
     };
     if machine.broken {
         // A failure keeps `broken`: every line fails until a reload works.
-        let _ = machine.reload();
+        let mut store = lock_store(&computer.store);
+        if machine.reload(store.as_mut()).is_ok() {
+            computer.apps_changed(&machine.fs);
+        }
     }
     machine
 }
@@ -152,10 +179,9 @@ struct Sessions {
     open: BTreeMap<u64, Open>,
 }
 
-/// The filesystem and the store, which change together under one lock.
+/// The filesystem and the last login: the state that lines change.
 pub struct Machine {
     fs: Fs,
-    store: Box<dyn Store>,
     /// The last committed session start.
     last_login: Option<Login>,
     /// A panic left the state in memory unknown: load it again before use.
@@ -164,9 +190,9 @@ pub struct Machine {
 
 impl Machine {
     /// Drop the state in memory and load the committed computer again.
-    fn reload(&mut self) -> Result<(), StoreError> {
-        self.store.rollback();
-        let saved = self.store.load()?;
+    fn reload(&mut self, store: &mut dyn Store) -> Result<(), StoreError> {
+        store.rollback();
+        let saved = store.load()?;
         self.fs = Fs::load(saved.entries, saved.seq, clock_now()).map_err(StoreError)?;
         self.last_login = saved.last_login;
         self.broken = false;
@@ -174,11 +200,32 @@ impl Machine {
     }
 }
 
+/// The apps of Dream's own `/apps` as last committed: each name and the
+/// text of its `main.ts`.
+type Apps = BTreeMap<String, String>;
+
+/// The apps in `fs`'s `/apps`: each folder with a `main.ts` file.
+fn apps_in(fs: &Fs) -> Apps {
+    fs.peek_dirs("/apps")
+        .into_iter()
+        .filter_map(|name| fs.peek_read(&logical_main(&name)).map(|text| (name, text)))
+        .collect()
+}
+
 /// The computer that all sessions share: `DREAM_HOME/computers/default`.
+///
+/// Its state is behind two locks, always taken in this order: the machine
+/// (the filesystem), then the store. A line that uses no file takes only
+/// the store, briefly, to journal its input and save its history, so it
+/// never waits for another session's line to end (see "Locks" above).
 pub struct Computer {
     dir: PathBuf,
     booted: Instant,
     machine: Mutex<Machine>,
+    store: Mutex<Box<dyn Store>>,
+    /// The committed apps of `/apps`, for lines that do not hold the
+    /// machine.
+    apps: Mutex<Arc<Apps>>,
     sessions: Mutex<Sessions>,
     /// Held while this process runs the computer: one writer.
     _lock: File,
@@ -219,15 +266,21 @@ impl Computer {
         Ok(Arc::new(Computer {
             dir,
             booted: Instant::now(),
+            apps: Mutex::new(Arc::new(apps_in(&fs))),
             machine: Mutex::new(Machine {
                 fs,
-                store,
                 last_login: saved.last_login,
                 broken: false,
             }),
+            store: Mutex::new(store),
             sessions: Mutex::new(Sessions::default()),
             _lock: lock,
         }))
+    }
+
+    /// `/apps` may have changed in `fs`: take a new snapshot of it.
+    fn apps_changed(&self, fs: &Fs) {
+        *lock(&self.apps) = Arc::new(apps_in(fs));
     }
 }
 
@@ -339,7 +392,7 @@ impl DreamHost {
         // A store that cannot read the session gives a new one: the saved
         // one stays in the store.
         let saved = key.filter(|k| valid_key(k)).and_then(|k| {
-            let found = lock_machine(&computer.machine).store.session(k).ok().flatten();
+            let found = lock_store(&computer.store).session(k).ok().flatten();
             found.map(|s| (k.to_owned(), s))
         });
         let (id, key, resume) = {
@@ -406,7 +459,7 @@ impl DreamHost {
         let mut keys = None;
         let accepted = match journal_form(&input) {
             Some((kind, data)) => {
-                let id = lock_machine(&computer.machine).store.accept(&Accepted {
+                let id = lock_store(&computer.store).accept(&Accepted {
                     session: Some(&self.key),
                     kind,
                     data: &data,
@@ -426,7 +479,8 @@ impl DreamHost {
         let mut line = Line {
             host: self,
             machine: None,
-            mutex: &computer.machine,
+            store: None,
+            computer: &computer,
             login: None,
             failed: None,
         };
@@ -468,12 +522,14 @@ impl Drop for DreamHost {
     }
 }
 
-/// The host for one update: the session, and the machine (filesystem and
-/// store), locked once the update uses it.
+/// The host for one update: the session, and the machine and the store,
+/// each locked once the update needs it (the machine first).
 struct Line<'a> {
     host: &'a mut DreamHost,
+    computer: &'a Computer,
     machine: Option<MutexGuard<'a, Machine>>,
-    mutex: &'a Mutex<Machine>,
+    /// Held from the begin of a waiting line's check to the commit.
+    store: Option<MutexGuard<'a, Box<dyn Store>>>,
     /// The session start to record, with the transition.
     login: Option<Login>,
     /// The store failed during the update.
@@ -483,7 +539,8 @@ struct Line<'a> {
 impl Line<'_> {
     /// The machine, locked until the update ends.
     fn machine(&mut self) -> &mut Machine {
-        self.machine.get_or_insert_with(|| lock_machine(self.mutex))
+        let computer = self.computer;
+        self.machine.get_or_insert_with(|| lock_machine(computer))
     }
 
     /// The filesystem, locked until the update ends.
@@ -491,13 +548,36 @@ impl Line<'_> {
         &mut self.machine().fs
     }
 
-    /// Look at the machine outside the line: with the lock the update
-    /// holds, or else with the lock for just this look. So a line that only
-    /// runs an app holds no lock while the app runs.
-    fn peek<T>(&self, look: impl FnOnce(&Machine) -> T) -> T {
+    /// The last login: with the machine the update holds, or else with
+    /// the lock for just this look.
+    fn peek_login(&self) -> Option<Login> {
         match &self.machine {
-            Some(m) => look(m),
-            None => look(&lock_machine(self.mutex)),
+            Some(m) => m.last_login,
+            None => lock_machine(self.computer).last_login,
+        }
+    }
+
+    /// The names of the apps in `/apps`: as this update sees them if it
+    /// holds the machine (its own changes too), else as last committed. So
+    /// a line that only runs an app takes no lock to find it.
+    fn logical_apps(&self) -> Vec<String> {
+        match &self.machine {
+            Some(m) => {
+                m.fs.peek_dirs("/apps")
+                    .into_iter()
+                    .filter(|name| m.fs.peek_is_file(&logical_main(name)))
+                    .collect()
+            }
+            None => lock(&self.computer.apps).keys().cloned().collect(),
+        }
+    }
+
+    /// The `main.ts` of the app `name` in `/apps`, seen as in
+    /// [`Line::logical_apps`].
+    fn logical_source(&self, name: &str) -> Option<String> {
+        match &self.machine {
+            Some(m) => m.fs.peek_read(&logical_main(name)),
+            None => lock(&self.computer.apps).get(name).cloned(),
         }
     }
 
@@ -506,8 +586,9 @@ impl Line<'_> {
     fn finish(self, state: &State, input: Option<u64>) -> Result<(), StoreError> {
         let Line {
             host,
+            computer,
             machine,
-            mutex,
+            store,
             login,
             failed,
         } = self;
@@ -515,24 +596,44 @@ impl Line<'_> {
         let cwd = state.cwd();
         let saved = host.saved_history.min(history.len());
         let session_changed = host.saved_cwd.as_deref() != Some(cwd) || history.len() > saved;
+        // A login changes the machine's last login. The store is held only
+        // with the machine, so taking the machine here keeps the order.
         let mut m = match machine {
-            Some(m) => m,
-            None if input.is_none() && login.is_none() && !session_changed => return Ok(()),
-            None => lock_machine(mutex),
+            Some(m) => Some(m),
+            None if login.is_some() => Some(lock_machine(computer)),
+            None if input.is_none() && !session_changed => return Ok(()),
+            None => None,
         };
-        if m.fs.torn() || m.broken {
-            return Err(StoreError(match m.reload() {
+        let mut st = store.unwrap_or_else(|| lock_store(&computer.store));
+        if let Some(m) = m.as_mut()
+            && (m.fs.torn() || m.broken)
+        {
+            let reload = m.reload(st.as_mut());
+            if reload.is_ok() {
+                computer.apps_changed(&m.fs);
+            }
+            return Err(StoreError(match reload {
                 Ok(()) => BUG.to_owned(),
-                Err(e) => format!("a bug stopped it, and Dream cannot load the last saved state: {e}"),
+                Err(e) => {
+                    format!("a bug stopped it, and Dream cannot load the last saved state: {e}")
+                }
             }));
         }
-        m.fs.settle();
+        if let Some(m) = m.as_mut() {
+            m.fs.settle();
+        }
         if let Some(e) = failed {
-            m.store.rollback();
-            m.fs.revert();
+            st.rollback();
+            if let Some(m) = m.as_mut() {
+                m.fs.revert();
+            }
             return Err(e);
         }
-        let (commits, files) = m.fs.transition();
+        let (commits, files) = m.as_ref().map(|m| m.fs.transition()).unwrap_or_default();
+        let apps = commits
+            .iter()
+            .flat_map(|c| &c.changed)
+            .any(|c| c.path == "/" || c.path == "/apps" || c.path.starts_with("/apps/"));
         let transition = Transition {
             input,
             at: Some(clock_now()),
@@ -547,34 +648,31 @@ impl Line<'_> {
             login,
         };
         if transition.is_empty() {
-            m.store.rollback();
+            st.rollback();
             return Ok(());
         }
         fault::hit(Point::PanicInCommit);
         fault::hit(Point::BeforeCommit);
-        if let Err(e) = m.store.commit(&transition) {
-            m.fs.revert();
+        if let Err(e) = st.commit(&transition) {
+            if let Some(m) = m.as_mut() {
+                m.fs.revert();
+            }
             return Err(e);
         }
-        m.fs.durable();
-        if login.is_some() {
-            m.last_login = login;
+        drop(st);
+        if let Some(mut m) = m {
+            m.fs.durable();
+            if login.is_some() {
+                m.last_login = login;
+            }
+            if apps {
+                computer.apps_changed(&m.fs);
+            }
         }
-        drop(m);
         host.saved_history = history.len();
         host.saved_cwd = Some(cwd.to_owned());
         fault::hit(Point::AfterCommit);
         Ok(())
-    }
-
-    /// The apps in Dream's own `/apps`: each folder with a `main.ts` file.
-    fn logical_apps(&self) -> Vec<String> {
-        self.peek(|Machine { fs, .. }| {
-            fs.peek_dirs("/apps")
-                .into_iter()
-                .filter(|name| fs.peek_is_file(&logical_main(name)))
-                .collect()
-        })
     }
 }
 
@@ -602,7 +700,7 @@ impl Host for Line<'_> {
     }
 
     fn last_login(&mut self) -> Result<Option<Login>, String> {
-        Ok(self.peek(|m| m.last_login))
+        Ok(self.peek_login())
     }
 
     fn record_login(&mut self, login: &Login) -> Result<(), String> {
@@ -653,6 +751,10 @@ impl Host for Line<'_> {
     }
 
     fn fs_end(&mut self, end: LineEnd) {
+        // A line that never took the filesystem changed nothing in it.
+        if self.machine.is_none() {
+            return;
+        }
         if let Some(parked) = self.fs().end(end) {
             self.host.parked = Some(parked);
         }
@@ -665,13 +767,16 @@ impl Host for Line<'_> {
         };
         // The check reads the journal inside the store's transaction, which
         // stays open to the end of the update: nothing commits in between.
-        let m = self.machine();
-        let recent = m
+        self.machine();
+        let computer = self.computer;
+        let store = self
             .store
+            .get_or_insert_with(|| lock_store(&computer.store));
+        let recent = store
             .begin()
-            .and_then(|()| m.store.changed_since(parked.seq(), MAX_LOG));
+            .and_then(|()| store.changed_since(parked.seq(), MAX_LOG));
         match recent {
-            Ok(recent) => m.fs.resume(parked, &recent),
+            Ok(recent) => self.fs().resume(parked, &recent),
             Err(e) => {
                 self.failed = Some(e);
                 Err(FsError::Changed)
@@ -737,7 +842,7 @@ impl Host for Line<'_> {
             return Ok(None);
         }
         let main = logical_main(name);
-        if let Some(text) = self.peek(|m| m.fs.peek_read(&main)) {
+        if let Some(text) = self.logical_source(name) {
             return Ok(Some(AppSource {
                 name: name.to_owned(),
                 path: main,
@@ -836,7 +941,9 @@ enum Next {
 /// with code 1013 ("try again later"), so the page does not reconnect.
 pub async fn refuse(mut socket: WebSocket) {
     let note = Role::ErrorTitle.paint(&full_message());
-    let _ = socket.send(Message::Text(format!("{note}\r\n").into())).await;
+    let _ = socket
+        .send(Message::Text(format!("{note}\r\n").into()))
+        .await;
     let close = axum::extract::ws::CloseFrame {
         code: CLOSE_FULL,
         reason: "Dream is full".into(),
@@ -994,7 +1101,7 @@ async fn update(
                         // The update panicked (a bug) with the computer
                         // locked: load it again now, not at the next line.
                         let reload = tokio::task::spawn_blocking(move || {
-                            !lock_machine(&computer.machine).broken
+                            !lock_machine(&computer).broken
                         });
                         let why = if matches!(reload.await, Ok(true)) {
                             BUG.to_owned()
@@ -1030,7 +1137,9 @@ async fn end_session(socket: &mut WebSocket, why: &str) {
     let note = Role::ErrorTitle.paint(&format!(
         "Session ended: Dream could not save this line ({why}). Nothing of it was saved."
     ));
-    let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
+    let _ = socket
+        .send(Message::Text(format!("\r\n{note}\r\n").into()))
+        .await;
     let _ = socket.send(Message::Close(None)).await;
 }
 

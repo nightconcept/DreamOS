@@ -484,7 +484,10 @@ fn a_65th_session_is_refused_with_a_clear_message() -> Result<(), Error> {
         if term.expect("❯", Duration::from_secs(2)).is_ok() {
             break term;
         }
-        assert!(std::time::Instant::now() < deadline, "no session after a kill");
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no session after a kill"
+        );
     };
     ok(&mut again, "ps | length", "64")?;
     Ok(())

@@ -507,9 +507,10 @@ export default command({
 moves every app there, the folders of the interim host folder
 `DREAM_HOME/computers/default/apps/<name>/main.ts`, which only the `dream`
 crate reads, are apps too. An app in `/apps` wins over one of the same name
-in the host folder. Finding the apps of a line takes the filesystem lock
-for a moment (or uses the one the line holds), so a line in one session
-can wait for another session's line that holds the lock. The folder's name is
+in the host folder. A line finds the apps of `/apps` as last committed
+(or, once it has used the filesystem, as it sees it, its own changes too),
+so a line that uses no file never waits for another session's line, even
+one that holds the filesystem through a long app call. The folder's name is
 the command's name: a letter, then letters, digits, `-` and `_`. The
 `name` in `command({ … })` must be the same, or the app does not load.
 `which <app>` gives `app` and the path of its `main.ts`, and

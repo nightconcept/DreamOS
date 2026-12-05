@@ -638,7 +638,9 @@ impl Terminal {
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) => {}
                 Err(e) => {
-                    return Err(self.screen_error(&format!("terminal: read failed before the close: {e}")));
+                    return Err(
+                        self.screen_error(&format!("terminal: read failed before the close: {e}"))
+                    );
                 }
             }
         }

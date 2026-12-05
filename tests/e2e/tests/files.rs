@@ -839,7 +839,11 @@ fn du_and_a_big_recursive_copy_work_on_a_full_filesystem() -> Result<(), Error> 
     }
     // And half a MiB: 15.5 MiB of the 16, more bytes than the line's work
     // limit would allow to read. `du` reads only sizes, so it works.
-    ok(&mut term, &format!("let h = \"{}\"", "b".repeat(32 * 1024)), "")?;
+    ok(
+        &mut term,
+        &format!("let h = \"{}\"", "b".repeat(32 * 1024)),
+        "",
+    )?;
     for _ in 0..4 {
         ok(&mut term, "let h = $h + $h", "")?;
     }
@@ -855,7 +859,11 @@ fn du_and_a_big_recursive_copy_work_on_a_full_filesystem() -> Result<(), Error> 
     )?;
     // A copy of 7 MiB fits, and is inside the work limit.
     let extra: Vec<String> = (8..=14).map(|i| format!("big/c{i:02}")).collect();
-    ok(&mut term, &format!("rm one.txt half.txt {}", extra.join(" ")), "")?;
+    ok(
+        &mut term,
+        &format!("rm one.txt half.txt {}", extra.join(" ")),
+        "",
+    )?;
     ok(&mut term, "cp --recursive big big2", "")?;
     ok(&mut term, "ls big2 | length", "7")?;
     ok(&mut term, "du / | get path | to text", "/")?;

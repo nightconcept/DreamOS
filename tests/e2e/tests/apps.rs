@@ -604,6 +604,47 @@ fn runaway_apps_in_several_sessions_do_not_block_another_session() -> Result<(),
 }
 
 #[test]
+fn a_line_without_files_does_not_wait_for_a_line_that_holds_them() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "spin", SPIN)?;
+    let mut free = session(&dream)?;
+    // An app in Dream's own `/apps`, committed.
+    ok(&mut free, "mkdir /apps/double", "")?;
+    ok(
+        &mut free,
+        "\"export default command({ name: \\\"double\\\", description: \\\"Double\\\", params: {}, run(a, n) { return n * 2; } });\" | save /apps/double/main.ts",
+        "",
+    )?;
+    // A uses the filesystem, then loops in an app for its 2 s limit: it
+    // holds the filesystem all that time. (Its output, the echo of the line
+    // too, comes only when it ends.)
+    let mut busy = session(&dream)?;
+    busy.send("mkdir held | spin\r")?;
+    let sent = Instant::now();
+    // Meanwhile lines that use no file run and are saved at once: an echo,
+    // and the app from `/apps`. For 1.5 s, each one is quick.
+    let mut lines = 0;
+    while sent.elapsed() < Duration::from_millis(1500) {
+        let started = Instant::now();
+        ok(&mut free, "echo free", "free")?;
+        ok(&mut free, "21 | double", "42")?;
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(1),
+            "two free lines took {took:?}"
+        );
+        lines += 2;
+    }
+    busy.expect("drsh::app::time_limit", WAIT)?;
+    busy.expect("❯", WAIT)?;
+    // The busy line failed, so its folder is not there; both lines of the
+    // free session are in its history.
+    ok(&mut free, "ls | length", "0")?;
+    ok(&mut free, "history | length", &(lines + 4).to_string())?;
+    Ok(())
+}
+
+#[test]
 fn an_app_reads_only_the_recorded_clock() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(

@@ -386,8 +386,11 @@ impl LineLog {
                 .filter(|(_, deep)| **deep)
                 .map(|(parts, _)| parts.clone())
                 .collect();
-            self.changed
-                .retain(|parts, _| !deep.iter().any(|d| d.len() < parts.len() && parts.starts_with(d)));
+            self.changed.retain(|parts, _| {
+                !deep
+                    .iter()
+                    .any(|d| d.len() < parts.len() && parts.starts_with(d))
+            });
         }
     }
 }
