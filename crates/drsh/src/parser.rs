@@ -579,9 +579,33 @@ impl Parser<'_> {
                 .and_then(|w| w.strip_prefix("--"))
                 .filter(|f| !f.is_empty())
             {
+                let span = self.here();
+                // `--top=5`, as in Nushell: the flag, then its value. The
+                // value's text stays in place as the next token, so it is
+                // read like any argument; `--name="a b"` has it in the
+                // quoted string after `=`.
+                if let Some((name, value)) = flag.split_once('=')
+                    && !name.is_empty()
+                {
+                    let (name, value) = (name.to_owned(), value.to_owned());
+                    let cut = span.start + 2 + name.len() + 1;
+                    args.push(AppArg::Flag {
+                        name,
+                        span: Span::new(span.start, cut - 1),
+                    });
+                    if value.is_empty() {
+                        self.pos += 1;
+                    } else {
+                        self.toks[self.pos] = Token {
+                            tok: Tok::Word(value),
+                            span: Span::new(cut, span.end),
+                        };
+                    }
+                    continue;
+                }
                 args.push(AppArg::Flag {
                     name: flag.to_owned(),
-                    span: self.here(),
+                    span,
                 });
                 self.pos += 1;
                 continue;

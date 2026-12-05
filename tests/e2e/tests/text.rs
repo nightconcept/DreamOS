@@ -242,14 +242,14 @@ fn help_and_which_know_the_new_commands() -> Result<(), Error> {
         &mut term,
         "which sort-by str math to",
         concat!(
-            "╭───┬─────────┬─────────╮\n",
-            "│ # │ command │  type   │\n",
-            "├───┼─────────┼─────────┤\n",
-            "│ 0 │ sort-by │ builtin │\n",
-            "│ 1 │ str     │ builtin │\n",
-            "│ 2 │ math    │ builtin │\n",
-            "│ 3 │ to      │ builtin │\n",
-            "╰───┴─────────┴─────────╯",
+            "╭───┬─────────┬──────┬─────────╮\n",
+            "│ # │ command │ path │  type   │\n",
+            "├───┼─────────┼──────┼─────────┤\n",
+            "│ 0 │ sort-by │      │ builtin │\n",
+            "│ 1 │ str     │      │ builtin │\n",
+            "│ 2 │ math    │      │ builtin │\n",
+            "│ 3 │ to      │      │ builtin │\n",
+            "╰───┴─────────┴──────┴─────────╯",
         ),
     )?;
     ok(&mut term, "which \"str upcase\" | get type.0", "builtin")?;

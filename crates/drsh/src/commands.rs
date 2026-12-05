@@ -1011,28 +1011,27 @@ impl Eval<'_> {
                 found.push((word, None, "builtin"));
                 continue;
             }
-            if crate::app::is_keyword(&word) {
+            // The word operators `and`, `or` and `not` are no commands: as
+            // in Nushell, `which` does not find them.
+            if crate::app::is_keyword(&word) && !crate::app::is_operator(&word) {
                 found.push((word, None, "keyword"));
                 continue;
             }
-            if !self.host.app_names().contains(&word) {
+            if crate::app::is_taken_name(&word) || !self.host.app_names().contains(&word) {
                 return Err(not_a_command(&word).at(arg.span));
             }
             let source = self.load_source(&word, arg.span)?;
             found.push((word, Some(source.path), "app"));
         }
-        // As in Nushell, a `path` column, empty for a builtin, once an app
-        // is in the table.
-        let apps = found.iter().any(|(_, path, _)| path.is_some());
+        // As in Nushell, a `path` column, empty for a builtin or a keyword.
         let rows = found
             .into_iter()
             .map(|(word, path, kind)| {
-                let mut row = vec![("command".to_owned(), Value::String(word))];
-                if apps {
-                    row.push(("path".to_owned(), Value::String(path.unwrap_or_default())));
-                }
-                row.push(("type".to_owned(), Value::String(kind.to_owned())));
-                Value::Record(row)
+                Value::Record(vec![
+                    ("command".to_owned(), Value::String(word)),
+                    ("path".to_owned(), Value::String(path.unwrap_or_default())),
+                    ("type".to_owned(), Value::String(kind.to_owned())),
+                ])
             })
             .collect();
         let table = Value::list(rows);

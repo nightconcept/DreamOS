@@ -337,12 +337,12 @@ fn which_tells_where_a_command_comes_from() -> Result<(), Error> {
         &mut term,
         "which ls date",
         concat!(
-            "╭───┬─────────┬─────────╮\n",
-            "│ # │ command │  type   │\n",
-            "├───┼─────────┼─────────┤\n",
-            "│ 0 │ ls      │ builtin │\n",
-            "│ 1 │ date    │ builtin │\n",
-            "╰───┴─────────┴─────────╯",
+            "╭───┬─────────┬──────┬─────────╮\n",
+            "│ # │ command │ path │  type   │\n",
+            "├───┼─────────┼──────┼─────────┤\n",
+            "│ 0 │ ls      │      │ builtin │\n",
+            "│ 1 │ date    │      │ builtin │\n",
+            "╰───┴─────────┴──────┴─────────╯",
         ),
     )?;
     fails(

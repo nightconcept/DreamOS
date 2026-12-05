@@ -196,9 +196,9 @@ pub enum AppError {
     TimeLimit,
     /// Ctrl-C stopped it.
     Interrupted,
-    /// It did not start: `stuck` earlier calls, stopped past their time
-    /// limit, still run inside a long built-in function, and that is the
-    /// most the engine allows.
+    /// It did not start: `stuck` earlier calls, stopped at their time
+    /// limit or with Ctrl-C, still run inside a long built-in function, and
+    /// that is the most the engine allows.
     Busy { stuck: usize },
     /// It needed more than [`Limits::memory`].
     MemoryLimit,
@@ -243,6 +243,9 @@ mod names {
     pub const NO_ENGINE: &str = "drsh::app::no_engine";
 }
 
+/// The name of the error of an app call that Ctrl-C stopped.
+pub const INTERRUPTED_NAME: &str = names::INTERRUPTED;
+
 /// Can `name` be an app's name? A letter, then letters, digits, `-` and
 /// `_`, as a builtin's name is.
 pub fn is_app_name(name: &str) -> bool {
@@ -268,6 +271,11 @@ pub fn is_keyword(name: &str) -> bool {
     KEYWORDS.contains(&name)
 }
 
+/// Is `name` a word operator, `and`, `or` or `not`?
+pub fn is_operator(name: &str) -> bool {
+    matches!(name, "and" | "or" | "not")
+}
+
 /// The topics of `help` that are not commands: `help paths`.
 pub const TOPICS: [&str; 1] = ["paths"];
 
@@ -278,23 +286,33 @@ pub fn is_topic(name: &str) -> bool {
 
 /// Is `name` taken, by a builtin, a keyword or a help topic? An app folder
 /// with such a name does not load.
+///
+/// An ASCII-case variant (`Ls`, `LS`) is taken too: on the case-insensitive
+/// filesystems of macOS and Windows it is the same folder name, and it
+/// reads as the builtin.
 pub fn is_taken_name(name: &str) -> bool {
-    is_builtin_name(name) || is_keyword(name) || is_topic(name)
+    let lower = name.to_ascii_lowercase();
+    is_builtin_name(&lower) || is_keyword(&lower) || is_topic(&lower)
 }
 
 /// The name to suggest for an app that took a taken name: `my-ls`.
 pub fn suggest(name: &str) -> String {
-    format!("my-{name}")
+    format!("my-{}", name.to_ascii_lowercase())
 }
 
 /// The message for an app folder with a taken name ([`is_taken_name`]).
 pub fn taken_name_message(name: &str, path: &str) -> String {
-    let what = if is_keyword(name) {
-        "a keyword of the shell, and no app may take a keyword's name"
+    let lower = name.to_ascii_lowercase();
+    let what = if lower != name {
+        format!(
+            "`{lower}` in other letter case, and no app may take a builtin's, a keyword's or a topic's name in any case"
+        )
+    } else if is_keyword(name) {
+        "a keyword of the shell, and no app may take a keyword's name".to_owned()
     } else if is_topic(name) {
-        "a topic of `help`, and no app may take a topic's name"
+        "a topic of `help`, and no app may take a topic's name".to_owned()
     } else {
-        "a builtin, and no app may take a builtin's name"
+        "a builtin, and no app may take a builtin's name".to_owned()
     };
     format!(
         "the app `{name}` in {path} does not load: `{name}` is {what}. Rename its folder, such as `{}`",
@@ -334,6 +352,9 @@ impl Eval<'_> {
         input: Value,
     ) -> Result<Value, Error> {
         let source = self.load_source(app, at)?;
+        if self.interrupted {
+            return Err(app_error(AppError::Interrupted, &source, at, false));
+        }
         let started = self.host.now();
         let loaded = self.load_app(&source, at)?;
         let loaded_ms = self.host.now().unix_ms.saturating_sub(started.unix_ms);
@@ -714,7 +735,7 @@ fn app_error(error: AppError, source: &AppSource, at: Span, by_line: bool) -> Er
         AppError::Busy { stuck } => Error::new(
             names::BUSY,
             format!(
-                "the app `{app}` did not start: {stuck} app calls that ran past their time limit are still stuck in a long built-in function, and no more may run until one ends"
+                "the app `{app}` did not start: {stuck} app calls that were stopped (at their time limit or with Ctrl-C) are still stuck in a long built-in function, and no more may run until one ends"
             ),
         )
         .label("not started")
