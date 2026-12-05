@@ -40,6 +40,30 @@ let status = dream.wait_exit(Duration::from_secs(5))?;
   `dream.pid()` the process id. Test functions can return
   `Result<(), dream_e2e::Error>`.
 
+## Flake check for start-error tests
+
+A test where dream must fail at startup gets dream's full stderr in the
+`start()` error: the harness waits (up to 5 s, and says so if it times out)
+for the stderr reader to finish before it reads stderr. To check the
+start-error tests for flakes, build the test binary once, then run 30 copies
+at the same time, 3 rounds (90 runs). Every run must pass:
+
+```sh
+cargo build -p dream && cargo test -p dream-e2e --test up --no-run
+export DREAM_BIN=$PWD/target/debug/dream
+BIN=$(ls -t target/debug/build/dream-e2e/*/out/up-???????????????? | head -1)
+for round in 1 2 3; do
+  for i in $(seq 30); do
+    "$BIN" bad_config_toml_gives_a_one_line_error_that_names_the_file --exact >/dev/null 2>&1 || echo FAIL &
+  done; wait
+done
+```
+
+Repeat with the other start-error tests: `accessibility`
+(`bad_screen_reader_in_config_toml_...`), `terminal_page`
+(`unknown_theme_in_config_toml_...`) and `host`
+(`host_that_is_not_an_ip_address_is_an_error`).
+
 ## Container tests
 
 `tests/e2e/tests/container.rs` runs the `dream:dev` image. Build it with

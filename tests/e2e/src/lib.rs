@@ -32,6 +32,8 @@ pub use container::{Container, container_skip_reason, image, skip_container};
 
 /// How long `Dream::start` waits for the ready line.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a start error waits for the stderr reader to reach EOF.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A harness error. Its message says what failed and shows what was seen.
 pub struct Error(String);
@@ -249,9 +251,13 @@ impl Dream {
             })?;
 
         let stderr = Arc::new(Mutex::new(String::new()));
-        if let Some(pipe) = child.stderr.take() {
-            drain(pipe, Arc::clone(&stderr));
-        }
+        let stderr_done = match child.stderr.take() {
+            Some(pipe) => drain(pipe, Arc::clone(&stderr)),
+            None => {
+                let (_tx, rx) = mpsc::channel();
+                rx
+            }
+        };
         let (tx, lines) = mpsc::channel();
         if let Some(pipe) = child.stdout.take() {
             // Read every line, so a full pipe never blocks dream.
@@ -285,10 +291,14 @@ impl Dream {
                 Ok(line) => line,
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let what = format!("no ready line within {START_TIMEOUT:?}");
-                    return Err(dream.start_error(&what, &stderr));
+                    return Err(dream.start_error(&what, &stderr, &stderr_done));
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    return Err(dream.start_error("stdout closed before the ready line", &stderr));
+                    return Err(dream.start_error(
+                        "stdout closed before the ready line",
+                        &stderr,
+                        &stderr_done,
+                    ));
                 }
             };
             dream.stdout.push_str(&line);
@@ -303,11 +313,26 @@ impl Dream {
         }
     }
 
-    fn start_error(&mut self, what: &str, stderr: &Mutex<String>) -> Error {
+    fn start_error(
+        &mut self,
+        what: &str,
+        stderr: &Mutex<String>,
+        stderr_done: &mpsc::Receiver<()>,
+    ) -> Error {
         self.kill();
+        // The process is gone, so its stderr pipe reaches EOF. Wait for the
+        // drain thread to copy the last bytes, but never wait forever (a
+        // grandchild could hold the pipe open). The sender drops when the
+        // thread ends, so a `Disconnected` result also means it finished.
+        let note = match stderr_done.recv_timeout(DRAIN_TIMEOUT) {
+            Err(mpsc::RecvTimeoutError::Timeout) => format!(
+                "(stderr may be incomplete: the stderr reader did not finish within {DRAIN_TIMEOUT:?})\n"
+            ),
+            _ => String::new(),
+        };
         let stderr = stderr.lock().map(|s| s.clone()).unwrap_or_default();
         Error::new(format!(
-            "dream up: {what}\n--- stdout ---\n{}--- stderr ---\n{stderr}--- end stderr ---",
+            "dream up: {what}\n--- stdout ---\n{}--- stderr ---\n{stderr}{note}--- end stderr ---",
             self.stdout
         ))
     }
@@ -451,8 +476,11 @@ impl Drop for Dream {
     }
 }
 
-fn drain(mut pipe: impl Read + Send + 'static, into: Arc<Mutex<String>>) {
+/// The returned receiver yields `Disconnected` once the thread has read EOF.
+fn drain(mut pipe: impl Read + Send + 'static, into: Arc<Mutex<String>>) -> mpsc::Receiver<()> {
+    let (done, finished) = mpsc::channel::<()>();
     thread::spawn(move || {
+        let _done = done; // dropped when the thread ends
         let mut buf = [0u8; 4096];
         while let Ok(n) = pipe.read(&mut buf) {
             if n == 0 {
@@ -463,6 +491,7 @@ fn drain(mut pipe: impl Read + Send + 'static, into: Arc<Mutex<String>>) {
             }
         }
     });
+    finished
 }
 
 /// An HTTP response: status and body text.
