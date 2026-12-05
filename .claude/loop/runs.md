@@ -58,3 +58,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 20:49 | design | terminal-look | opus | design/terminal-look | merged (recommends B)
 - 2026-12-04 21:02 | F1-06 | implementer | opus | item/F1-06 | done 4c4e5b6 (image 7.07 MB)
 - 2026-12-04 21:02 | F1-06 | reviewer | opus | item/F1-06 | started r1
+- 2026-12-04 21:06 | F2-01 | implementer | opus | item/F2-01 | done d4818eb
+- 2026-12-04 21:06 | F2-01 | reviewer | opus | item/F2-01 | started r1
