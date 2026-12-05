@@ -1,0 +1,6 @@
+/target/
+.gate-logs/
+.env
+.claude/worktrees/
+.claude/settings.local.json
+__pycache__/

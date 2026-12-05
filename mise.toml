@@ -1,0 +1,6 @@
+[tools]
+colima = "latest"
+docker-cli = "latest"
+just = "latest"
+python = "3.13"
+rust = "1.100.1"  # latest on 2026-12-04; pinned for reproducible builds

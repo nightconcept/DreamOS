@@ -1,0 +1,67 @@
+# Build and run the e2e test suite on Linux and Windows.
+# Policy (docs/repo/ci.md): CI builds and tests only. Never add lint or format steps.
+name: ci
+
+on:
+  push:
+    branches: [main, 'dev/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect Rust workspace
+        id: ws
+        run: |
+          if [ -f Cargo.toml ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "present=false" >> "$GITHUB_OUTPUT"; fi
+
+      # Pinned toolchain from mise.toml. Host-only tools (colima, docker-cli) are skipped.
+      - uses: jdx/mise-action@v3
+        if: steps.ws.outputs.present == 'true'
+        with:
+          install_args: "rust just"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.ws.outputs.present == 'true'
+        with:
+          shared-key: ci
+          cache-on-failure: true
+
+      - uses: taiki-e/install-action@v2
+        if: steps.ws.outputs.present == 'true'
+        with:
+          tool: cargo-nextest
+
+      - name: Build
+        if: steps.ws.outputs.present == 'true'
+        run: just build
+
+      - name: Test (e2e)
+        if: steps.ws.outputs.present == 'true'
+        run: just test
+
+      - name: No Rust workspace yet
+        if: steps.ws.outputs.present != 'true'
+        run: echo "No Cargo.toml yet (ROADMAP M0a-01). Nothing to build."
