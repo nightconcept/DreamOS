@@ -69,7 +69,15 @@ fn session(dream: &Dream) -> Result<Terminal, Error> {
 /// Wait for the next prompt. Returns its info line without colors, and the
 /// raw text of the `❯` it ends with (SGR included).
 fn next_prompt(term: &mut Terminal) -> Result<(String, String), Error> {
-    term.expect("❯", WAIT)?;
+    // A line that waited repaints its own `❯` (save cursor, up, `❯`) first:
+    // that one is not the prompt.
+    loop {
+        term.expect("❯", WAIT)?;
+        let tail = term.matched().rsplit_once("\r\n").map_or("", |(_, t)| t);
+        if !tail.starts_with("\x1b7") {
+            break;
+        }
+    }
     let matched = term.matched();
     let (before, symbol) = matched
         .rsplit_once("\r\n")
@@ -284,12 +292,23 @@ fn prompt_is_green_after_success_and_red_after_failure() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
     run(&mut term, "echo fine", "fine")?;
+    // The submitted line keeps its status color, not the running accent.
+    assert!(
+        term.matched().contains("\x1b[32m❯\x1b[0m echo fine\r\n"),
+        "{:?}",
+        term.matched()
+    );
     assert_eq!(next_prompt(&mut term)?.1, OK);
     term.send("nope\r")?;
     term.expect(
         "\r\n\x1b[1;31mError:\x1b[0m \x1b[31munknown command `nope`\x1b[0m\r\n",
         WAIT,
     )?;
+    assert!(
+        term.matched().contains("\x1b[31m❯\x1b[0m nope\r\n"),
+        "{:?}",
+        term.matched()
+    );
     assert_eq!(next_prompt(&mut term)?.1, FAILED);
     run(&mut term, "echo again", "again")?;
     assert_eq!(next_prompt(&mut term)?.1, OK);
@@ -303,6 +322,14 @@ fn the_symbol_is_the_accent_color_while_a_line_runs() -> Result<(), Error> {
     term.send("sleep 1s\r")?;
     term.expect("\x1b[34m❯\x1b[0m sleep 1s\r\n", WAIT)?;
     assert_eq!(next_prompt(&mut term)?.1, OK);
+    // When it ends, the line's `❯` is repainted green: save the cursor, go up
+    // one row (the cursor is on the row below the line), write `❯`, restore.
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[1A\r\x1b[32m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
     Ok(())
 }
 
@@ -534,6 +561,13 @@ fn ctrl_c_stops_a_running_line_and_the_prompt_turns_red() -> Result<(), Error> {
     term.expect("sleep 1min\r\n", WAIT)?;
     term.send(CTRL_C)?;
     term.expect("^C", WAIT)?;
+    // The stopped line's `❯` is repainted red before `^C` is written.
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[1A\r\x1b[31m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
     assert_eq!(next_prompt(&mut term)?.1, FAILED);
     Ok(())
 }

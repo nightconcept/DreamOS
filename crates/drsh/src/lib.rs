@@ -158,6 +158,8 @@ struct Outcome {
 struct Running {
     timer: u64,
     started: Time,
+    /// Rows from the cursor up to the row of the submitted line's `❯`.
+    up: usize,
 }
 
 /// The shell.
@@ -305,17 +307,32 @@ impl State {
         }
     }
 
+    /// Run the submitted line.
+    ///
+    /// The submitted line's `❯` is never left in the accent color. A line that
+    /// finishes at once is drawn in its status color (green or red) and no
+    /// accent shows. A line that waits is drawn in the accent color while it
+    /// runs. When it ends, `restore_symbol` repaints that one cell in the
+    /// status color. This works because a waiting line writes no output, so
+    /// its prompt row is still a fixed number of rows above the cursor.
     fn enter(&mut self, host: &mut dyn Host, out: &mut Out) {
         let cols = host.term_size().cols;
         let line = self.editor.text();
         self.editor.end();
-        out.text
-            .push_str(&self.editor.flush_full(Role::PromptRunning, cols));
+        let started = host.now();
+        let outcome = eval::run(&line);
+        let role = match &outcome {
+            eval::Outcome::Done { ok: true, .. } => Role::PromptOk,
+            eval::Outcome::Done { ok: false, .. } => Role::PromptError,
+            eval::Outcome::Wait { .. } => Role::PromptRunning,
+        };
+        out.text.push_str(&self.editor.flush_full(role, cols));
+        // The cursor is on the last row of the line; the break goes one lower.
+        let up = self.editor.row() + 1;
         out.text.push_str("\r\n");
         self.editor = Editor::default();
         self.history.push(&line);
-        let started = host.now();
-        match eval::run(&line) {
+        match outcome {
             eval::Outcome::Done { ok, output } => {
                 out.text.push_str(&output);
                 self.finish(!ok, started, host, out);
@@ -325,16 +342,35 @@ impl State {
                 self.running = Some(Running {
                     timer: self.next_timer,
                     started,
+                    up,
                 });
                 out.timer = Some((self.next_timer, ms));
             }
         }
     }
 
+    /// Repaint the `❯` of a line that was running, now that it has ended.
+    /// Call it before anything else is written, while the cursor is still
+    /// `running.up` rows below the `❯`. It saves and restores the cursor.
+    fn restore_symbol(running: Running, failed: bool, out: &mut Out) {
+        let role = if failed {
+            Role::PromptError
+        } else {
+            Role::PromptOk
+        };
+        let _ = write!(
+            out.text,
+            "\x1b7\x1b[{}A\r{}\x1b8",
+            running.up,
+            role.paint(editor::SYMBOL)
+        );
+    }
+
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
         match self.running {
             Some(running) if running.timer == id => {
                 self.running = None;
+                Self::restore_symbol(running, false, out);
                 self.finish(false, running.started, host, out);
             }
             // A timer for a line that Ctrl-C already ended.
@@ -344,6 +380,7 @@ impl State {
 
     fn interrupt(&mut self, host: &mut dyn Host, out: &mut Out) {
         if let Some(running) = self.running.take() {
+            Self::restore_symbol(running, true, out);
             let _ = write!(out.text, "{}\r\n", Role::Muted.paint("^C"));
             self.finish(true, running.started, host, out);
         }

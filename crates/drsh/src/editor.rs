@@ -7,7 +7,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::theme::Role;
 
 /// `❯` and one space: the cells before the input.
-const SYMBOL: &str = "❯";
+pub const SYMBOL: &str = "❯";
 const SYMBOL_CELLS: usize = 2;
 
 /// The input line: its text, the cursor, and where the terminal cursor is.
@@ -37,6 +37,11 @@ fn cells(chars: &[char]) -> usize {
 }
 
 impl Editor {
+    /// The terminal row of the cursor, counted from the row of `❯`.
+    pub fn row(&self) -> usize {
+        self.row
+    }
+
     pub fn text(&self) -> String {
         self.buf.iter().collect()
     }
@@ -158,7 +163,11 @@ impl Editor {
             let _ = write!(s, "\x1b[{}A", row - target_row);
             row = target_row;
         }
-        let end_col = if end.is_multiple_of(cols) { 0 } else { end % cols };
+        let end_col = if end.is_multiple_of(cols) {
+            0
+        } else {
+            end % cols
+        };
         if row != target_row || end_col != target_col {
             s.push('\r');
             if target_col > 0 {

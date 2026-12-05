@@ -61,6 +61,18 @@ function promptSymbolColor(page) {
   });
 }
 
+/** The fg color of the `❯` on the scrollback line whose text is `❯ <text>`. */
+async function symbolColorOfLine(page, text) {
+  return page.evaluate((text) => {
+    const buffer = window.dreamTerminal.buffer.active;
+    for (let y = buffer.length - 1; y >= 0; y--) {
+      const line = buffer.getLine(y);
+      if (line.translateToString(true) === `❯ ${text}`) return line.getCell(0).getFgColor();
+    }
+    return null;
+  }, text);
+}
+
 for (const scheme of ["dark", "light"]) {
   test(`a new session shows the greeting and the two-line prompt in Tokyo Night ${scheme}`, async ({ page }) => {
     dream = await startDream({ home });
@@ -83,6 +95,10 @@ for (const scheme of ["dark", "light"]) {
     await expect.poll(() => screen(page)).toContain("Error: unknown command `hello`");
     await expect.poll(() => promptSymbolColor(page)).toEqual(["❯", 1]);
     expect(await colorOf(page, "Error:")).toBe(1);
+
+    // Scrollback `❯`: green on the successful line, red on the failed one.
+    expect(await symbolColorOfLine(page, "echo hello from drsh")).toBe(2);
+    expect(await symbolColorOfLine(page, "hello")).toBe(1);
 
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.screenshot({ path: join(SCREENSHOTS, `shell-start-${scheme}.png`) });
