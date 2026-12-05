@@ -116,13 +116,15 @@ for (const [name, theme, os] of [
 
 test("the page reconnects after a server restart on the same port, without a reload", async ({ page }) => {
   dream = await startDream({ home });
-  await openTerminal(page, dream.url);
+  const port = Number(new URL(dream.url).port);
+  // `localhost`, like the banner URL: the browser may connect over [::1], so
+  // the restart must handle TIME_WAIT on IPv6 too.
+  await openTerminal(page, `http://localhost:${port}`);
   await page.evaluate(() => (window.notReloaded = true));
   await page.keyboard.type("before");
   await expectScreen(page, "before");
   await expect(page.locator("#status")).toBeHidden();
 
-  const port = Number(new URL(dream.url).port);
   await dream.stop();
   await expect(page.locator("#status")).toBeVisible();
   await expect(page.locator("#status")).toHaveText("Disconnected. Reconnecting…");

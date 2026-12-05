@@ -66,10 +66,12 @@ target/              every build and test output (gitignored)
     `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
     either address is in use, or a wildcard address holds the port, it uses
     the next free port. A port held only by TIME_WAIT leftovers from an earlier
-    run is not in use: a restarted `dream up` keeps its port. To tell the two
-    apart, dream binds strictly first, and if that fails it probes the port by
-    connecting on both loopbacks. A connect that succeeds or times out means
-    a listener (taken). A refusal means free, and dream binds again with
+    run is not in use: a restarted `dream up` keeps its port, for clients that
+    were connected over IPv4 or IPv6 (browsers open `localhost` over `[::1]`).
+    To tell the two apart, dream binds each address strictly first, and if
+    that fails it probes only that address (never the one dream already
+    listens on). A wildcard listener answers there too, so it is still found.
+    A connect that succeeds or times out means a listener (taken). A refusal means free, and dream binds again with
     `SO_REUSEADDR` (Unix) or a plain bind (Windows). The probe waits 500 ms on
     macOS and Linux and 3 s on Windows, where a refused loopback connect takes
     about 2 s. If the host has no IPv6 loopback, it serves IPv4 only.

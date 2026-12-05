@@ -7,11 +7,32 @@ use std::time::Duration;
 use socket2::{Domain, Socket, Type};
 use tokio::net::TcpListener;
 
-// Is something listening on a port that failed the strict bind?
+// How a port is chosen
 //
-// The probe connects to the port on both loopback addresses. A successful
-// connect, or a timeout, means "taken" (a full backlog times out). A refusal
-// means "free", and the port may be rebound over TIME_WAIT leftovers.
+// Dream binds `127.0.0.1:<p>` first, then `[::1]:<p>`. Each bind is strict
+// first: it fails if any other socket holds the port on that address or on a
+// wildcard (see `listen_with`). A strict bind can also fail when the port is
+// held only by TIME_WAIT leftovers of dream's own earlier connections, after
+// a restart. Then dream probes, and if nothing listens it binds again in a
+// way that may reuse the port. So a restarted `dream up` keeps its port.
+//
+// The probe connects only to the address whose strict bind failed:
+// - It must not reach dream's own sockets. The `[::1]` bind runs after dream
+//   already listens on `127.0.0.1:<p>`, so probing `127.0.0.1` there would
+//   always say "taken", and a restart after a browser client on `localhost`
+//   (macOS browsers use `[::1]`) would move to port+1.
+// - It still finds every live listener that can share the port with us. A
+//   listener on `127.0.0.1`, `0.0.0.0` or a dual-stack `[::]` blocks the
+//   strict `127.0.0.1` bind and accepts on `127.0.0.1`. A listener on `[::1]`
+//   or on `[::]` (dual-stack or v6-only) blocks the strict `[::1]` bind and
+//   accepts on `[::1]`. A v6-only `[::]` or a `[::1]` listener does not
+//   conflict with `127.0.0.1`, and the `[::1]` step catches it.
+// We do not probe all addresses before binding anything: that would put a
+// probe (about 2 s per address on Windows) on every start. Strict bind first
+// keeps the common path free of probes.
+//
+// A successful connect, or a timeout, means "taken" (a full backlog times
+// out). A refusal means "free".
 //
 // The timeout depends on how fast the OS refuses:
 // - macOS and Linux refuse a loopback connect at once, so 500 ms is plenty.
@@ -81,34 +102,28 @@ fn taken(e: &io::Error) -> bool {
     matches!(e.kind(), ErrorKind::AddrInUse | ErrorKind::PermissionDenied)
 }
 
-/// Bind strictly first. If the port is in use but nothing listens on it (only
-/// TIME_WAIT leftovers from a previous run), bind again in a way that may
-/// reuse it. A restarted `dream up` then keeps its port.
+/// Bind strictly first. If the port is in use but nothing listens on `addr`
+/// (only TIME_WAIT leftovers from a previous run), bind again in a way that
+/// may reuse it. A restarted `dream up` then keeps its port.
 fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     match listen_with(addr, true) {
-        Err(e) if e.kind() == ErrorKind::AddrInUse && !has_listener(addr.port()) => {
+        Err(e) if e.kind() == ErrorKind::AddrInUse && !has_listener(addr) => {
             listen_with(addr, false)
         }
         other => other,
     }
 }
 
-/// True if something accepts connections on `port` on either loopback address.
-/// That also finds a listener on `0.0.0.0` or `[::]`, which accepts them too.
-/// A probe that times out counts as a listener: the port stays taken.
-fn has_listener(port: u16) -> bool {
-    [
-        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
-        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
-    ]
-    .iter()
-    .any(
-        |addr| match TcpStream::connect_timeout(addr, PROBE_TIMEOUT) {
-            Ok(_) => true,
-            // Refused, or no IPv6 loopback: nothing accepted.
-            Err(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
-        },
-    )
+/// True if something accepts connections on `addr`. A listener on a wildcard
+/// address of the same family accepts them too. A probe that times out
+/// counts as a listener: the port stays taken. Only probe an address dream
+/// itself does not listen on yet (see the comment at the top).
+fn has_listener(addr: SocketAddr) -> bool {
+    match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
+        Ok(_) => true,
+        // Refused: nothing accepted.
+        Err(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+    }
 }
 
 /// `strict` binds so that a second socket cannot share a port with a wildcard

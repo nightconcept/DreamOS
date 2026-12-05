@@ -360,23 +360,40 @@ impl Dream {
         self.socket("/ws/terminal")
     }
 
+    /// Open the terminal WebSocket on another host name for this process's
+    /// port, like `[::1]` (the address a browser uses for `localhost` on
+    /// macOS).
+    pub fn terminal_at(&self, host: &str) -> Result<Terminal, Error> {
+        let port = self
+            .url
+            .rsplit(':')
+            .next()
+            .ok_or_else(|| Error::new(format!("no port in {}", self.url)))?;
+        ws_connect(&format!("{host}:{port}"), "/ws/terminal")
+    }
+
     /// Open any WebSocket path (like `/__dream/reload`) on this process.
     pub fn socket(&self, path: &str) -> Result<Terminal, Error> {
         let addr = self
             .url
             .strip_prefix("http://")
             .ok_or_else(|| Error::new(format!("url is not http: {}", self.url)))?;
-        let stream = TcpStream::connect(addr)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let ws_url = format!("ws://{addr}{path}");
-        let (ws, _) = tungstenite::client(ws_url.as_str(), stream)
-            .map_err(|e| Error::new(format!("websocket handshake with {ws_url} failed: {e}")))?;
-        Ok(Terminal {
-            ws,
-            screen: String::new(),
-            cursor: 0,
-        })
+        ws_connect(addr, path)
     }
+}
+
+/// Open a WebSocket to `addr` (`host:port`) at `path`.
+fn ws_connect(addr: &str, path: &str) -> Result<Terminal, Error> {
+    let stream = TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let ws_url = format!("ws://{addr}{path}");
+    let (ws, _) = tungstenite::client(ws_url.as_str(), stream)
+        .map_err(|e| Error::new(format!("websocket handshake with {ws_url} failed: {e}")))?;
+    Ok(Terminal {
+        ws,
+        screen: String::new(),
+        cursor: 0,
+    })
 }
 
 impl Drop for Dream {

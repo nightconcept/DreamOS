@@ -243,7 +243,12 @@ fn free_port() -> u16 {
     let start = 20_000 + (std::process::id() % 5_000) as u16 * 2;
     loop {
         let port = start + NEXT.fetch_add(1, Ordering::Relaxed);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        // Free on both loopbacks (a host without IPv6 cannot hold it there).
+        let v6_free = match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::AddrInUse,
+        };
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() && v6_free {
             return port;
         }
     }
@@ -356,6 +361,36 @@ fn localhost_works_over_ipv6_when_the_host_has_it() -> Result<(), Error> {
     let dream = Dream::start()?;
     let url = format!("http://[::1]:{}/", port_of(dream.url()));
     assert_eq!(dream_e2e::get(&url)?.status, 200);
+    Ok(())
+}
+
+#[test]
+fn a_restarted_dream_takes_the_same_port_after_a_client_was_connected_over_ipv6()
+-> Result<(), Error> {
+    if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+        eprintln!("skipped: no IPv6 loopback on this host");
+        return Ok(());
+    }
+    let port = free_port();
+    let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
+    let mut dream = start_with_banner(launch)?;
+    assert_eq!(port_of(dream.url()), port);
+    // A browser opens `localhost` over [::1], so the old port is left with
+    // TIME_WAIT sockets on [::1] only.
+    let mut term = dream.terminal_at("[::1]")?;
+    term.send("hi")?;
+    term.expect("hi", WAIT)?;
+    for round in 1..=3 {
+        dream = dream.restart()?;
+        assert_eq!(
+            port_of(dream.url()),
+            port,
+            "restart {round} did not get the same port back after an IPv6 client"
+        );
+        let mut term = dream.terminal_at("[::1]")?;
+        term.send("again")?;
+        term.expect("again", WAIT)?;
+    }
     Ok(())
 }
 
