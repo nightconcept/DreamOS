@@ -294,7 +294,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
 
 ### F3-03d · Hardening: UI, container and test infrastructure
-- status: reviewing
+- status: fixing
 - deps: F3-02
 - model: sonnet
 - area: the F1-06 (`--host ::` banner, healthcheck port), F1-09 (WebGL test skips on CI), F2-01 (prompt repaint after resize), F2-03 (device pixel ratio 2–3 test) and F3-02 (greeting after reconnect) rows, plus the F2-06 r2 row "a session does not see `kill` until its queued keys have run" (the fix is in the session loop, `session.rs`)
