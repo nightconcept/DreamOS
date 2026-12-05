@@ -48,7 +48,13 @@ All state lives in files, so a compacted or new session can carry on.
    waiting on Danny. Reasons: open escalations, `blocked` items, or an empty
    queue. Send one PushNotification that lists the reasons. Then stay quiet
    on later ticks until something changes.
-6. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
+6. **Clean old builds.** Once a day (record the date in `.claude/loop/cron.md`
+   as `cleaned:`), or whenever `target/` in the main checkout is over 3 GB,
+   run `just clean-old` in the main checkout. It keeps the current `dream`
+   binaries and the latest screenshots, and prunes dangling Docker images.
+   Also delete the worktree and `target/` of any item that is `done`, and run
+   `git worktree prune`.
+7. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
    `.claude/loop/`, new reviews): `chore(loop): <short summary>`.
 
 ## Transitions
