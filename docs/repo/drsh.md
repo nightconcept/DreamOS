@@ -128,6 +128,11 @@ wall-clock time budget, because the work limit already bounds a line.
 
 ## Builtins
 
+drsh and its builtins are sealed, source-available primitives (decision
+0009). Nothing inside Dream can edit or replace them, and their source can be
+read there, read-only. To build something different, write an app that uses
+the DreamKernel's syscalls, under a new name.
+
 The coreutils are builtins: Rust functions inside `crates/drsh` that take and
 return `Value`s. The list is in [Builtins for the MVP](#builtins-for-the-mvp).
 

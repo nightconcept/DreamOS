@@ -1,11 +1,12 @@
-# 0007 · The MVP is the self-hosting threshold, with a swappable WASM kernel
+# 0007 · The MVP is the self-hosting threshold, with a swappable DreamKernel
 
 - Status: Proposed (Danny accepts or adjusts the kernel boundary)
 - Date: 2026-12-05
 - Deciders: Danny (with the orchestrator)
 - Related: PRD §3, §6, §10, §18 (M1, M7), A14, A27, A28; [0001](0001-storage.md),
   [0002](0002-drsh-native-pipeline-language.md), [0005](0005-store-trait.md),
-  [0008](0008-claude-code-outside-through-ports.md); docs/VISION.md
+  [0008](0008-claude-code-outside-through-ports.md),
+  [0009](0009-sealed-source-available-primitives.md); docs/VISION.md
 
 ## Context
 
@@ -36,15 +37,32 @@ all of the following without breaking the running computer:**
 3. **Kernel, the failure path:** see a broken kernel refused, or rolled back
    to the last good one.
 
-**The kernel boundary in the MVP:**
+**The kernel boundary in the MVP (revised 2026-12-05 after Danny's review):**
 
-- **Kernel.** drsh (the parser, the evaluator, the builtins and the renderer)
-  plus session dispatch, compiled to one `kernel.wasm`. It runs on Wasmtime.
-  It reaches the world only through host functions that implement the `Host`
-  trait. It holds no I/O and no secrets.
+- **DreamKernel.** A pure Rust crate (`dream-kernel`) compiled to
+  `kernel.wasm` and run on Wasmtime with fuel metering. It holds the system's
+  rules:
+  - **System calls:** dispatch, with a capability check on every call.
+  - **Processes:** the process and session table (`ps`, `kill`).
+  - **The filesystem:** Dream's rules for paths, limits and optimistic
+    concurrency.
+  - **Scheduling:** time and work budgets.
+  - **Transitions:** inputs become state and effects.
+  - **Audit.**
+
+  The kernel reaches the supervisor only through a narrow, versioned set of
+  host calls. It holds no I/O and no secrets.
+- **Userspace.** drsh, its builtins and TypeScript apps. They talk to the
+  kernel through system calls. The `Host` trait becomes the versioned syscall
+  ABI (PRD K-07).
+  - drsh and the builtins are sealed, source-available primitives that
+    nothing inside Dream can replace (decision 0009).
+  - Apps reach the kernel through the `sys` syscall API, so users and agents
+    can build replacements next to the primitives.
 - **Supervisor.** The native `dream` binary. It owns the server, the `Store`
-  (SQLite), Dream's filesystem, the clock, the app engine (QuickJS), the port
-  and the kernel lifecycle.
+  (SQLite), the clock, the QuickJS host, the port and the kernel lifecycle.
+  It cannot swap itself live (PRD §10). A supervisor upgrade is a controlled
+  restart that keeps all state.
 - **Kernel lifecycle:**
   1. **Stage.** A new kernel is uploaded through the port. That requires an
      administrator capability (PRD S-05).
@@ -68,17 +86,19 @@ all of the following without breaking the running computer:**
   Danny chose the PRD's Rust and WASM kernel.
 - **The kernel as a TypeScript actor.** Fast to iterate, but it departs from
   the PRD and weakens the trust boundary. Rejected.
-- **A minimal kernel with only scheduling and routing, and drsh outside.** It
-  is closer to the PRD's eventual microkernel. A kernel swap would then
-  change almost nothing that users or agents can see. Revisit after the MVP.
+- **drsh as the kernel** (this record's first draft). It was convenient,
+  because a swap would be easy to see. But the shell is a userspace program,
+  not the system's rules, and Danny keeps drsh sealed (decision 0009).
+  Rejected.
 
 ## Consequences
 
 - A new feature, "Self-hosting: supervisor, WASM kernel and live swap", goes
   in the MVP. It is placed after F5 (apps) and before surfaces and the
   browser build.
-- The `Host` trait becomes the kernel ABI. It is versioned, and a change to
-  it needs a migration plan (PRD K-07).
+- The `Host` trait becomes the syscall ABI. It is versioned, and a change to
+  it needs a migration plan (PRD K-07). The filesystem rules and the session
+  table move from the supervisor into the DreamKernel.
 - Wasmtime brings deterministic fuel metering. That closes the
   time-budget item in the hardening backlog for kernel code.
 - F8 (polish and release) leaves the MVP. Danny cut it.

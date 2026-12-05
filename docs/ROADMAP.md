@@ -10,7 +10,7 @@ shippable product. It is the point where Dream can start to be built from inside
 itself. Claude Code runs outside Dream, its session is shown in Dream's chat
 box, and it works through Dream's port only (decision 0008). Through that port
 it can build and install userland apps, and it can change the WASM kernel. The
-supervisor then swaps the kernel live, or refuses it or rolls it back, without
+supervisor then swaps the DreamKernel live, or refuses it or rolls it back, without
 losing any state.
 
 Items run in file order. IDs are stable labels, not the order.
@@ -346,47 +346,78 @@ F2-06, so tools need no separate runtime.
   - Dogfood e2e test: an MCP client (scripted, with no LLM) writes `/apps/wordcount/main.ts`, then runs `open /home/notes.txt | wordcount` and gets a table of word counts.
   - From this item on, new userland tools are built inside Dream through MCP, not in Rust. This note is added to `docs/repo/agent-rules.md`.
 
-## F9 · Self-hosting: supervisor, WASM kernel and live swap
+## F9 · Self-hosting: DreamKernel, syscalls and live swap
 
-This feature defines the MVP (decision 0007). The kernel is drsh, its
-builtins and session dispatch, compiled to `kernel.wasm` and run on
-Wasmtime. The native `dream` binary is the supervisor. The kernel is built
-and tested outside Dream. Only the artifact and its test receipt pass in
-through the port (decision 0008).
+This feature defines the MVP (decisions 0007, 0009). The DreamKernel holds the
+system's rules and runs as `kernel.wasm` on Wasmtime under the native
+supervisor. drsh and its builtins stay sealed, source-available userspace
+primitives. Apps call the kernel through syscalls. The kernel is built and
+tested outside Dream. Only the artifact and its test receipt pass in through
+the port (decision 0008).
 
-### F9-01 · Supervisor and WASM kernel split
+### F9-01 · Extract the DreamKernel and the syscall ABI
 - status: todo
 - deps: F5-02
 - model: opus
 - done when:
-  - drsh and session dispatch build to `kernel.wasm` (`just kernel`). The `dream` supervisor runs it on Wasmtime with fuel metering. Every `Host` primitive is a versioned host function (the kernel ABI, PRD K-07). The kernel has no other imports.
-  - Every existing e2e test passes with the shell running inside the WASM kernel. The native drsh path is gone from the supervisor.
-  - A kernel trap or an out-of-fuel error is caught by the supervisor. That line fails with a clear error, and the session and all state survive.
-  - The supervisor embeds a known-good kernel for rescue. `dream rescue` boots with it, even if the stored active kernel cannot start (A14 in small).
+  - A pure crate, `crates/dream-kernel`, holds the system's rules. They move there from the supervisor and drsh:
+    - syscall dispatch, with a capability check on every call
+    - the process and session table
+    - Dream's filesystem rules (path resolution, limits, the F2-04 optimistic concurrency) over a narrow host interface for storage
+    - work and time budgets
+    - audit records
+  - The `Host` trait becomes the versioned syscall ABI. drsh and the builtins reach the system only through it, and the kernel implements it. The kernel reaches the supervisor only through a small, versioned set of host calls (storage, clock, terminal I/O, the app engine).
+  - `dream-kernel` builds for `wasm32-unknown-unknown` (`just wasm-check`) and has no host I/O.
+  - Every existing e2e test passes, with no behavior change.
 
-### F9-02 · Stage, check and activate a kernel through the port
+### F9-02 · Run the DreamKernel on Wasmtime under the supervisor
 - status: todo
 - deps: F9-01
+- model: opus
+- done when:
+  - `just kernel` builds `kernel.wasm`. The supervisor runs it on Wasmtime with fuel metering, and every syscall and host call crosses the WASM boundary. The native in-process kernel path is gone.
+  - Every existing e2e test passes with the kernel in WASM. Fuel replaces the wall-clock work budget where the backlog calls for it.
+  - A kernel trap or running out of fuel fails only the current line, with a clear error. Sessions and state survive.
+  - The supervisor embeds a known-good kernel. `dream rescue` boots with it even if the stored active kernel cannot start (A14 in small).
+
+### F9-03 · Syscalls for apps
+- status: todo
+- deps: F9-02
+- model: opus
+- done when:
+  - TypeScript apps get a `sys` API that calls the DreamKernel's syscalls: the filesystem, sessions and processes, terminal I/O for interactive apps, running other apps, and the clock. Each call is checked against the capabilities the app declares in `command({...})` or `app({...})`. A call without the capability fails with a clear error. Every call is limited and audited.
+  - The syscall API is documented as a versioned public API in `docs/repo/syscalls.md`, with examples and error codes, and `/sys/apps.d.ts` gives its types.
+  - drsh, the builtins and their source can be read inside Dream, read-only (`help --source <cmd>` and a read-only source tree), as decision 0009 describes.
+  - e2e tests cover these, and each hostile case ends with one error line and a working session:
+    - an app that lists and writes files through `sys`
+    - an app denied a capability it did not declare
+    - a small replacement shell app that reads input and runs other apps
+    - `help --source ls`
+    - hostile syscall use: bad paths, limit abuse, and calls after the app's call has ended
+
+### F9-04 · Stage, check and activate a kernel through the port
+- status: todo
+- deps: F9-03
 - model: opus
 - done when:
   - The port takes a staged kernel (RPC and MCP `kernel.stage`) as the `.wasm` bytes plus a test receipt. Staging needs an administrator capability, separate from the agent token (PRD S-05), and every attempt is audited.
   - A host toolchain recipe (`just kernel-release`) builds the kernel, runs the full e2e suite against it, and writes a test receipt bound to the artifact hash. The supervisor refuses a kernel that has no matching receipt.
   - **Checks before activation:** the ABI version matches, and a shadow replay of recent journal entries on the candidate gives the same results with no real effects (PRD §10).
-  - **Activation:** it happens at an event boundary. The supervisor migrates session state with the candidate's `migrate` and swaps atomically. The old kernel is fenced. Every session and every piece of state survives, and queued inputs are not lost (A27 in small).
+  - **Activation:** it happens at an event boundary, with the candidate's `migrate` and an atomic swap. The old kernel is fenced. Every session and every piece of state survives, and no queued input is lost (A27 in small).
   - **Watch and roll back:** if the new kernel traps or fails its health check within a watch window, the supervisor rolls back to the last known good kernel automatically (A28 in small). `kernel status` and `kernel rollback` exist as builtins and port operations.
-  - e2e tests cover a good swap with live sessions, a swap that changes visible behavior, refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback.
+  - e2e tests cover a good swap with live sessions, a swap that changes a kernel rule (for example a filesystem limit), refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback.
 
-### F9-03 · Self-hosting demo, end to end
+### F9-05 · Self-hosting demo, end to end
 - status: todo
-- deps: F9-02, F4-03
+- deps: F9-04, F4-03
 - model: opus
 - done when:
   - A scripted run of Claude Code, through the chat box bridge and the port only, does all of the following:
-    1. builds and installs a userland app
-    2. changes the kernel, for example a new builtin, then builds it, tests it and stages it, and the swap happens live
-    3. uses the new builtin in a running session
+    1. builds and installs a userland app that uses syscalls
+    2. changes a DreamKernel rule, then builds, tests and stages it, and the swap happens live
+    3. shows the new rule working in a running session
     4. stages a deliberately broken kernel, which is refused or rolled back
-  - The run shows that Dream never lost a session or any state, and that no host file was shared.
+  - The run shows that Dream never lost a session or any state, that no host file was shared, and that drsh and the builtins were never modified.
   - `docs/repo/self-hosting.md` documents the loop for agents, and the `dream-instance` skill covers it.
 
 ## F6 · Apps and surfaces
