@@ -147,3 +147,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 11:57 | F3-02 | implementer | opus | item/F3-02 | done 886d824, CI green 47561644548
 - 2026-12-05 11:57 | F3-02 | reviewer | opus | item/F3-02 | started r1
 - 2026-12-05 13:12 | F3-02 | reviewer | opus | item/F3-02 | stalled ~75 min, no file; stopped; retry 1
+- 2026-12-05 13:21 | F3-02 | reviewer | opus | item/F3-02 | CHANGES_REQUESTED r1 (docs image size only)
+- 2026-12-05 13:21 | F3-02 | fixer | sonnet | item/F3-02 | started r1
