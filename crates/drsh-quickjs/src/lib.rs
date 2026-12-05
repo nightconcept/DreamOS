@@ -26,6 +26,7 @@
 //! call the same way.
 
 mod compile;
+mod fault;
 mod sandbox;
 
 use std::any::Any;
@@ -118,6 +119,7 @@ impl Engine for QuickJs {
     fn load(&self, app: &AppSource, env: Env) -> Result<Box<dyn Loaded>, AppError> {
         let text = app.text.clone();
         let (compiled, info) = on_thread(&env, &self.interrupt, move |stop| {
+            fault::hit(&text);
             let compiled = compile::compile(&text)?;
             let info = Sandbox::new(&env, stop)?.info(&compiled, &env)?;
             Ok((compiled, info))

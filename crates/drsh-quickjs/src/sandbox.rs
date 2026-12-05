@@ -398,6 +398,25 @@ fn thrown(ctx: &Ctx<'_>, app: &Compiled) -> AppError {
     } else {
         message
     };
+    // QuickJS rejects some TypeScript that oxc accepts (decorators,
+    // `accessor` fields) when it parses the script, before any app code
+    // runs. Its stack is then only the place (`    at app.js:3:5`), with no
+    // function: a SyntaxError that app code throws has one
+    // (`at <eval> (app.js:…)`, `at run (app.js:…)`).
+    let parse_time = stack
+        .lines()
+        .next()
+        .is_some_and(|line| line.trim_start().starts_with(&format!("at {APP_FILE}:")));
+    if parse_time && message.starts_with("SyntaxError") {
+        let message = one_line(&message);
+        return AppError::Syntax {
+            at: place(&stack, app),
+            message: message
+                .strip_prefix("SyntaxError: ")
+                .unwrap_or(&message)
+                .to_owned(),
+        };
+    }
     AppError::Thrown {
         at: place(&stack, app),
         message: one_line(&message),
