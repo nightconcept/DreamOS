@@ -120,3 +120,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 09:03 | F2-04 | fixer | sonnet | item/F2-04 | started r2
 - 2026-12-05 09:04 | F2-07 | reviewer | opus | item/F2-07 | CHANGES_REQUESTED r1 (test not strict, stale role)
 - 2026-12-05 09:04 | F2-07 | fixer | sonnet | item/F2-07 | started r1
+- 2026-12-05 09:05 | F2-04 | fixer | sonnet | item/F2-04 | done 5f3597e
+- 2026-12-05 09:05 | F2-04 | reviewer | opus | item/F2-04 | started r3
