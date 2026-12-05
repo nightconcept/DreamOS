@@ -9,14 +9,27 @@
 //!
 //! Limits (see "Files" in `docs/repo/drsh.md`): [`MAX_FILE`] bytes for one
 //! file, [`MAX_TOTAL`] bytes for all files and names, [`MAX_ENTRIES`] files
-//! and folders, and [`MAX_DEPTH`] folders deep.
+//! and folders, [`MAX_DEPTH`] folders deep, [`MAX_NAME`] bytes for a name and
+//! [`MAX_PATH`] bytes for a path. Every change checks them, also when a
+//! waiting line's changes are applied at its end.
 //!
-//! Every change goes through [`Fs::set`], which logs what it replaced. A
-//! session holds the lock for a whole update, so one line's changes are
-//! never mixed with another's, and [`Fs::end`] can keep them, undo them, or
-//! set them aside while the line waits.
+//! # Concurrency
+//!
+//! A line's changes are one unit, and units commit in one global order: the
+//! commit sequence [`Fs::seq`]. A session holds the lock for a whole update,
+//! so a line that does not wait runs and commits with nothing in between.
+//!
+//! A line that waits (`sleep`) is different: it ran against the tree at
+//! commit `seq`, but it commits only when the wait ends. So [`Fs::end`]
+//! undoes its changes and keeps a [`Parked`] line: the operations to do
+//! again, and every path the line read or changed. Each commit logs the
+//! paths it changed. When the wait ends, [`Fs::resume`] checks the log of the
+//! commits after `seq`: if one of them changed a path the line used, it
+//! applies nothing and fails with [`FsError::Changed`]. Otherwise it does the
+//! operations again, each with all its limit checks, and commits them as
+//! one unit. It never writes back a stale copy of a path.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use drsh::{FsEntry, FsError, FsKind, LineEnd, Time};
 
@@ -28,7 +41,22 @@ pub const MAX_TOTAL: u64 = 16 * 1024 * 1024;
 pub const MAX_ENTRIES: usize = 10_000;
 /// The most folders a path nests (the same limit as drsh's paths).
 pub const MAX_DEPTH: usize = 64;
+/// The longest name of one entry, in bytes (as in drsh).
+pub const MAX_NAME: usize = 255;
+/// The longest absolute path, in bytes (as in drsh).
+pub const MAX_PATH: usize = 4096;
 
+/// The most distinct paths a line records. A line that uses more counts as
+/// one that used the whole filesystem: any commit while it waits fails it.
+const MAX_USED: usize = 256;
+/// The most paths one commit logs. A commit that changes more logs `/`.
+const MAX_CHANGED: usize = 256;
+/// The most changes the commit log keeps. When it drops older ones, a line
+/// that waited since then fails, as if they changed its paths.
+const MAX_LOG: usize = 4096;
+
+/// A clone is a deep copy. Only `copy` makes one, and drsh charges its
+/// bytes and entries as work first. Its recursion is bounded by [`MAX_DEPTH`].
 #[derive(Clone, Debug)]
 enum Node {
     File {
@@ -42,25 +70,38 @@ enum Node {
 }
 
 impl Node {
-    /// Bytes (text and names) and entries in this node and below it. The
-    /// recursion is bounded by [`MAX_DEPTH`].
-    fn usage(&self, name: &str) -> (u64, usize) {
-        let own = name.len() as u64;
-        match self {
-            Node::File { text, .. } => (own + text.len() as u64, 1),
-            Node::Dir { entries, .. } => entries.iter().fold((own, 1), |(b, n), (k, v)| {
-                let (vb, vn) = v.usage(k);
-                (b + vb, n + vn)
-            }),
+    fn at_mut(&mut self, parts: &[String]) -> Option<&mut Node> {
+        let mut node = self;
+        for part in parts {
+            node = match node {
+                Node::Dir { entries, .. } => entries.get_mut(part)?,
+                Node::File { .. } => return None,
+            };
         }
+        Some(node)
     }
 
-    /// How many folders deep the tree below this node goes (a file is 0).
-    fn height(&self) -> usize {
-        match self {
-            Node::File { .. } => 0,
-            Node::Dir { entries, .. } => 1 + entries.values().map(Node::height).max().unwrap_or(0),
+    /// Facts about this node and all below it, named `name`: bytes (text and
+    /// names), entries, the most parts of a path below it (itself is 1),
+    /// and the longest such path, in bytes (`/name/…`). A loop with a stack.
+    fn measure(&self, name: &str) -> Measure {
+        let mut m = Measure::default();
+        let mut stack = vec![(self, name.len(), 0usize, name.len() + 1)];
+        while let Some((node, name_len, depth, path_len)) = stack.pop() {
+            m.bytes += name_len as u64;
+            m.entries += 1;
+            m.longest = m.longest.max(path_len);
+            m.height = m.height.max(depth + 1);
+            match node {
+                Node::File { text, .. } => m.bytes += text.len() as u64,
+                Node::Dir { entries, .. } => {
+                    for (k, v) in entries {
+                        stack.push((v, k.len(), depth + 1, path_len + 1 + k.len()));
+                    }
+                }
+            }
         }
+        m
     }
 
     fn entry(&self, name: &str) -> FsEntry {
@@ -79,12 +120,30 @@ impl Node {
             },
         }
     }
+
+    fn modified_mut(&mut self) -> &mut Time {
+        match self {
+            Node::File { modified, .. } | Node::Dir { modified, .. } => modified,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Measure {
+    bytes: u64,
+    entries: usize,
+    height: usize,
+    longest: usize,
 }
 
 /// The parts of an absolute path. drsh sends normal paths; this checks
-/// again, so no other path can reach the tree.
+/// again, with the name, path and depth limits, so no other path can reach
+/// the tree.
 fn parts(path: &str) -> Result<Vec<String>, FsError> {
     let rest = path.strip_prefix('/').ok_or(FsError::NotFound)?;
+    if path.len() > MAX_PATH {
+        return Err(FsError::PathTooLong(MAX_PATH));
+    }
     if rest.is_empty() {
         return Ok(Vec::new());
     }
@@ -95,25 +154,123 @@ fn parts(path: &str) -> Result<Vec<String>, FsError> {
     if parts.iter().any(bad) {
         return Err(FsError::NotFound);
     }
+    if parts.iter().any(|p| p.len() > MAX_NAME) {
+        return Err(FsError::NameTooLong(MAX_NAME));
+    }
     if parts.len() > MAX_DEPTH {
         return Err(FsError::TooDeep(MAX_DEPTH));
     }
     Ok(parts)
 }
 
-/// A change that [`Fs::set`] made: the path and what was there before.
-type Undo = (Vec<String>, Option<Node>);
+/// What [`Fs::set`] replaced, to undo a change.
+enum Undo {
+    /// Put this node back at the path (or remove what is there, for `None`).
+    Node(Vec<String>, Option<Node>),
+    /// The entry at the path had this `modified` time.
+    Modified(Vec<String>, Time),
+    /// The entry at `.0` moved to `.1`: move it back.
+    Moved(Vec<String>, Vec<String>),
+}
 
-/// A parked line's changes: each path it touched and what it left there.
-pub struct Parked(Vec<(Vec<String>, Option<Node>)>);
+/// One operation of a line, to do again when a waiting line commits.
+#[derive(Debug)]
+enum Op {
+    Write(String, String, Time),
+    Touch(String, Time),
+    Mkdir(String, Time),
+    Remove(String),
+    Move(String, String),
+    Copy(String, String),
+}
+
+/// A path that a commit changed, or that a line used.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Mark {
+    parts: Vec<String>,
+    /// A commit: only the entry's `modified` time changed, not what it is
+    /// or what is in it. A line: it used the entry only, not what is in
+    /// it (for a folder, not its entries).
+    shallow: bool,
+}
+
+impl Mark {
+    /// Does the commit change `self` touch what the line used, `used`?
+    fn hits(&self, used: &Mark) -> bool {
+        let (c, u) = (&self.parts, &used.parts);
+        match (self.shallow, used.shallow) {
+            // A new `modified` time on `c`: seen by a line that used `c`, or
+            // listed a folder above it.
+            (true, true) => c == u,
+            (true, false) => c.starts_with(u),
+            // `c` and all below it changed: so did each entry below it.
+            (false, true) => u.starts_with(c),
+            (false, false) => u.starts_with(c) || c.starts_with(u),
+        }
+    }
+}
+
+/// One logged change: the commit that made it, and the path.
+struct Change {
+    seq: u64,
+    mark: Mark,
+}
+
+/// The record of the line that runs now.
+#[derive(Default)]
+struct LineLog {
+    undo: Vec<Undo>,
+    ops: Vec<Op>,
+    /// Paths the line read or changed.
+    used: BTreeSet<Mark>,
+    /// Paths the line changed, for the commit log.
+    changed: BTreeSet<Mark>,
+}
+
+impl LineLog {
+    fn used(&mut self, parts: &[String], shallow: bool) {
+        if self.used.len() <= MAX_USED {
+            self.used.insert(Mark {
+                parts: parts.to_vec(),
+                shallow,
+            });
+        }
+    }
+
+    fn changed(&mut self, parts: &[String], shallow: bool) {
+        // A line depends on what it changes, and all below it.
+        self.used(parts, shallow);
+        if self.changed.len() <= MAX_CHANGED {
+            self.changed.insert(Mark {
+                parts: parts.to_vec(),
+                shallow,
+            });
+        }
+    }
+}
+
+/// A waiting line's changes, set aside until its wait ends.
+pub struct Parked {
+    /// The last commit before the line ran.
+    seq: u64,
+    ops: Vec<Op>,
+    used: BTreeSet<Mark>,
+}
 
 /// The filesystem of one computer.
 pub struct Fs {
     root: Node,
     bytes: u64,
     entries: usize,
-    /// The changes of the line that runs now.
-    undo: Vec<Undo>,
+    /// The line that runs now.
+    line: LineLog,
+    /// The last commit. Commits are numbered in the one order they happen.
+    seq: u64,
+    /// The paths each commit after `floor` changed, oldest first.
+    log: VecDeque<Change>,
+    floor: u64,
+    /// The `seq` of each waiting line, and how many wait from it.
+    waiting: BTreeMap<u64, usize>,
 }
 
 impl Fs {
@@ -127,12 +284,16 @@ impl Fs {
             entries: BTreeMap::from([("home".to_owned(), home)]),
             modified: now,
         };
-        let (bytes, entries) = root.usage("");
+        let m = root.measure("");
         Fs {
             root,
-            bytes,
-            entries,
-            undo: Vec::new(),
+            bytes: m.bytes,
+            entries: m.entries,
+            line: LineLog::default(),
+            seq: 0,
+            log: VecDeque::new(),
+            floor: 0,
+            waiting: BTreeMap::new(),
         }
     }
 
@@ -149,34 +310,41 @@ impl Fs {
 
     /// The folder's entries at `parts`.
     fn dir_mut(&mut self, parts: &[String]) -> Result<&mut BTreeMap<String, Node>, FsError> {
-        let mut node = &mut self.root;
-        for part in parts {
-            node = match node {
-                Node::Dir { entries, .. } => entries.get_mut(part).ok_or(FsError::NotFound)?,
-                Node::File { .. } => return Err(FsError::NotADir),
-            };
-        }
-        match node {
-            Node::Dir { entries, .. } => Ok(entries),
-            Node::File { .. } => Err(FsError::NotADir),
+        match self.root.at_mut(parts) {
+            Some(Node::Dir { entries, .. }) => Ok(entries),
+            Some(Node::File { .. }) => Err(FsError::NotADir),
+            None => Err(FsError::NotFound),
         }
     }
 
     /// Put `new` at `parts` (or remove what is there, for `None`), keep the
-    /// usage counts, and log the old node for an undo. The parent folder
-    /// must exist. Checks no limit: the callers do.
-    fn set(&mut self, parts: &[String], new: Option<Node>) -> Result<(), FsError> {
+    /// usage counts, and give back the old node. The parent folder must
+    /// exist. Logs nothing and checks no limit.
+    fn put(&mut self, parts: &[String], new: Option<Node>) -> Result<Option<Node>, FsError> {
         let (name, parent) = parts.split_last().ok_or(FsError::Protected)?;
-        let (new_bytes, new_entries) = new.as_ref().map_or((0, 0), |n| n.usage(name));
+        let added = new.as_ref().map(|n| n.measure(name));
         let dir = self.dir_mut(parent)?;
         let old = match new {
             Some(node) => dir.insert(name.clone(), node),
             None => dir.remove(name),
         };
-        let (old_bytes, old_entries) = old.as_ref().map_or((0, 0), |n| n.usage(name));
-        self.bytes = self.bytes.saturating_sub(old_bytes) + new_bytes;
-        self.entries = self.entries.saturating_sub(old_entries) + new_entries;
-        self.undo.push((parts.to_vec(), old));
+        let removed = old.as_ref().map(|n| n.measure(name));
+        if let Some(m) = removed {
+            self.bytes = self.bytes.saturating_sub(m.bytes);
+            self.entries = self.entries.saturating_sub(m.entries);
+        }
+        if let Some(m) = added {
+            self.bytes += m.bytes;
+            self.entries += m.entries;
+        }
+        Ok(old)
+    }
+
+    /// [`Fs::put`], logged for an undo, and marked as changed.
+    fn set(&mut self, parts: &[String], new: Option<Node>) -> Result<(), FsError> {
+        let old = self.put(parts, new)?;
+        self.line.undo.push(Undo::Node(parts.to_vec(), old));
+        self.line.changed(parts, false);
         Ok(())
     }
 
@@ -201,21 +369,26 @@ impl Fs {
         }
     }
 
-    pub fn stat(&self, path: &str) -> Result<FsEntry, FsError> {
+    pub fn stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
         let parts = parts(path)?;
+        self.line.used(&parts, true);
         let name = parts.last().map_or("/", String::as_str);
         Ok(self.get(&parts)?.entry(name))
     }
 
-    pub fn list(&self, path: &str) -> Result<Vec<FsEntry>, FsError> {
-        match self.get(&parts(path)?)? {
+    pub fn list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
+        let parts = parts(path)?;
+        self.line.used(&parts, false);
+        match self.get(&parts)? {
             Node::Dir { entries, .. } => Ok(entries.iter().map(|(k, v)| v.entry(k)).collect()),
             Node::File { .. } => Err(FsError::NotADir),
         }
     }
 
-    pub fn read(&self, path: &str) -> Result<String, FsError> {
-        match self.get(&parts(path)?)? {
+    pub fn read(&mut self, path: &str) -> Result<String, FsError> {
+        let parts = parts(path)?;
+        self.line.used(&parts, true);
+        match self.get(&parts)? {
             Node::File { text, .. } => Ok(text.clone()),
             Node::Dir { .. } => Err(FsError::IsADir),
         }
@@ -223,17 +396,24 @@ impl Fs {
 
     pub fn write(&mut self, path: &str, text: String, now: Time) -> Result<(), FsError> {
         let parts = parts(path)?;
+        self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::IsADir)?;
         self.parent_dir(&parts)?;
         let freed = match self.get(&parts) {
             Ok(Node::Dir { .. }) => return Err(FsError::IsADir),
-            Ok(old) => old.usage(name),
+            Ok(old) => {
+                let m = old.measure(name);
+                (m.bytes, m.entries)
+            }
             Err(_) => (0, 0),
         };
         if text.len() as u64 > MAX_FILE {
             return Err(FsError::FileTooBig(MAX_FILE));
         }
         self.room(name.len() as u64 + text.len() as u64, 1, freed)?;
+        self.line
+            .ops
+            .push(Op::Write(path.to_owned(), text.clone(), now));
         self.set(
             &parts,
             Some(Node::File {
@@ -243,38 +423,42 @@ impl Fs {
         )
     }
 
+    /// Mark the entry at `path` as changed now (only its time changes, so
+    /// nothing is copied), or make an empty file there.
     pub fn touch(&mut self, path: &str, now: Time) -> Result<(), FsError> {
         let parts = parts(path)?;
+        self.line.used(&parts, true);
+        if let Some(node) = self.root.at_mut(&parts) {
+            let modified = node.modified_mut();
+            let old = std::mem::replace(modified, now);
+            self.line.undo.push(Undo::Modified(parts.clone(), old));
+            self.line.changed(&parts, true);
+            self.line.ops.push(Op::Touch(path.to_owned(), now));
+            return Ok(());
+        }
         self.parent_dir(&parts)?;
-        let node = match self.get(&parts) {
-            Ok(Node::File { text, .. }) => Node::File {
-                text: text.clone(),
+        let name = parts.last().ok_or(FsError::Exists)?;
+        self.room(name.len() as u64, 1, (0, 0))?;
+        self.line.ops.push(Op::Touch(path.to_owned(), now));
+        self.set(
+            &parts,
+            Some(Node::File {
+                text: String::new(),
                 modified: now,
-            },
-            Ok(Node::Dir { entries, .. }) => Node::Dir {
-                entries: entries.clone(),
-                modified: now,
-            },
-            Err(_) => {
-                let name = parts.last().ok_or(FsError::Exists)?;
-                self.room(name.len() as u64, 1, (0, 0))?;
-                Node::File {
-                    text: String::new(),
-                    modified: now,
-                }
-            }
-        };
-        self.set(&parts, Some(node))
+            }),
+        )
     }
 
     pub fn mkdir(&mut self, path: &str, now: Time) -> Result<(), FsError> {
         let parts = parts(path)?;
+        self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::Exists)?;
         self.parent_dir(&parts)?;
         if self.get(&parts).is_ok() {
             return Err(FsError::Exists);
         }
         self.room(name.len() as u64, 1, (0, 0))?;
+        self.line.ops.push(Op::Mkdir(path.to_owned(), now));
         self.set(
             &parts,
             Some(Node::Dir {
@@ -291,18 +475,23 @@ impl Fs {
 
     pub fn remove(&mut self, path: &str) -> Result<(), FsError> {
         let parts = parts(path)?;
+        self.line.used(&parts, false);
         if Self::protected(&parts) {
             return Err(FsError::Protected);
         }
         self.get(&parts)?;
+        self.line.ops.push(Op::Remove(path.to_owned()));
         self.set(&parts, None)
     }
 
     /// Checks for a move or copy of `from` to `to`: `to` is new, its
-    /// folder exists, it is not inside `from`, and the result is not too
-    /// deep.
-    fn check_target(&self, from: &[String], to: &[String]) -> Result<Node, FsError> {
-        let node = self.get(from)?.clone();
+    /// folder exists, it is not inside `from`, and no path below it would
+    /// be too deep or too long. Gives the facts about `from`.
+    fn check_target(&mut self, from: &[String], to: &[String]) -> Result<Measure, FsError> {
+        self.line.used(from, false);
+        self.line.used(to, false);
+        let name = to.last().map_or("", String::as_str);
+        let m = self.get(from)?.measure(name);
         if to.starts_with(from) {
             return Err(FsError::IntoItself);
         }
@@ -310,46 +499,67 @@ impl Fs {
         if self.get(to).is_ok() {
             return Err(FsError::Exists);
         }
-        if to.len() + node.height() > MAX_DEPTH {
+        if to.len().saturating_sub(1) + m.height > MAX_DEPTH {
             return Err(FsError::TooDeep(MAX_DEPTH));
         }
-        Ok(node)
+        // The parent's path, then `/name/…` below it.
+        let parent_len: usize = to[..to.len().saturating_sub(1)]
+            .iter()
+            .map(|p| p.len() + 1)
+            .sum();
+        if parent_len + m.longest > MAX_PATH {
+            return Err(FsError::PathTooLong(MAX_PATH));
+        }
+        Ok(m)
     }
 
-    pub fn rename(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        let (from, to) = (parts(from)?, parts(to)?);
+    pub fn rename(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
+        let (from, to) = (parts(from_path)?, parts(to_path)?);
         if Self::protected(&from) {
             return Err(FsError::Protected);
         }
-        let node = self.check_target(&from, &to)?;
-        // The name can be longer.
-        let (old_name, new_name) = (from.last(), to.last());
-        let grow = new_name.map_or(0, String::len) as u64;
-        let shrink = old_name.map_or(0, String::len) as u64;
+        self.check_target(&from, &to)?;
+        // Only the name changes size.
+        let grow = to.last().map_or(0, String::len) as u64;
+        let shrink = from.last().map_or(0, String::len) as u64;
         self.room(grow, 0, (shrink, 0))?;
-        self.set(&from, None)?;
-        self.set(&to, Some(node))
+        // The node moves; nothing is copied. `to`'s folder is not inside
+        // `from` (checked above), so it is still there.
+        let node = self.put(&from, None)?;
+        self.put(&to, node)?;
+        self.line.undo.push(Undo::Moved(from.clone(), to.clone()));
+        self.line.changed(&from, false);
+        self.line.changed(&to, false);
+        self.line
+            .ops
+            .push(Op::Move(from_path.to_owned(), to_path.to_owned()));
+        Ok(())
     }
 
-    pub fn copy(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        let (from, to) = (parts(from)?, parts(to)?);
-        let node = self.check_target(&from, &to)?;
-        if let Node::File { text, .. } = &node
+    pub fn copy(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
+        let (from, to) = (parts(from_path)?, parts(to_path)?);
+        let m = self.check_target(&from, &to)?;
+        let node = self.get(&from)?;
+        if let Node::File { text, .. } = node
             && text.len() as u64 > MAX_FILE
         {
             return Err(FsError::FileTooBig(MAX_FILE));
         }
-        let name = to.last().map_or("", String::as_str);
-        let (bytes, entries) = node.usage(name);
-        self.room(bytes, entries, (0, 0))?;
+        self.room(m.bytes, m.entries, (0, 0))?;
+        // drsh charged the bytes and entries below `from` as work first.
+        let node = node.clone();
+        self.line
+            .ops
+            .push(Op::Copy(from_path.to_owned(), to_path.to_owned()));
         self.set(&to, Some(node))
     }
 
-    /// End the line that made the logged changes.
+    /// End the line that made the logged changes. A line that waits and
+    /// changed something gives its [`Parked`] changes.
     pub fn end(&mut self, end: LineEnd) -> Option<Parked> {
         match end {
             LineEnd::Commit => {
-                self.undo.clear();
+                self.commit();
                 None
             }
             LineEnd::Rollback => {
@@ -357,66 +567,146 @@ impl Fs {
                 None
             }
             LineEnd::Park => {
-                // What the line left at each path it touched, first touch
-                // first, then undo it all until the line ends.
-                let mut touched: Vec<Vec<String>> = Vec::new();
-                for (parts, _) in &self.undo {
-                    if !touched.contains(parts) {
-                        touched.push(parts.clone());
+                self.rollback_changes();
+                let line = std::mem::take(&mut self.line);
+                if line.ops.is_empty() {
+                    return None;
+                }
+                *self.waiting.entry(self.seq).or_default() += 1;
+                Some(Parked {
+                    seq: self.seq,
+                    ops: line.ops,
+                    used: line.used,
+                })
+            }
+        }
+    }
+
+    /// Commit a waiting line whose wait ended: if no commit since it ran
+    /// changed a path it used, do its operations again (with every limit
+    /// check) and commit them as one unit. Else, or if a limit fails now,
+    /// change nothing.
+    pub fn resume(&mut self, parked: Parked) -> Result<(), FsError> {
+        self.unwait(parked.seq);
+        self.line = LineLog::default();
+        let stale = parked.seq < self.floor
+            || parked.used.len() > MAX_USED
+            || self
+                .log
+                .iter()
+                .filter(|c| c.seq > parked.seq)
+                .any(|c| parked.used.iter().any(|u| c.mark.hits(u)));
+        if stale {
+            self.prune();
+            return Err(FsError::Changed);
+        }
+        for op in parked.ops {
+            let done = match op {
+                Op::Write(path, text, now) => self.write(&path, text, now),
+                Op::Touch(path, now) => self.touch(&path, now),
+                Op::Mkdir(path, now) => self.mkdir(&path, now),
+                Op::Remove(path) => self.remove(&path),
+                Op::Move(from, to) => self.rename(&from, &to),
+                Op::Copy(from, to) => self.copy(&from, &to),
+            };
+            if let Err(e) = done {
+                self.rollback();
+                self.prune();
+                return Err(e);
+            }
+        }
+        self.commit();
+        Ok(())
+    }
+
+    /// Drop a waiting line's changes: it was stopped (Ctrl-C, or its
+    /// session ended).
+    pub fn drop_parked(&mut self, parked: Parked) {
+        self.unwait(parked.seq);
+        self.prune();
+    }
+
+    fn unwait(&mut self, seq: u64) {
+        if let Some(n) = self.waiting.get_mut(&seq) {
+            *n -= 1;
+            if *n == 0 {
+                self.waiting.remove(&seq);
+            }
+        }
+    }
+
+    /// Keep the line's changes as the next commit, and log what it changed.
+    fn commit(&mut self) {
+        let line = std::mem::take(&mut self.line);
+        if !line.undo.is_empty() {
+            self.seq += 1;
+            if line.changed.len() > MAX_CHANGED {
+                self.log.push_back(Change {
+                    seq: self.seq,
+                    mark: Mark {
+                        parts: Vec::new(),
+                        shallow: false,
+                    },
+                });
+            } else {
+                for mark in line.changed {
+                    self.log.push_back(Change {
+                        seq: self.seq,
+                        mark,
+                    });
+                }
+            }
+        }
+        self.prune();
+    }
+
+    /// Forget the changes that no waiting line needs to check, and keep the
+    /// log to [`MAX_LOG`] changes.
+    fn prune(&mut self) {
+        let oldest = self.waiting.keys().next().copied().unwrap_or(self.seq);
+        while self.log.front().is_some_and(|c| c.seq <= oldest) {
+            self.log.pop_front();
+        }
+        self.floor = self.floor.max(oldest);
+        while self.log.len() > MAX_LOG {
+            if let Some(c) = self.log.pop_front() {
+                self.floor = self.floor.max(c.seq);
+            }
+        }
+    }
+
+    /// Undo the line's changes, and forget the line.
+    fn rollback(&mut self) {
+        self.rollback_changes();
+        self.line = LineLog::default();
+    }
+
+    /// Undo the line's changes, newest first, so each parent comes back
+    /// before its child.
+    fn rollback_changes(&mut self) {
+        let undo = std::mem::take(&mut self.line.undo);
+        for undo in undo.into_iter().rev() {
+            match undo {
+                Undo::Node(parts, old) => {
+                    let _ = self.put(&parts, old);
+                }
+                Undo::Modified(parts, time) => {
+                    if let Some(node) = self.root.at_mut(&parts) {
+                        *node.modified_mut() = time;
                     }
                 }
-                let after = touched
-                    .into_iter()
-                    .map(|parts| {
-                        let node = self.get(&parts).ok().cloned();
-                        (parts, node)
-                    })
-                    .collect();
-                self.rollback();
-                Some(Parked(after))
-            }
-        }
-    }
-
-    fn rollback(&mut self) {
-        let undo = std::mem::take(&mut self.undo);
-        for (parts, old) in undo.into_iter().rev() {
-            // Undoing in reverse puts back each parent before its child.
-            let _ = self.set(&parts, old);
-        }
-        self.undo.clear();
-    }
-
-    /// Apply a parked line's changes, now that it has ended. Another
-    /// session may have changed the tree since: the line's results win
-    /// where they overlap, and a missing folder above a path is made again.
-    pub fn apply(&mut self, parked: Parked, now: Time) {
-        for (parts, node) in parked.0 {
-            if node.is_none() {
-                let _ = self.set(&parts, None);
-                continue;
-            }
-            for depth in 1..parts.len() {
-                let above = &parts[..depth];
-                if self.get(above).is_err() {
-                    let _ = self.set(
-                        above,
-                        Some(Node::Dir {
-                            entries: BTreeMap::new(),
-                            modified: now,
-                        }),
-                    );
+                Undo::Moved(from, to) => {
+                    if let Ok(node) = self.put(&to, None) {
+                        let _ = self.put(&from, node);
+                    }
                 }
             }
-            // A parent that is now a file blocks the path: skip it.
-            let _ = self.set(&parts, node);
         }
-        self.undo.clear();
     }
 
-    /// Forget the log, if a line left one (every line ends with
-    /// [`Fs::end`], so this is only a guard).
+    /// Commit what an update left, if it left anything (every line ends
+    /// with [`Fs::end`], so this is only a guard).
     pub fn settle(&mut self) {
-        self.undo.clear();
+        self.commit();
     }
 }

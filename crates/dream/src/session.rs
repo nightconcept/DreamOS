@@ -6,7 +6,9 @@
 //!
 //! All sessions share one [`Computer`]: its filesystem and its list of
 //! processes. A session holds the filesystem lock for each whole update, so
-//! the lines of two sessions never mix.
+//! a line that does not wait runs and commits with nothing in between. A
+//! line that waits commits when its wait ends, and only if no other commit
+//! changed a path it used (see "Concurrency" in `fs.rs`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -157,6 +159,11 @@ impl DreamHost {
 
 impl Drop for DreamHost {
     fn drop(&mut self) {
+        // A line still waiting when the session ends (it was killed, or its
+        // socket closed) is stopped: its changes are dropped, as Ctrl-C does.
+        if let Some(parked) = self.parked.take() {
+            lock(&self.computer.fs).drop_parked(parked);
+        }
         lock(&self.computer.sessions).open.remove(&self.id);
     }
 }
@@ -269,11 +276,14 @@ impl Host for Line<'_> {
         }
     }
 
-    fn fs_resume(&mut self, keep: bool) {
-        if let Some(parked) = self.host.parked.take()
-            && keep
-        {
-            self.fs.apply(parked, clock_now());
+    fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
+        match self.host.parked.take() {
+            Some(parked) if keep => self.fs.resume(parked),
+            Some(parked) => {
+                self.fs.drop_parked(parked);
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 

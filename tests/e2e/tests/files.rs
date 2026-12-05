@@ -574,3 +574,290 @@ fn files_and_the_filesystem_have_size_limits() -> Result<(), Error> {
     ok(&mut term, "cp one-mib.txt copy-15.txt", "")?;
     Ok(())
 }
+
+/// The error a waiting line gives when another session changed a path it
+/// used before it could commit.
+const CHANGED: &str =
+    "files changed by another session while this line waited; nothing was saved — run it again";
+
+/// Start a line that waits in `term`, without waiting for it to end.
+fn start_waiting(term: &mut Terminal, line: &str) -> Result<(), Error> {
+    term.send(&format!("{line}\r"))?;
+    term.expect(&format!("❯\x1b[0m {line}"), WAIT)
+}
+
+/// Wait for the waiting line in `term` to end, and give its plain output.
+/// When it ends, the shell repaints its `❯` (between `ESC 7` and `ESC 8`),
+/// then prints its output and the next prompt's info line.
+fn end_of_wait(term: &mut Terminal) -> Result<String, Error> {
+    term.expect("\x1b8", WAIT)?;
+    let start = term.matched().len();
+    term.expect("\x1b[J", WAIT)?;
+    let text = plain(&term.matched()[start..]).replace("\r\n", "\n");
+    // Drop the info line, the last line that is not blank.
+    let mut lines: Vec<&str> = text.lines().collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.pop();
+    Ok(lines.join("\n").trim().to_owned())
+}
+
+/// The names in a compact list, like `got ["a", "b"]`.
+fn names(text: &str) -> Vec<String> {
+    let list = text.trim_start_matches("got [").trim_end_matches(']');
+    list.split(", ")
+        .filter(|n| !n.is_empty())
+        .map(|n| n.trim_matches('"').to_owned())
+        .collect()
+}
+
+#[test]
+fn a_waiting_line_never_overwrites_another_sessions_files() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut b = session(&dream)?;
+    // A touches a folder and waits. B saves a file in it meanwhile. A's
+    // touch changes only the folder's time, so both are kept.
+    ok(&mut a, "mkdir proj", "")?;
+    start_waiting(&mut a, "touch proj | sleep 2sec")?;
+    ok(&mut b, "\"important work\" | save proj/b-file.txt", "")?;
+    ok(
+        &mut b,
+        "echo got (ls proj).name",
+        "got [\"proj/b-file.txt\"]",
+    )?;
+    assert_eq!(end_of_wait(&mut a)?, "");
+    ok(&mut b, "cat proj/b-file.txt", "important work")?;
+    ok(&mut a, "cat proj/b-file.txt", "important work")?;
+    Ok(())
+}
+
+#[test]
+fn a_waiting_line_fails_cleanly_when_its_files_changed() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut b = session(&dream)?;
+    ok(&mut a, "\"note\" | save note.txt", "")?;
+    ok(&mut a, "mkdir d", "")?;
+    // A moves the note into d and waits. B replaces d with a file.
+    start_waiting(&mut a, "mv note.txt d | sleep 2sec")?;
+    ok(&mut b, "rm --recursive d", "")?;
+    ok(&mut b, "\"f\" | save d", "")?;
+    let got = end_of_wait(&mut a)?;
+    assert!(
+        got.starts_with(&format!("Error: drsh::shell::files_changed\n  × {CHANGED}")),
+        "{got}"
+    );
+    // Nothing is lost: A's line changed nothing, and B's file stays.
+    ok(&mut a, "cat note.txt", "note")?;
+    ok(&mut a, "cat d", "f")?;
+    ok(&mut a, NAMES, "got [\"d\", \"note.txt\"]")?;
+    Ok(())
+}
+
+#[test]
+fn racing_copies_moves_and_removes_of_two_sessions_never_tear() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut b = session(&dream)?;
+    ok(&mut a, "mkdir src", "")?;
+    ok(&mut a, "\"in src\" | save src/f.txt", "")?;
+    ok(&mut a, "\"x\" | save x.txt", "")?;
+    ok(&mut a, "\"old\" | save g.txt", "")?;
+    // Each pair overlaps: B's change wins, and A's line fails whole.
+    for (a_line, b_line) in [
+        ("cp --recursive src dst | sleep 1sec", "rm --recursive src"),
+        ("mv x.txt y.txt | sleep 1sec", "mv x.txt z.txt"),
+        ("rm g.txt | sleep 1sec", "\"new\" | save --force g.txt"),
+    ] {
+        start_waiting(&mut a, a_line)?;
+        ok(&mut b, b_line, "")?;
+        let got = end_of_wait(&mut a)?;
+        assert!(got.contains(CHANGED), "{a_line}: {got}");
+    }
+    ok(&mut a, NAMES, "got [\"g.txt\", \"z.txt\"]")?;
+    ok(&mut a, "cat g.txt", "new")?;
+    // Lines that use other paths both commit.
+    start_waiting(&mut a, "\"a\" | save a.txt | sleep 1sec")?;
+    ok(&mut b, "\"b\" | save b.txt", "")?;
+    assert_eq!(end_of_wait(&mut a)?, "");
+    ok(&mut a, "cat a.txt b.txt", "ab")?;
+    // A burst: both sessions send all their lines at once, on the same
+    // paths, while a third session waits on a copy of `d`. Every folder
+    // ends whole, the waiting copy commits, and all stay responsive.
+    ok(&mut a, "mkdir d", "")?;
+    ok(&mut a, "\"f\" | save d/f.txt", "")?;
+    let mut c = session(&dream)?;
+    start_waiting(&mut c, "cp --recursive d w | sleep 1sec")?;
+    for i in 0..15 {
+        a.send(&format!("cp --recursive d c{i}\r"))?;
+        b.send(&format!("mv c{i} m{i}\r"))?;
+        a.send(&format!("rm --recursive m{i}\r"))?;
+        b.send(&format!("cp --recursive d c{i}\r"))?;
+    }
+    assert_eq!(end_of_wait(&mut c)?, "");
+    ok(&mut a, "echo done", "done")?;
+    ok(&mut b, "echo done", "done")?;
+    // Every folder, at any depth, holds exactly its one f.txt.
+    let dirs = names(&out(
+        &mut a,
+        "echo got (find { |it| $it.type == \"dir\" }).name",
+    )?);
+    let files = names(&out(&mut a, "echo got (find f.txt).name")?);
+    let mut whole: Vec<String> = dirs.iter().map(|d| format!("{d}/f.txt")).collect();
+    whole.sort();
+    let mut files = files;
+    files.sort();
+    assert_eq!(files, whole, "each folder has its f.txt");
+    assert!(dirs.contains(&"d".to_owned()), "{dirs:?}");
+    assert!(dirs.contains(&"w".to_owned()), "{dirs:?}");
+    Ok(())
+}
+
+#[test]
+fn kill_drops_the_changes_of_a_waiting_line() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut one = session(&dream)?;
+    let mut two = session(&dream)?;
+    start_waiting(&mut one, "\"pending\" | save p.txt | sleep 1sec")?;
+    ok(&mut two, "kill 1", "")?;
+    one.expect("Session ended: killed by session 2.", WAIT)?;
+    // Well past the end of the wait, nothing was saved.
+    start_waiting(&mut two, "sleep 2sec")?;
+    assert_eq!(end_of_wait(&mut two)?, "");
+    ok(&mut two, NAMES, "got []")?;
+    Ok(())
+}
+
+/// Make `one.txt` of exactly 1 MiB in `term`'s folder.
+fn one_mib(term: &mut Terminal) -> Result<(), Error> {
+    let chunk = "a".repeat(32 * 1024);
+    ok(term, &format!("let s = \"{chunk}\""), "")?;
+    for _ in 0..5 {
+        ok(term, "let s = $s + $s", "")?;
+    }
+    ok(term, "$s | save one.txt", "")
+}
+
+#[test]
+fn a_waiting_line_checks_the_limits_again_when_it_commits() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut a = session(&dream)?;
+    let mut b = session(&dream)?;
+    one_mib(&mut a)?;
+    // A makes 7 copies of 1 MiB and waits. They fit now.
+    let copies: Vec<String> = (1..=7).map(|i| format!("cp one.txt a{i}")).collect();
+    start_waiting(&mut a, &format!("{} | sleep 2sec", copies.join(" | ")))?;
+    // B makes 9 meanwhile. A's 7 would now pass 16 MiB.
+    for i in 1..=9 {
+        ok(&mut b, &format!("cp one.txt b{i}"), "")?;
+    }
+    let got = end_of_wait(&mut a)?;
+    assert!(
+        got.starts_with(
+            "Error: drsh::shell::filesystem_limit\n  × Dream's filesystem is full (the limit is 16 MiB); nothing was saved"
+        ),
+        "{got}"
+    );
+    // Only B's copies are there.
+    ok(
+        &mut a,
+        "echo got (ls).name",
+        concat!(
+            "got [\"b1\", \"b2\", \"b3\", \"b4\", \"b5\", \"b6\", \"b7\", ",
+            "\"b8\", \"b9\", \"one.txt\"]"
+        ),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn touch_on_a_big_folder_copies_nothing() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    one_mib(&mut term)?;
+    ok(&mut term, "mkdir big", "")?;
+    for i in 1..=4 {
+        ok(&mut term, &format!("cp one.txt big/f{i}"), "")?;
+    }
+    // 300 touches of a 4 MiB folder in one line: only the time changes.
+    let started = std::time::Instant::now();
+    ok(&mut term, &format!("touch{}", " big".repeat(300)), "")?;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+    ok(
+        &mut term,
+        "echo got (ls big).name",
+        "got [\"big/f1\", \"big/f2\", \"big/f3\", \"big/f4\"]",
+    )?;
+    // The root can be touched too: only its time changes.
+    ok(&mut term, "touch /", "")?;
+    Ok(())
+}
+
+#[test]
+fn the_path_limit_holds_for_the_absolute_path() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // 16 folders of 252-byte names: /home/… is 4,053 bytes.
+    let name = "n".repeat(252);
+    let deep = vec![name.as_str(); 16].join("/");
+    ok(&mut term, &format!("mkdir {deep}"), "")?;
+    ok(&mut term, &format!("cd {deep}"), "")?;
+    ok(&mut term, "\"fits\" | save x.txt", "")?;
+    // One more such name passes 4,096 bytes, though it is short as typed.
+    for line in [format!("mkdir {name}"), format!("\"deep\" | save {name}")] {
+        fails(
+            &mut term,
+            &line,
+            "drsh::shell::bad_path",
+            "the path is too long (the limit is 4096 bytes)",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn copy_and_move_to_the_same_path_or_into_itself_say_so() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "\"keep\" | save a.txt", "")?;
+    for (line, to) in [
+        ("mv a.txt a.txt", "a.txt"),
+        ("cp a.txt a.txt", "a.txt"),
+        ("mv a.txt .", "./a.txt"),
+        ("cp a.txt /home", "/home/a.txt"),
+    ] {
+        fails(
+            &mut term,
+            line,
+            "drsh::shell::bad_argument",
+            &format!("`a.txt` and `{to}` are the same path"),
+        )?;
+    }
+    ok(&mut term, "cat a.txt", "keep")?;
+    fails(
+        &mut term,
+        "cp --recursive /home /home/r",
+        "drsh::shell::bad_argument",
+        "cannot copy `/home` into itself",
+    )?;
+    fails(
+        &mut term,
+        "cp --recursive / /home/r",
+        "drsh::shell::bad_argument",
+        "cannot copy `/` into itself",
+    )?;
+    fails(
+        &mut term,
+        "mv /home /moved",
+        "drsh::shell::protected",
+        "`/home` is a system folder: it cannot be removed or moved",
+    )?;
+    ok(&mut term, NAMES, "got [\"a.txt\"]")?;
+    Ok(())
+}

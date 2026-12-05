@@ -65,12 +65,20 @@ pub fn resolve(cwd: &str, text: &str) -> Result<String, String> {
             name => parts.push(name),
         }
     }
+    // The limits hold for the absolute path, also below a deep current
+    // folder.
     if parts.len() > MAX_DEPTH {
         return Err(format!(
             "the path nests too deep (the limit is {MAX_DEPTH} folders)"
         ));
     }
-    Ok(format!("/{}", parts.join("/")))
+    let path = format!("/{}", parts.join("/"));
+    if path.len() > MAX_PATH {
+        return Err(format!(
+            "the path is too long (the limit is {MAX_PATH} bytes)"
+        ));
+    }
+    Ok(path)
 }
 
 /// `C:` or `c:/…`: a drive letter, as on Windows.

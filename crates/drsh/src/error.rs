@@ -74,6 +74,7 @@ pub mod name {
     pub const BAD_PATH: &str = "drsh::shell::bad_path";
     pub const CANNOT_PARSE: &str = "drsh::shell::cannot_parse";
     pub const CANNOT_SAVE: &str = "drsh::shell::cannot_save";
+    pub const FILES_CHANGED: &str = "drsh::shell::files_changed";
     pub const NO_SUCH_PROCESS: &str = "drsh::shell::process_not_found";
 }
 
@@ -133,6 +134,11 @@ impl Error {
     pub fn help(mut self, help: impl Into<String>) -> Error {
         self.0.help = Some(help.into());
         self
+    }
+
+    /// The message, after `×`.
+    pub fn message(&self) -> &str {
+        &self.0.message
     }
 
     /// The text for the terminal, for an error in `line`, on a terminal

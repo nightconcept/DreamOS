@@ -112,6 +112,17 @@ fn fs_error(error: FsError, text: &str) -> Error {
             format!("the path would nest too deep (the limit is {limit} folders)"),
             None,
         ),
+        FsError::NameTooLong(limit) => (
+            name::FS_LIMIT,
+            format!("a name would be too long (the limit is {limit} bytes)"),
+            None,
+        ),
+        FsError::PathTooLong(limit) => (
+            name::FS_LIMIT,
+            format!("a path would be too long (the limit is {limit} bytes)"),
+            None,
+        ),
+        FsError::Changed => (name::FILES_CHANGED, CHANGED.to_owned(), None),
         FsError::Protected => (
             name::PROTECTED,
             format!("`{p}` is a system folder: it cannot be removed or moved"),
@@ -119,7 +130,7 @@ fn fs_error(error: FsError, text: &str) -> Error {
         ),
         FsError::IntoItself => (
             name::BAD_ARGUMENT,
-            format!("cannot move `{p}` into itself"),
+            format!("cannot put `{p}` into itself"),
             None,
         ),
     };
@@ -133,6 +144,32 @@ fn fs_error(error: FsError, text: &str) -> Error {
     match help {
         Some(help) => error.help(help),
         None => error,
+    }
+}
+
+/// Why a waiting line could not commit.
+const CHANGED: &str =
+    "files changed by another session while this line waited; nothing was saved — run it again";
+
+/// The error for a waiting line that could not commit when its wait
+/// ended: another session changed a path it used, or a limit fails now.
+pub(crate) fn resume_error(error: FsError) -> Error {
+    match error {
+        FsError::FileTooBig(_)
+        | FsError::Full(_)
+        | FsError::TooManyEntries(_)
+        | FsError::TooDeep(_)
+        | FsError::NameTooLong(_)
+        | FsError::PathTooLong(_) => {
+            let limit = fs_error(error, "");
+            Error::whole(
+                name::FS_LIMIT,
+                format!("{}; nothing was saved", limit.message()),
+            )
+            .help("another session added files while this line waited")
+        }
+        // A commit after the line ran changed what it found.
+        _ => Error::whole(name::FILES_CHANGED, CHANGED),
     }
 }
 
@@ -406,41 +443,66 @@ impl Eval<'_> {
                 .help("use `cp --recursive` to copy a folder and everything in it")
                 .at(from.span));
         }
-        let into = match self.host.fs_stat(&to.path) {
-            Ok(e) if e.kind == FsKind::Dir => true,
-            Ok(_) if source.kind == FsKind::File => {
-                // A file replaces a file, as in other shells.
-                self.host
-                    .fs_remove(&to.path)
-                    .map_err(|e| fs_error(e, &to.text).at(to.span))?;
-                false
-            }
-            Ok(_) => return Err(fs_error(FsError::Exists, &to.text).at(to.span)),
-            Err(_) => false,
+        let verb = if copy { "copy" } else { "move" };
+        let same = |from: &PathArg, to: &PathArg| {
+            Error::new(
+                name::BAD_ARGUMENT,
+                format!(
+                    "`{}` and `{}` are the same path",
+                    shown(&from.text),
+                    shown(&to.text)
+                ),
+            )
+            .label("the same path")
+            .help(format!("name another path to {verb} it to"))
+            .at(to.span)
         };
-        if into {
+        if from.path == to.path {
+            return Err(same(&from, &to));
+        }
+        // Into a folder, under the same name.
+        if matches!(self.host.fs_stat(&to.path), Ok(e) if e.kind == FsKind::Dir) {
             let name = path::name(&from.path).to_owned();
             to.path = path::join(&to.path, &name);
             to.text = below(&to.text, &name);
-            if let Ok(e) = self.host.fs_stat(&to.path) {
-                if source.kind == FsKind::Dir || e.kind == FsKind::Dir {
-                    return Err(fs_error(FsError::Exists, &to.text).at(to.span));
-                }
-                self.host
-                    .fs_remove(&to.path)
-                    .map_err(|e| fs_error(e, &to.text).at(to.span))?;
+            if from.path == to.path {
+                return Err(same(&from, &to));
             }
+        }
+        let into_itself = || {
+            Error::new(
+                name::BAD_ARGUMENT,
+                format!("cannot {verb} `{}` into itself", shown(&from.text)),
+            )
+            .label("here")
+            .at(from.span)
+        };
+        if from.path == "/" || to.path.starts_with(&format!("{}/", from.path)) {
+            return Err(into_itself());
+        }
+        // A file replaces a file, as in other shells. Nothing else is
+        // replaced.
+        match self.host.fs_stat(&to.path) {
+            Ok(e) if e.kind == FsKind::Dir || source.kind == FsKind::Dir => {
+                return Err(fs_error(FsError::Exists, &to.text).at(to.span));
+            }
+            Ok(_) => self
+                .host
+                .fs_remove(&to.path)
+                .map_err(|e| fs_error(e, &to.text).at(to.span))?,
+            Err(_) => {}
         }
         let result = if copy {
             // The copy is made of every byte below `from`: charge them first.
-            self.walk_size(&from)?;
+            self.tree_size(&from, true)?;
             self.host.fs_copy(&from.path, &to.path)
         } else {
             self.charge(1)?;
             self.host.fs_move(&from.path, &to.path)
         };
         result.map_err(|e| match e {
-            FsError::Protected | FsError::IntoItself => fs_error(e, &from.text).at(from.span),
+            FsError::IntoItself => into_itself(),
+            FsError::Protected => fs_error(e, &from.text).at(from.span),
             e => fs_error(e, &to.text).at(to.span),
         })?;
         Ok(Value::Nothing)
@@ -590,17 +652,20 @@ impl Eval<'_> {
         Ok(out)
     }
 
-    /// The bytes of a file, or of all files below a folder, charged as it
-    /// walks.
-    fn walk_size(&mut self, p: &PathArg) -> Result<u64, Error> {
+    /// The bytes of a file, or of all files below a folder. Each entry is
+    /// charged as it walks, and with `bytes`, each byte too (for a copy).
+    fn tree_size(&mut self, p: &PathArg, bytes: bool) -> Result<u64, Error> {
         let entry = self.stat(p)?;
-        if entry.kind == FsKind::File {
-            self.charge_bytes(entry.size)?;
-            return Ok(entry.size);
-        }
+        let files = if entry.kind == FsKind::File {
+            vec![entry]
+        } else {
+            self.walk(p)?.into_iter().map(|(_, e)| e).collect()
+        };
         let mut total = 0u64;
-        for (_, e) in self.walk(p)? {
-            self.charge_bytes(e.size)?;
+        for e in files {
+            if bytes {
+                self.charge_bytes(e.size)?;
+            }
             total = total.saturating_add(e.size);
         }
         Ok(total)
@@ -679,7 +744,7 @@ impl Eval<'_> {
         }
         let mut rows = Vec::new();
         for target in targets {
-            let size = self.walk_size(&target)?;
+            let size = self.tree_size(&target, false)?;
             let row = Value::Record(vec![
                 ("path".to_owned(), Value::String(target.text)),
                 ("size".to_owned(), filesize(size)),

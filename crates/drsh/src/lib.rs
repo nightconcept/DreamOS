@@ -142,9 +142,11 @@ pub trait Host {
     /// The line that made the filesystem changes since the last call ended.
     /// See [`LineEnd`].
     fn fs_end(&mut self, end: LineEnd);
-    /// A parked line ([`LineEnd::Park`]) ended: `keep` applies its changes,
-    /// else they are dropped.
-    fn fs_resume(&mut self, keep: bool);
+    /// A parked line ([`LineEnd::Park`]) ended: `keep` commits its changes,
+    /// else they are dropped. The commit is all or nothing: it fails, and
+    /// changes nothing, if another session changed a path the line used
+    /// while it waited ([`FsError::Changed`]), or if a limit fails now.
+    fn fs_resume(&mut self, keep: bool) -> Result<(), FsError>;
 
     /// The Dream processes (`sys.proc.list`). For now these are the open
     /// sessions.
@@ -195,6 +197,13 @@ pub enum FsError {
     TooManyEntries(usize),
     /// A path would nest deeper than this many folders.
     TooDeep(usize),
+    /// A name would be longer than this many bytes.
+    NameTooLong(usize),
+    /// A path would be longer than this many bytes.
+    PathTooLong(usize),
+    /// Another session changed a path that a waiting line used, before the
+    /// line could commit.
+    Changed,
     /// The root and `/home` cannot be removed or moved.
     Protected,
     /// A folder cannot move into itself.
@@ -209,7 +218,8 @@ pub enum LineEnd {
     /// It failed: undo its changes, so it changes nothing.
     Rollback,
     /// It waits (`sleep`): undo its changes now, and keep them aside until
-    /// [`Host::fs_resume`] says whether the line ended or was stopped.
+    /// [`Host::fs_resume`] says whether the line ended or was stopped. It
+    /// commits when it ends, if nothing it used changed meanwhile.
     Park,
 }
 
@@ -549,7 +559,16 @@ impl State {
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
         // A timer for a line that Ctrl-C already ended does nothing.
         if let Some(running) = self.running.take_if(|r| r.timer == id) {
-            host.fs_resume(true);
+            // The line commits now. If it cannot, it fails: its output and
+            // binding are dropped, and it changes nothing.
+            if let Err(e) = host.fs_resume(true) {
+                Self::restore_symbol(&running, true, out);
+                let cols = host.term_size().cols;
+                out.text
+                    .push_str(&commands::resume_error(e).render("", cols));
+                self.finish(true, running.started, host, out, true);
+                return;
+            }
             Self::restore_symbol(&running, false, out);
             let cleared = self.complete(running.done, out);
             self.finish(false, running.started, host, out, !cleared);
@@ -559,7 +578,8 @@ impl State {
     fn interrupt(&mut self, host: &mut dyn Host, out: &mut Out) {
         // The line's output and binding are dropped: it changes nothing.
         if let Some(running) = self.running.take() {
-            host.fs_resume(false);
+            // Dropping changes cannot fail.
+            let _ = host.fs_resume(false);
             Self::restore_symbol(&running, true, out);
             let _ = write!(out.text, "{}\r\n", Role::Muted.paint("^C"));
             self.finish(true, running.started, host, out, true);
