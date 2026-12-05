@@ -115,14 +115,15 @@ fn ends_with_clock(text: &str) -> bool {
     tail.len() == 5 && tail[2] == ':' && [0, 1, 3, 4].iter().all(|&i| tail[i].is_ascii_digit())
 }
 
-/// A `DREAM_HOME` that already holds this `/config/shell.toml`.
-fn launch_with_shell_toml(text: &str) -> Result<dream_e2e::Launch, Error> {
-    let launch = Dream::launch()?;
-    let home = launch.temp_path().join("shell-configured");
-    let config = home.join("computers").join("default").join("config");
-    fs::create_dir_all(&config)?;
-    fs::write(config.join("shell.toml"), text)?;
-    Ok(launch.env("DREAM_HOME", home))
+/// A running dream whose `/config/shell.toml` (in Dream's own filesystem)
+/// is `record`, a drsh record that a first session saves as TOML. The next
+/// session reads it.
+fn start_with_shell_toml(record: &str) -> Result<Dream, Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let line = format!("{record} | save --force /config/shell.toml");
+    assert_eq!(term.output_of(&line, WAIT)?, "", "the output of {line:?}");
+    Ok(dream)
 }
 
 // --- The crate boundary ---
@@ -236,7 +237,7 @@ fn later_sessions_show_the_last_login_from_browser() -> Result<(), Error> {
 
 #[test]
 fn greeting_false_in_shell_toml_turns_the_greeting_off() -> Result<(), Error> {
-    let dream = launch_with_shell_toml("greeting = false\n")?.start()?;
+    let dream = start_with_shell_toml("{greeting: false}")?;
     let term = session(&dream)?;
     let screen = plain(term.matched());
     assert!(!screen.contains("DreamOS"), "{screen:?}");
@@ -247,14 +248,10 @@ fn greeting_false_in_shell_toml_turns_the_greeting_off() -> Result<(), Error> {
 
 #[test]
 fn a_new_computer_gets_a_commented_shell_toml() -> Result<(), Error> {
+    // It is Dream's own /config/shell.toml, not a file on the host.
     let dream = Dream::start()?;
-    let path = dream
-        .home()
-        .join("computers")
-        .join("default")
-        .join("config")
-        .join("shell.toml");
-    let text = fs::read_to_string(path)?;
+    let mut term = session(&dream)?;
+    let text = term.output_of("cat /config/shell.toml", WAIT)?;
     for line in [
         "# greeting = true",
         "# [prompt]",
@@ -268,7 +265,7 @@ fn a_new_computer_gets_a_commented_shell_toml() -> Result<(), Error> {
 
 #[test]
 fn a_bad_shell_toml_warns_in_one_line_and_keeps_the_defaults() -> Result<(), Error> {
-    let dream = launch_with_shell_toml("greeting = \"yes\"\n")?.start()?;
+    let dream = start_with_shell_toml("{greeting: \"yes\"}")?;
     let term = session(&dream)?;
     let screen = plain(term.matched());
     assert!(
@@ -440,7 +437,7 @@ fn the_prompt_follows_a_resize() -> Result<(), Error> {
 
 #[test]
 fn shell_toml_turns_prompt_segments_off() -> Result<(), Error> {
-    let dream = launch_with_shell_toml("[prompt]\nclock = false\ntook = false\n")?.start()?;
+    let dream = start_with_shell_toml("{prompt: {clock: false, took: false}}")?;
     let mut term = dream.terminal_sized(120, 40)?;
     let (info, _) = next_prompt(&mut term)?;
     assert_eq!(info, format!("{FOLDER}  ~"));
@@ -449,7 +446,7 @@ fn shell_toml_turns_prompt_segments_off() -> Result<(), Error> {
     let (info, _) = next_prompt(&mut term)?;
     assert_eq!(info, format!("{FOLDER}  ~"));
 
-    let dream = launch_with_shell_toml("[prompt]\nfolder = false\n")?.start()?;
+    let dream = start_with_shell_toml("{prompt: {folder: false}}")?;
     let mut term = dream.terminal_sized(120, 40)?;
     let (info, _) = next_prompt(&mut term)?;
     assert_eq!(after_clock(&info), "");

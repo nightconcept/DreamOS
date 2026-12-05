@@ -481,13 +481,21 @@ fn every_session_of_the_computer_shares_the_files() -> Result<(), Error> {
 fn paths_stay_inside_dreams_own_filesystem() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    // `..` above the root stays at the root, which holds only /home.
+    // `..` above the root stays at the root, which holds only Dream's
+    // layout (F3-01).
     ok(
         &mut term,
         "[(ls /../../..).name] | to text",
-        "[\"/../../../home\"]",
+        concat!(
+            "[\"/../../../apps\", \"/../../../config\", \"/../../../home\", ",
+            "\"/../../../sys\", \"/../../../tmp\"]",
+        ),
     )?;
-    ok(&mut term, "[(ls /).name] | to text", "[\"/home\"]")?;
+    ok(
+        &mut term,
+        "[(ls /).name] | to text",
+        "[\"/apps\", \"/config\", \"/home\", \"/sys\", \"/tmp\"]",
+    )?;
     // Host paths do not exist here.
     fails(
         &mut term,

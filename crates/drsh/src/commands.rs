@@ -135,12 +135,18 @@ fn fs_error(error: FsError, text: &str) -> Error {
             format!("cannot put `{p}` into itself"),
             None,
         ),
+        FsError::ReadOnly => (
+            name::READ_ONLY,
+            format!("`{p}` is in /sys, which is read-only: its files are live views of the system"),
+            Some("to keep a copy, save it elsewhere, like `cp /sys/info ~/info.json`"),
+        ),
     };
     let error = Error::new(kind, message).label(match error {
         FsError::NotFound => "not found",
         FsError::NotADir => "not a folder",
         FsError::IsADir => "a folder",
         FsError::Exists => "already exists",
+        FsError::ReadOnly => "read-only",
         _ => "here",
     });
     match help {
@@ -341,17 +347,14 @@ impl Eval<'_> {
 
     fn stat(&mut self, p: &PathArg) -> Result<FsEntry, Error> {
         self.charge(1)?;
-        self.host
-            .fs_stat(&p.path)
+        self.vfs_stat(&p.path)
             .map_err(|e| fs_error(e, &p.text).at(p.span))
     }
 
     /// The entries of the folder `path` (an error names `p`), charged by
     /// their number. The host bounds a folder by its entry limit.
     fn fs_list(&mut self, path: &str, p: &PathArg) -> Result<Vec<FsEntry>, Error> {
-        let entries = self
-            .host
-            .fs_list(path)
+        let entries = self.vfs_list(path)
             .map_err(|e| fs_error(e, &p.text).at(p.span))?;
         let mut steps = 1u64;
         for e in &entries {
@@ -447,11 +450,11 @@ impl Eval<'_> {
                 at.push_str(part);
                 self.charge(1)?;
                 let error = |e| fs_error(e, &target.text).at(target.span);
-                match self.host.fs_stat(&at) {
+                match self.vfs_stat(&at) {
                     Ok(e) if e.kind == FsKind::Dir => {}
                     Ok(_) if at == target.path => return Err(error(FsError::Exists)),
                     Ok(_) => return Err(error(FsError::NotADir)),
-                    Err(FsError::NotFound) => self.host.fs_mkdir(&at).map_err(error)?,
+                    Err(FsError::NotFound) => self.vfs_mkdir(&at).map_err(error)?,
                     Err(e) => return Err(error(e)),
                 }
             }
@@ -465,8 +468,7 @@ impl Eval<'_> {
         for arg in c.args {
             let target = self.path_arg(arg)?;
             self.charge(1)?;
-            self.host
-                .fs_touch(&target.path)
+            self.vfs_touch(&target.path)
                 .map_err(|e| fs_error(e, &target.text).at(target.span))?;
         }
         Ok(Value::Nothing)
@@ -502,7 +504,7 @@ impl Eval<'_> {
             return Err(same(&from, &to));
         }
         // Into a folder, under the same name.
-        if matches!(self.host.fs_stat(&to.path), Ok(e) if e.kind == FsKind::Dir) {
+        if matches!(self.vfs_stat(&to.path), Ok(e) if e.kind == FsKind::Dir) {
             let name = path::name(&from.path).to_owned();
             to.path = path::join(&to.path, &name);
             to.text = below(&to.text, &name);
@@ -523,27 +525,28 @@ impl Eval<'_> {
         }
         // A file replaces a file, as in other shells. Nothing else is
         // replaced.
-        match self.host.fs_stat(&to.path) {
+        match self.vfs_stat(&to.path) {
             Ok(e) if e.kind == FsKind::Dir || source.kind == FsKind::Dir => {
                 return Err(fs_error(FsError::Exists, &to.text).at(to.span));
             }
-            Ok(_) => self
-                .host
-                .fs_remove(&to.path)
+            Ok(_) => self.vfs_remove(&to.path)
                 .map_err(|e| fs_error(e, &to.text).at(to.span))?,
             Err(_) => {}
         }
         let result = if copy {
             // The copy is made of every byte below `from`: charge them first.
             self.tree_size(&from, true)?;
-            self.host.fs_copy(&from.path, &to.path)
+            self.vfs_copy(&from.path, &to.path)
         } else {
             self.charge(1)?;
-            self.host.fs_move(&from.path, &to.path)
+            self.vfs_move(&from.path, &to.path)
         };
         result.map_err(|e| match e {
             FsError::IntoItself => into_itself(),
             FsError::Protected => fs_error(e, &from.text).at(from.span),
+            FsError::ReadOnly if crate::sysfs::in_sys(&from.path) && !copy => {
+                fs_error(e, &from.text).at(from.span)
+            }
             e => fs_error(e, &to.text).at(to.span),
         })?;
         Ok(Value::Nothing)
@@ -560,8 +563,7 @@ impl Eval<'_> {
                     .help("use `rm --recursive` to remove a folder and everything in it")
                     .at(target.span));
             }
-            self.host
-                .fs_remove(&target.path)
+            self.vfs_remove(&target.path)
                 .map_err(|e| fs_error(e, &target.text).at(target.span))?;
         }
         Ok(Value::Nothing)
@@ -576,8 +578,7 @@ impl Eval<'_> {
                 .at(p.span));
         }
         self.charge_bytes(entry.size)?;
-        self.host
-            .fs_read(&p.path)
+        self.vfs_read(&p.path)
             .map_err(|e| fs_error(e, &p.text).at(p.span))
     }
 
@@ -585,6 +586,11 @@ impl Eval<'_> {
     fn open(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let target = self.path_arg(&c.args[0])?;
+        // A view in /sys opens as its value.
+        if let Some(value) = self.view(&target.path) {
+            self.charge_copy(&value)?;
+            return Ok(value);
+        }
         let text = self.read(&target)?;
         let (parsed, format) = match extension(&target.path).as_deref() {
             Some("json") => (convert::from_json(&text), "JSON"),
@@ -648,7 +654,7 @@ impl Eval<'_> {
             }
         };
         self.charge_bytes(text.len() as u64)?;
-        match self.host.fs_stat(&target.path) {
+        match self.vfs_stat(&target.path) {
             Ok(e) if e.kind == FsKind::Dir => {
                 return Err(fs_error(FsError::IsADir, &target.text).at(target.span));
             }
@@ -659,8 +665,7 @@ impl Eval<'_> {
             }
             _ => {}
         }
-        self.host
-            .fs_write(&target.path, text)
+        self.vfs_write(&target.path, text)
             .map_err(|e| fs_error(e, &target.text).at(target.span))?;
         Ok(Value::Nothing)
     }
@@ -870,20 +875,32 @@ impl Eval<'_> {
     /// `history`: this session's lines, this one last.
     fn history(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(0, Some(0))?;
-        let mut rows = Vec::with_capacity(self.history.len());
         for line in self.history {
             self.charge_bytes(line.len() as u64)?;
-            rows.push(Value::Record(vec![(
-                "command".to_owned(),
-                Value::String(line.clone()),
-            )]));
         }
-        Ok(Value::list(rows))
+        Ok(self.history_value())
+    }
+
+    /// The table of `history` and `/sys/history`.
+    pub(crate) fn history_value(&self) -> Value {
+        let rows = self
+            .history
+            .iter()
+            .map(|line| Value::Record(vec![("command".to_owned(), Value::String(line.clone()))]))
+            .collect();
+        Value::list(rows)
     }
 
     /// `ps`: the processes. For now, the open sessions.
     fn ps(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(0, Some(0))?;
+        let table = self.procs_value();
+        self.charge_copy(&table)?;
+        Ok(table)
+    }
+
+    /// The table of `ps` and `/sys/procs`.
+    pub(crate) fn procs_value(&mut self) -> Value {
         let mut rows = Vec::new();
         for p in self.host.procs() {
             let row = Value::Record(vec![
@@ -902,10 +919,9 @@ impl Eval<'_> {
                     ),
                 ),
             ]);
-            self.charge_copy(&row)?;
             rows.push(row);
         }
-        Ok(Value::list(rows))
+        Value::list(rows)
     }
 
     /// `kill <id>`
@@ -998,6 +1014,13 @@ impl Eval<'_> {
     /// `sys`: facts about this computer and session.
     fn sys(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(0, Some(0))?;
+        let record = self.info_value();
+        self.charge_copy(&record)?;
+        Ok(record)
+    }
+
+    /// The record of `sys` and `/sys/info`.
+    pub(crate) fn info_value(&mut self) -> Value {
         let uptime = self.host.uptime_ms() / 1000 * 1000;
         let sessions = self.host.procs().len();
         let size = self.host.term_size();
@@ -1022,8 +1045,7 @@ impl Eval<'_> {
             ("cols".to_owned(), Value::Int(i64::from(size.cols))),
             ("rows".to_owned(), Value::Int(i64::from(size.rows))),
         ]);
-        self.charge_copy(&record)?;
-        Ok(record)
+        record
     }
 }
 

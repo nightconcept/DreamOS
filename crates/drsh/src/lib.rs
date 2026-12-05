@@ -30,6 +30,7 @@ mod parser;
 mod path;
 mod prompt;
 mod render;
+mod sysfs;
 mod text;
 pub mod theme;
 mod value;
@@ -223,8 +224,11 @@ pub enum FsError {
     /// Another session changed a path that a waiting line used, before the
     /// line could commit.
     Changed,
-    /// The root and `/home` cannot be removed or moved.
+    /// The root and the top folders of the layout (`/home`, `/apps`,
+    /// `/config`, `/tmp`) cannot be removed or moved.
     Protected,
+    /// `/sys` and all below it are live views: nothing there can change.
+    ReadOnly,
     /// A folder cannot move into itself.
     IntoItself,
 }

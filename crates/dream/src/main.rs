@@ -1,6 +1,7 @@
 //! The `dream` binary: the Dream server entry point.
 
 mod banner;
+mod boot;
 mod fs;
 mod home;
 mod listen;
@@ -115,6 +116,8 @@ async fn serve(
         None => listen::bind(wanted).await?,
     };
     let (ready, urls) = addresses(args.host, port);
+    // The computer boots before dream says it is ready.
+    let computer = session::Computer::new(home.join("computers").join("default"))?;
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
@@ -139,7 +142,6 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
-    let computer = session::Computer::new(home.join("computers").join("default"));
     let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
         let size = session::size_from_query(query.as_deref());
         let host = session::DreamHost::new(computer.clone(), size);

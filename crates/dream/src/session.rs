@@ -88,13 +88,18 @@ pub struct Computer {
 }
 
 impl Computer {
-    pub fn new(dir: PathBuf) -> Arc<Computer> {
-        Arc::new(Computer {
+    /// Boot the computer: its filesystem gets Dream's layout, with an
+    /// empty `/tmp` (see `boot.rs`).
+    pub fn new(dir: PathBuf) -> Result<Arc<Computer>, String> {
+        let now = clock_now();
+        let mut fs = Fs::new(now);
+        crate::boot::boot(&mut fs, now)?;
+        Ok(Arc::new(Computer {
             dir,
             booted: Instant::now(),
-            fs: Mutex::new(Fs::new(clock_now())),
+            fs: Mutex::new(fs),
             sessions: Mutex::new(Sessions::default()),
-        })
+        }))
     }
 }
 
@@ -220,11 +225,11 @@ impl Host for Line<'_> {
     }
 
     fn shell_config(&mut self) -> Result<Option<String>, String> {
-        let path = self.host.computer.dir.join("config").join("shell.toml");
-        match fs::read_to_string(&path) {
+        match self.fs().read("/config/shell.toml") {
             Ok(text) => Ok(Some(text)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
+            Err(FsError::NotFound) => Ok(None),
+            Err(FsError::IsADir) => Err("it is a folder".to_owned()),
+            Err(e) => Err(format!("{e:?}")),
         }
     }
 

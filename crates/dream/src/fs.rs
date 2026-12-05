@@ -2,10 +2,13 @@
 //! computer share. It is never the host's filesystem, and it has no mapping
 //! to host paths at all.
 //!
-//! This store is interim: it starts with `/home` and is lost when dream
-//! stops. F3-01 gives it the full layout (`/home /apps /sys /config /tmp`),
-//! and F3-02 replaces it with the SQLite journal, so files survive a
-//! restart.
+//! This store is interim: it is lost when dream stops, and F3-02 replaces
+//! it with the SQLite journal, so files survive a restart. It starts empty;
+//! `boot.rs` makes the layout (`/home /apps /config /tmp`) at each boot.
+//!
+//! `/sys` is never stored here. drsh makes its live views on demand, and
+//! this store refuses every change at or below `/sys` with
+//! [`FsError::ReadOnly`], and finds nothing there.
 //!
 //! Limits (see "Files" in `docs/repo/drsh.md`): [`MAX_FILE`] bytes for one
 //! file, [`MAX_TOTAL`] bytes for all files and names, [`MAX_ENTRIES`] files
@@ -45,6 +48,11 @@ pub const MAX_DEPTH: usize = 64;
 pub const MAX_NAME: usize = 255;
 /// The longest absolute path, in bytes (as in drsh).
 pub const MAX_PATH: usize = 4096;
+
+/// The top folders of the layout. They cannot be removed or moved.
+pub const TOP: [&str; 4] = ["apps", "config", "home", "tmp"];
+/// The top folder of the live views, which is never stored.
+const SYS: &str = "sys";
 
 /// The most distinct paths a line records. A line that uses more is kept as
 /// one deep mark on `/` (the whole filesystem): it fails if any commit
@@ -160,6 +168,29 @@ fn parts(path: &str) -> Result<Vec<String>, FsError> {
     }
     if parts.len() > MAX_DEPTH {
         return Err(FsError::TooDeep(MAX_DEPTH));
+    }
+    Ok(parts)
+}
+
+/// Is this path `/sys` or below it?
+fn in_sys(parts: &[String]) -> bool {
+    parts.first().is_some_and(|top| top == SYS)
+}
+
+/// The parts of a path to read: nothing is stored at or below `/sys`.
+fn stored(path: &str) -> Result<Vec<String>, FsError> {
+    let parts = parts(path)?;
+    if in_sys(&parts) {
+        return Err(FsError::NotFound);
+    }
+    Ok(parts)
+}
+
+/// The parts of a path to change: `/sys` and all below it are read-only.
+fn writable(path: &str) -> Result<Vec<String>, FsError> {
+    let parts = parts(path)?;
+    if in_sys(&parts) {
+        return Err(FsError::ReadOnly);
     }
     Ok(parts)
 }
@@ -303,14 +334,10 @@ pub struct Fs {
 }
 
 impl Fs {
-    /// A fresh filesystem: `/` with an empty `/home`.
+    /// An empty filesystem: only `/`. `boot.rs` makes the layout.
     pub fn new(now: Time) -> Fs {
-        let home = Node::Dir {
-            entries: BTreeMap::new(),
-            modified: now,
-        };
         let root = Node::Dir {
-            entries: BTreeMap::from([("home".to_owned(), home)]),
+            entries: BTreeMap::new(),
             modified: now,
         };
         let m = root.measure("");
@@ -399,14 +426,14 @@ impl Fs {
     }
 
     pub fn stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
-        let parts = parts(path)?;
+        let parts = stored(path)?;
         self.line.used(&parts, true);
         let name = parts.last().map_or("/", String::as_str);
         Ok(self.get(&parts)?.entry(name))
     }
 
     pub fn list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
-        let parts = parts(path)?;
+        let parts = stored(path)?;
         self.line.used(&parts, false);
         match self.get(&parts)? {
             Node::Dir { entries, .. } => Ok(entries.iter().map(|(k, v)| v.entry(k)).collect()),
@@ -415,7 +442,7 @@ impl Fs {
     }
 
     pub fn read(&mut self, path: &str) -> Result<String, FsError> {
-        let parts = parts(path)?;
+        let parts = stored(path)?;
         self.line.used(&parts, true);
         match self.get(&parts)? {
             Node::File { text, .. } => Ok(text.clone()),
@@ -424,7 +451,7 @@ impl Fs {
     }
 
     pub fn write(&mut self, path: &str, text: String, now: Time) -> Result<(), FsError> {
-        let parts = parts(path)?;
+        let parts = writable(path)?;
         self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::IsADir)?;
         self.parent_dir(&parts)?;
@@ -455,7 +482,7 @@ impl Fs {
     /// Mark the entry at `path` as changed now (only its time changes, so
     /// nothing is copied), or make an empty file there.
     pub fn touch(&mut self, path: &str, now: Time) -> Result<(), FsError> {
-        let parts = parts(path)?;
+        let parts = writable(path)?;
         self.line.used(&parts, true);
         if let Some(node) = self.root.at_mut(&parts) {
             let modified = node.modified_mut();
@@ -479,7 +506,7 @@ impl Fs {
     }
 
     pub fn mkdir(&mut self, path: &str, now: Time) -> Result<(), FsError> {
-        let parts = parts(path)?;
+        let parts = writable(path)?;
         self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::Exists)?;
         self.parent_dir(&parts)?;
@@ -497,13 +524,17 @@ impl Fs {
         )
     }
 
-    /// The root and `/home` stay.
+    /// The root and the top folders of the layout stay.
     fn protected(parts: &[String]) -> bool {
-        parts.is_empty() || parts == ["home"]
+        match parts {
+            [] => true,
+            [top] => TOP.contains(&top.as_str()),
+            _ => false,
+        }
     }
 
     pub fn remove(&mut self, path: &str) -> Result<(), FsError> {
-        let parts = parts(path)?;
+        let parts = writable(path)?;
         self.line.used(&parts, false);
         if Self::protected(&parts) {
             return Err(FsError::Protected);
@@ -543,7 +574,7 @@ impl Fs {
     }
 
     pub fn rename(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
-        let (from, to) = (parts(from_path)?, parts(to_path)?);
+        let (from, to) = (writable(from_path)?, writable(to_path)?);
         if Self::protected(&from) {
             return Err(FsError::Protected);
         }
@@ -566,7 +597,7 @@ impl Fs {
     }
 
     pub fn copy(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
-        let (from, to) = (parts(from_path)?, parts(to_path)?);
+        let (from, to) = (writable(from_path)?, writable(to_path)?);
         let m = self.check_target(&from, &to)?;
         let node = self.get(&from)?;
         if let Node::File { text, .. } = node
