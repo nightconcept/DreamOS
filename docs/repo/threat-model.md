@@ -32,8 +32,8 @@ Rules:
 - Every P2 a reviewer finds goes to "Hardening backlog" below, with the item
   and review that found it. The orchestrator adds it there when it merges the
   item.
-- Item F3-03 clears the backlog before agents connect over the network port
-  (F4), because F4 raises the exposure.
+- Items F3-03a to F3-03d clear the backlog before agents connect over the
+  network port (F4), because F4 raises the exposure.
 
 ## Hardening backlog
 

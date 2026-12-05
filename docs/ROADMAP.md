@@ -262,14 +262,47 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - `tmp_is_empty_after_a_restart` (from F3-01) proves the clearing: it writes to `/tmp` and `/home`, restarts, and finds `/tmp` empty while `/home` is kept. The interim host files for last login and the old host `shell.toml` are gone; last login lives in the store.
   - A second browser tab attaches to the same computer and sees the same files.
 
-### F3-03 · Hardening before agents connect
+### F3-03a · Hardening: shell language, rendering and help
+- status: implementing
+- deps: F3-02
+- model: opus
+- area: rows from F2-02, F2-03 and F2-05, plus the F2-04 and F3-01 rows about typo hints, help, `which`, short flags and doc comments
+- done when:
+  - For every backlog row in this item's area (the "Hardening backlog" table in `docs/repo/threat-model.md`), either fix it, or propose moving it past the MVP, with a one-line reason, under a `Proposed after MVP` list in the item's report. The orchestrator collects those proposals and asks Danny in one batch. Danny's decision is recorded in the table.
+  - Each fix has an e2e test that fails without it. The table records the item and test that closed each row (a `Closed by` column).
+  - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
+
+### F3-03b · Hardening: filesystem, store, sessions and concurrency
+- status: implementing
+- deps: F3-02
+- model: opus
+- area: the F2-04, F3-01 and F3-02 rows about locks, commit caps, `du`, sync cost, journal growth, panic-reused state and fault hooks; the F2-02 row about total variable memory; the F2-06-pre rows about the session cap and the 256 MiB stack; history shared across sessions (Nushell, decision 0006)
+- done when:
+  - For every backlog row in this item's area (the "Hardening backlog" table in `docs/repo/threat-model.md`), either fix it, or propose moving it past the MVP, with a one-line reason, under a `Proposed after MVP` list in the item's report. The orchestrator collects those proposals and asks Danny in one batch. Danny's decision is recorded in the table.
+  - Each fix has an e2e test that fails without it. The table records the item and test that closed each row (a `Closed by` column).
+  - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
+  - At least: a cap on concurrent sessions with a clear message when full; a documented, bounded stack and memory cost per session; journal and history retention under an explicit policy (PRD D-05).
+
+### F3-03c · Hardening: app runtime
 - status: todo
 - deps: F3-02
 - model: opus
+- area: every F2-06 and F2-06-pre row (stuck calls, counters, Ctrl-C paste, key handling, `eval`/`Function`, the deterministic time budget, host time zone, raw app output, error kinds, flags)
 - done when:
-  - Every row in "Hardening backlog" in `docs/repo/threat-model.md` is fixed, or Danny moves it to after the MVP in that file, with a reason.
-  - Each fix has an e2e test that fails without it. The backlog table records the item and test that closed each row.
-  - At least: a cap on concurrent sessions with a clear message when full, and a stack and memory cost per session that is documented and bounded.
+  - For every backlog row in this item's area (the "Hardening backlog" table in `docs/repo/threat-model.md`), either fix it, or propose moving it past the MVP, with a one-line reason, under a `Proposed after MVP` list in the item's report. The orchestrator collects those proposals and asks Danny in one batch. Danny's decision is recorded in the table.
+  - Each fix has an e2e test that fails without it. The table records the item and test that closed each row (a `Closed by` column).
+  - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
+
+### F3-03d · Hardening: UI, container and test infrastructure
+- status: todo
+- deps: F3-02
+- model: sonnet
+- area: the F1-06 (`--host ::` banner, healthcheck port), F1-09 (WebGL test skips on CI), F2-01 (prompt repaint after resize), F2-03 (device pixel ratio 2–3 test) and F3-02 (greeting after reconnect) rows
+- done when:
+  - For every backlog row in this item's area (the "Hardening backlog" table in `docs/repo/threat-model.md`), either fix it, or propose moving it past the MVP, with a one-line reason, under a `Proposed after MVP` list in the item's report. The orchestrator collects those proposals and asks Danny in one batch. Danny's decision is recorded in the table.
+  - Each fix has an e2e test that fails without it. The table records the item and test that closed each row (a `Closed by` column).
+  - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
+  - A browser test runs at device pixel ratio 2, and the terminal fits the viewport there.
 
 ## F4 · Agent interface
 
@@ -277,7 +310,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-03
+- deps: F3-03a, F3-03b, F3-03c, F3-03d
 - model: opus
 - done when:
   - `POST /rpc` speaks JSON-RPC 2.0 with these methods:
