@@ -972,3 +972,34 @@ fn output_is_capped_per_line() -> Result<(), Error> {
     fails(&mut term, "[$s $s] | to text", too_big)?;
     still_answers(&dream, &mut term)
 }
+
+/// What a `let` past the session's variable limit says.
+const VARIABLES_FULL: &str = "the session variables would take more than 16 MiB together (the limit); give one you no longer need a small value, like `let big = null`";
+
+#[test]
+fn the_session_variables_together_stay_under_16_mib() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // $s is 1 MiB of text.
+    quiet(&mut term, &format!("let s = \"{}\"", "a".repeat(32 * 1024)))?;
+    for _ in 0..5 {
+        quiet(&mut term, "let s = $s + $s")?;
+    }
+    // $s and 14 copies fit in 16 MiB; one more does not.
+    for i in 1..=14 {
+        quiet(&mut term, &format!("let v{i} = $s"))?;
+    }
+    term.send("let v15 = $s\r")?;
+    term.expect("\x1b[1;31mError:\x1b[0m \x1b[31mdrsh::shell::variables_full", WAIT)?;
+    term.expect(&format!("× {VARIABLES_FULL}"), WAIT)?;
+    fails(&mut term, "$v15", "the variable `$v15` is not defined")?;
+    // The variables before it are all there, and a new value for an old
+    // name counts once.
+    run(&mut term, "$v14 | str length", "1048576")?;
+    quiet(&mut term, "let v14 = $s")?;
+    // A small value makes room.
+    quiet(&mut term, "let v1 = null")?;
+    quiet(&mut term, "let v15 = $s")?;
+    run(&mut term, "$v15 | str length", "1048576")?;
+    still_answers(&dream, &mut term)
+}

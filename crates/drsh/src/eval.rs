@@ -20,6 +20,10 @@
 //!   step of a pipeline, so no walk over a value is deeper than that.
 //! - [`MAX_OUTPUT`] bytes of output per line.
 //!
+//! And one limit for the session: [`MAX_VARS`] steps for all its
+//! variables together, measured as a copy of them would be charged. A `let`
+//! past it fails, so a session cannot grow line by line without bound.
+//!
 //! No integer operation can panic: each one is checked. A panic that gets
 //! through anyway (a bug) is caught in [`run`]: the line fails with a short
 //! error, and the session state is not touched.
@@ -44,6 +48,9 @@ pub const MAX_STEPS: u64 = 1_000_000;
 pub const MAX_VALUE_DEPTH: usize = 128;
 /// The longest output of one line, in bytes.
 pub const MAX_OUTPUT: usize = 1024 * 1024;
+/// The most steps all the session variables may take together (see
+/// [`charge_copy`]): 16 MiB of text at one step per 16 bytes.
+pub const MAX_VARS: u64 = 1024 * 1024;
 /// The longest total wait of one line: a day.
 const MAX_WAIT_MS: u64 = 86_400_000;
 
@@ -57,8 +64,9 @@ pub struct Success {
     pub output: String,
     /// How long to wait before the output is printed and the line ends.
     pub wait_ms: u64,
-    /// The variable that `let` binds when the line ends.
-    pub bind: Option<(String, Value)>,
+    /// The variable that `let` binds when the line ends, and its steps
+    /// (see [`MAX_VARS`]).
+    pub bind: Option<(String, Value, u64)>,
     /// The current folder that `cd` sets when the line ends.
     pub cwd: Option<String>,
     /// `clear` ran: clear the screen before the output.
@@ -68,6 +76,8 @@ pub struct Success {
 /// What a line runs with: the session's state, read only, and the host.
 pub struct Ctx<'a> {
     pub vars: &'a Vars,
+    /// The steps each variable takes (see [`MAX_VARS`]).
+    pub var_steps: &'a BTreeMap<String, u64>,
     /// The terminal width.
     pub cols: u16,
     /// The current folder.
@@ -105,6 +115,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     apps.retain(|a| !crate::app::is_taken_name(a));
     let parsed = parser::parse(toks, line.len(), &apps)?;
     let cols = ctx.cols;
+    let var_steps = ctx.var_steps;
     let mut eval = Eval {
         vars: ctx.vars,
         scope: Vec::new(),
@@ -125,7 +136,20 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         Line::Empty => (Value::Nothing, None),
         Line::Let { name, pipeline } => {
             let value = eval.pipeline(&pipeline, Value::Nothing)?;
-            (Value::Nothing, Some((name, value)))
+            let steps = cost(&value)?;
+            let others: u64 = var_steps
+                .iter()
+                .filter(|(n, _)| **n != name)
+                .map(|(_, s)| *s)
+                .sum();
+            if others.saturating_add(steps) > MAX_VARS {
+                return Err(Error::whole(
+                    crate::error::name::VARIABLES_FULL,
+                    "the session variables would take more than 16 MiB together (the limit); \
+                     give one you no longer need a small value, like `let big = null`",
+                ));
+            }
+            (Value::Nothing, Some((name, value, steps)))
         }
         Line::Run(pipeline) => (eval.pipeline(&pipeline, Value::Nothing)?, None),
     };

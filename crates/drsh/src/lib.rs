@@ -35,6 +35,7 @@ mod text;
 pub mod theme;
 mod value;
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub use app::{
@@ -299,8 +300,9 @@ pub struct State {
     cwd: String,
     /// The terminal title last set.
     title: String,
-    /// The session variables, from `let`.
+    /// The session variables, from `let`, and the steps each one takes.
     vars: eval::Vars,
+    var_steps: BTreeMap<String, u64>,
     /// The version, like `0.1.0`, and the dev build's stamp, from the start.
     version: String,
     stamp: Option<String>,
@@ -520,6 +522,7 @@ impl State {
             &line,
             eval::Ctx {
                 vars: &self.vars,
+                var_steps: &self.var_steps,
                 cols,
                 cwd: &self.cwd,
                 history: self.history.lines(),
@@ -583,8 +586,9 @@ impl State {
             self.editor.forget_position();
         }
         out.text.push_str(&done.output);
-        if let Some((name, value)) = done.bind {
-            self.vars.insert(name, value);
+        if let Some((name, value, steps)) = done.bind {
+            self.vars.insert(name.clone(), value);
+            self.var_steps.insert(name, steps);
         }
         if let Some(cwd) = done.cwd {
             self.cwd = cwd;

@@ -421,6 +421,17 @@ between lines for the session. Nothing about a shell line touches the JS
 engine. A line that fails, or that Ctrl-C stops, changes no variable. Each
 session has its own variables.
 
+All the variables of a session together may take at most 16 MiB,
+measured as the work limit charges a copy of them (one step per 16 bytes
+of text, and one per item, field or cell: 1,048,576 steps). A `let` past
+it fails and binds nothing; the other variables stay. A new value for an
+old name counts once, so `let big = null` makes room:
+
+```text
+Error: drsh::shell::variables_full
+  × the session variables would take more than 16 MiB together (the limit); give one you no longer need a small value, like `let big = null`
+```
+
 Variables are not saved: a session that goes on after a reconnect or a
 restart has its history and its current folder back, but no variables, as
 a new Nushell has none (decision 0006). Save a value to a file to keep it

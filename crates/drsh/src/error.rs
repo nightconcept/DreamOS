@@ -64,6 +64,7 @@ pub mod name {
     pub const TOO_MUCH_WORK: &str = "drsh::shell::too_much_work";
     pub const VALUE_TOO_DEEP: &str = "drsh::shell::value_too_deep";
     pub const OUTPUT_TOO_BIG: &str = "drsh::shell::output_too_big";
+    pub const VARIABLES_FULL: &str = "drsh::shell::variables_full";
     pub const INTERNAL: &str = "drsh::shell::internal";
     pub const NOT_FOUND: &str = "drsh::shell::not_found";
     pub const NOT_A_FOLDER: &str = "drsh::shell::not_a_folder";
