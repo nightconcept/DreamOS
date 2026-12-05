@@ -86,3 +86,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:45 | F1 | feature | - | dev/0.1.0 | DONE, pushed
 - 2026-12-04 22:05 | F2-02 | implementer | opus | item/F2-02 | done c1df517
 - 2026-12-04 22:05 | F2-02 | reviewer | opus | item/F2-02 | started r1 (CI dispatched on item branch)
+- 2026-12-04 22:15 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r1 (P0 parse stack abort; clock, BigInt, var budget)
+- 2026-12-04 22:15 | F2-02 | fixer | opus | item/F2-02 | started r1 (opus: sandbox + process crash)
