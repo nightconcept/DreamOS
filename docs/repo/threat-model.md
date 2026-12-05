@@ -89,3 +89,10 @@ Rules:
 | F3-01 r1 | Every line briefly takes the file lock to look in `/apps`, even `echo`; it can wait up to 10 s behind another session's line (same cause as the F2-04 r2 lock row) |
 | F3-01 r1 | The `PATHS` constant sits between `help()`'s doc comment and the function, so the comment documents the wrong item |
 | F3-01 r1 | Two error messages show raw debug text (`{e:?}`); nothing reaches them today |
+| F3-02 r1 | The journal and history tables grow without bound (no cap or retention yet) |
+| F3-02 r1 | A panic during a line reuses the shared state as it was left; the next commit could save that line half-applied (no input reaches a panic today) |
+| F3-02 r1 | DREAM_FAULT cannot target the commit a waiting line makes when its timer fires; the conformance suite has no boundary kill there |
+| F3-02 r1 | Every line costs two full disk syncs, even a read-only line |
+| F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table |
+| F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) |
+| F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) |
