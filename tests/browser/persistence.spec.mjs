@@ -23,6 +23,16 @@ test.afterEach(async () => {
   removeHome(home);
 });
 
+/** Every line of the terminal buffer, scrollback included. */
+function screenLines(page) {
+  return page.evaluate(() => {
+    const buffer = window.dreamTerminal.buffer.active;
+    const lines = [];
+    for (let i = 0; i < buffer.length; i++) lines.push(buffer.getLine(i).translateToString(true));
+    return lines;
+  });
+}
+
 async function openTerminal(page, url) {
   await page.goto(url);
   await page.waitForFunction(() => window.dreamTerminal !== undefined);
@@ -112,6 +122,24 @@ test("a tab that reconnects after a restart keeps its files, history and folder"
     )
     .toBe("❯ cd notes");
   await page.screenshot({ path: join(SCREENSHOTS, "persistence-after-restart.png") });
+});
+
+test("the greeting after a reconnect starts on its own line, not after the old prompt", async ({ page }) => {
+  dream = await startDream({ home });
+  const port = Number(new URL(dream.url).port);
+  await openTerminal(page, `http://localhost:${port}`);
+  await dream.stop();
+  await expect(page.locator("#status")).toHaveText("Disconnected. Reconnecting…");
+  dream = await startDream({ home, port });
+  await expect(page.locator("#status")).toBeHidden({ timeout: 15_000 });
+  // The greeting of the second connection is on screen as a second one.
+  await expect
+    .poll(() => screenLines(page).then((lines) => lines.filter((l) => l.includes("DreamOS")).length))
+    .toBe(2);
+  const lines = await screenLines(page);
+  for (const line of lines) {
+    if (line.includes("DreamOS")) expect(line).not.toContain("❯");
+  }
 });
 
 test("a tab that Dream refuses because it is full says so once and waits for a reload", async ({ page }) => {

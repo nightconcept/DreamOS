@@ -215,6 +215,8 @@ function saveSession(key) {
 const status = document.getElementById("status");
 let socket = null;
 let failures = 0;
+// Some output has arrived: a later socket is a reconnect.
+let hadOutput = false;
 
 /** The status badge is a live region: a text change is announced. "" hides it. */
 function setStatus(text) {
@@ -229,6 +231,9 @@ function connect() {
   if (saved) query += `&session=${encodeURIComponent(saved)}`;
   const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal?${query}`);
   ws.binaryType = "arraybuffer";
+  // A reconnect greets again: start that on its own line, not right after
+  // the old prompt.
+  let breakFirst = hadOutput;
   ws.onopen = () => {
     socket = ws;
     failures = 0;
@@ -236,6 +241,9 @@ function connect() {
   };
   ws.onmessage = (event) => {
     if (typeof event.data === "string") {
+      if (breakFirst) term.write("\r\n");
+      breakFirst = false;
+      hadOutput = true;
       term.write(event.data);
       return;
     }
