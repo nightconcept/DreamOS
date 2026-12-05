@@ -120,7 +120,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The GitHub CI `test` job is green on `windows-latest` and `ubuntu-latest` for the fix commit. The implementer may push the item branch and start the workflow with `workflow_dispatch` on that ref to prove it, since Windows cannot run locally.
 
 ### F1-09 · Premium terminal look (direction A, "Ghostty clean")
-- status: todo
+- status: implementing
 - deps: F1-07
 - model: opus
 - done when:
@@ -143,7 +143,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 [docs/repo/drsh.md](repo/drsh.md). Every item below must match it.
 
 ### F2-01 · drsh crate, line editor and session
-- status: reviewing
+- status: done
 - deps: F1-04
 - model: opus
 - done when:
