@@ -1,5 +1,5 @@
 //! Split a line into tokens. The lexer is a loop with no recursion, so any
-//! input gives tokens or a one-line error.
+//! input gives tokens or an error that points at its place.
 //!
 //! Most text is a bare word: `echo`, `--flag`, `1kb`, `>=`, `notes.txt`. The
 //! parser decides what a word means. Operators are words too, so they need

@@ -83,14 +83,15 @@ Details of the grammar as built (F2-02):
   more gives their texts joined by spaces (`echo hello dream`).
 - `sleep <duration>` gives nothing. drsh waits after the line has run, then
   prints its output. Ctrl-C stops the wait, and the line changes nothing.
-- A value at the end of a line renders as plain text: a string as it is,
-  anything else in a compact form like `[{name: "ada", age: 36}]`. F2-03
-  brings Nushell tables and colors.
+- A value at the end of a line renders as described in
+  [Rendering](#rendering). `echo` with more than one argument joins the
+  compact text of each value, like `[1, 2]`.
 
 ### Limits
 
-Each line has these limits. A line past one fails with one line, such as
-`Error: the line is nested too deep (the limit is 128 levels)`. It changes no
+Each line has these limits. A line past one fails with a short error, such
+as `Error: drsh::parser::nested_too_deep` and
+`× the line is nested too deep (the limit is 128 levels)`. It changes no
 variable, and the session keeps working.
 
 | Limit | Value | Counts |
@@ -107,7 +108,7 @@ only along the syntax tree, so the two depth limits bound both. Every walk
 over a value that can be deep (the work charge, the depth check) uses a stack,
 not recursion. Every integer operation is checked: an overflow is the error
 `the result is too big`, never a panic. If a bug still panics, the shell
-catches it: the line fails with one line of error and the session keeps its
+catches it: the line fails with a short error and the session keeps its
 variables.
 
 The work limit bounds the time and memory of a line: data is charged before
@@ -254,14 +255,73 @@ OS asks for reduced motion.
 
 ## Rendering
 
-The value at the end of a pipeline renders in Nushell's style:
+The value at the end of a pipeline renders in Nushell's style
+(`crates/drsh/src/render.rs`):
 
-- Tables have rounded borders and a `#` index. Records are key and value
-  tables. Lists are indexed.
-- Types have colors, and tables fit the terminal width.
-- Errors show the name, the source line, and a `╰──` marker under the span.
-  The span comes straight from the parser. An error in an app points at the
-  line in its `main.ts`.
+```text
+╭───┬─────────┬──────┬─────────┬────────────────╮
+│ # │  name   │ year │  size   │      tags      │
+├───┼─────────┼──────┼─────────┼────────────────┤
+│ 0 │ rust    │ 2015 │ 12.4 MB │ [list 2 items] │
+│ 1 │ nushell │ 2019 │   512 B │ [list 1 item]  │
+╰───┴─────────┴──────┴─────────┴────────────────╯
+```
+
+- Tables have rounded borders (`╭─┬╮│├┼┤╰┴╯`), a header row and a `#` index.
+  Headers are centered. Numbers and filesizes align right, the rest left.
+- Records are key and value tables with no header. Lists are indexed (`#`
+  and the value, no header). An empty list or record is a box that says
+  `empty list` or `empty record`.
+- A string, a number or any other plain value at the top prints as text,
+  with no table and no color. Nothing (`null`) prints nothing, and is an
+  empty cell in a table.
+- A value inside a cell is a short summary: `[list 3 items]`,
+  `[table 2 rows]`, `{record 2 fields}`. A column path reads it:
+  `$x.tags.0`.
+- Each type has its color role from `docs/repo/design.md` ("Values"):
+  ANSI palette indices only, so the output follows the theme.
+- Control characters in a cell show as a space (tab, line breaks) or `?`.
+  Widths come from `unicode-width`, so CJK text and emoji align.
+
+**Fit to the width.** Tables use the terminal width from `sys.term.size()`,
+which a browser resize updates. If the natural widths do not fit, the
+columns shrink, widest first (a water level), down to a small minimum (the
+header up to 8 cells, at least 4). A cut cell ends in a muted `…`. If even
+the minimums do not fit, the columns on the right are left out and a last
+`…` column shows that. The `#` column is never cut.
+
+**Big values.** At most 1,000 rows (or record fields) are drawn, and fewer
+if the text would pass the 1 MiB output limit. Then a muted line follows the
+table: `… 500 more rows` (or `… 200 more fields`). Each cell is read only up
+to the terminal width, and each cell is charged as work, so a huge value
+renders fast and inside the line's limits.
+
+**Errors** show the name, the message, the source line, and a `╰──` marker
+under the span (`crates/drsh/src/error.rs`):
+
+```text
+Error: drsh::shell::division_by_zero
+  × division by zero
+   ╭─[input:1:24]
+ 1 │ [1, 2, 3] | each { |n| 10 / ($n - 2) }
+   ·                        ──────┬──────
+   ·                              ╰── division by zero
+   ╰────
+```
+
+- The span comes straight from the parser: each token and syntax node keeps
+  its byte span. A parse error points at its token (an unclosed bracket at
+  the bracket). A runtime error points at the innermost expression that
+  failed. A failing command input points at the command name.
+- An unknown command adds `help: run `help` to see the commands`. When a
+  builtin is one or two edits away, the label is ``did you mean `echo`?``.
+- A line wider than the terminal is cut around the span, with `…` at the
+  cut ends.
+- An error about the whole line (a limit, such as the nesting depth or the
+  work limit) has no source line: just the name and the message.
+- Names start with `drsh::parser::` (the line does not parse) or
+  `drsh::shell::` (it failed while it ran).
+- An error in an app points at the line in its `main.ts` (F2-06).
 
 ## Builtins for the MVP
 

@@ -245,10 +245,12 @@ impl Value {
         })
     }
 
-    /// Plain text for the terminal, with no colors. A string shows as it is,
-    /// and nothing shows as no text. F2-03 replaces this with Nushell-style
-    /// tables and colors. `None` if the text would be longer than `cap`
-    /// bytes: the render stops there, so its memory is bounded.
+    /// Compact plain text, with no colors: a string as it is, nothing as no
+    /// text, and anything else like `[{name: "ada", age: 36}]`. `echo`
+    /// joins it, and a plain value at the end of a line prints it (tables,
+    /// records and lists are drawn by `render.rs`). `None` if the text would
+    /// be longer than `cap` bytes: the render stops there, so its memory is
+    /// bounded.
     pub fn render(&self, cap: usize) -> Option<String> {
         match self {
             Value::Nothing => Some(String::new()),

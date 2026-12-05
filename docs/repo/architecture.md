@@ -167,10 +167,15 @@ target/              every build and test output (gitignored)
     tokens, `parser.rs` builds the syntax tree by recursive descent with a
     depth limit, and `eval.rs` runs it against the session variables.
     `value.rs` is `Value`. The builtins so far are `echo`, `sleep`, `where`
-    and `each`. The grammar and the limits are in [drsh.md](drsh.md). A line
-    that fails prints `Error: <message>` on one line, such as
-    `Error: unknown command `<name>``. `sleep` waits through a host timer
-    after the line has run.
+    and `each`. The grammar and the limits are in [drsh.md](drsh.md).
+    `sleep` waits through a host timer after the line has run.
+  - **Rendering and errors** (F2-03): `render.rs` draws the value at the end
+    of a line as a Nushell-style table, record or list, fitted to
+    `Host::term_size` (a browser resize updates it). Every token and syntax
+    node has a byte span. `error.rs` is the `Error` type (a name such as
+    `drsh::shell::division_by_zero`, a message, the span, a label and a
+    help) and draws it with the source line and a `╰──` marker. See
+    "Rendering" in [drsh.md](drsh.md).
   - `build.rs` generates `drsh::theme` (the `Role` enum and both palettes)
     from `web/theme/tokyo-night.json`. The `dream` banner takes its colors
     from `Role`.

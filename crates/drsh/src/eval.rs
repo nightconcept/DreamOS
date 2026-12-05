@@ -21,8 +21,8 @@
 //! - [`MAX_OUTPUT`] bytes of output per line.
 //!
 //! No integer operation can panic: each one is checked. A panic that gets
-//! through anyway (a bug) is caught in [`run`]: the line fails with one line
-//! of error, and the session state is not touched.
+//! through anyway (a bug) is caught in [`run`]: the line fails with a short
+//! error, and the session state is not touched.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
