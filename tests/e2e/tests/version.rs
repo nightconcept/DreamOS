@@ -1,17 +1,6 @@
-use std::path::PathBuf;
 use std::process::Command;
 
-fn dream_bin() -> PathBuf {
-    if let Some(path) = std::env::var_os("DREAM_BIN") {
-        return PathBuf::from(path);
-    }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..");
-    root.join("target")
-        .join("debug")
-        .join(format!("dream{}", std::env::consts::EXE_SUFFIX))
-}
+use dream_e2e::dream_bin;
 
 #[test]
 fn version_flag_prints_dream_0_1_0() {

@@ -51,8 +51,24 @@ tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
 scripts/             clean.py, release.py (Python 3.13, stdlib only)
-.claude/target/              every build and test output (gitignored)
+target/              every build and test output (gitignored)
 ```
+
+## Crates and commands (now)
+
+- `crates/dream`: the binary. Dependencies: tokio, axum (with `ws`), clap,
+  serde_json.
+  - `dream --version` prints `dream 0.1.0`.
+  - `dream up --port <n> [--no-open] [--ready-json]` serves on `127.0.0.1`.
+    `--port 0` lets the OS pick a port. `--ready-json` prints one line
+    `{"url":"http://127.0.0.1:<port>"}` once it listens. `--no-open` is
+    accepted (browser opening comes later). `--port` is required until F1-03 adds the
+    default port. If `DREAM_HOME` is set, dream creates it.
+  - `GET /` serves a minimal page titled `Dream`.
+  - `/ws/terminal` is a WebSocket that echoes each text message back.
+- `crates/drsh`: the shell library (empty so far).
+- `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`) and the tests.
+  Dependencies: tempfile, tungstenite, ureq, serde_json.
 
 ## Dream's filesystem (inside the OS)
 

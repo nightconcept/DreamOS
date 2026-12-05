@@ -19,11 +19,16 @@ term.send("mkdir notes\r")?;
 term.send("ls\r")?;
 term.expect("notes", Duration::from_secs(5))?;   // timeout prints the screen it received
 let dream = dream.restart()?;           // same DREAM_HOME: persistence tests
+let page = dream.get("/")?;             // page.status, page.body
 ```
 
 - The binary comes from `DREAM_BIN`, or `target/debug/dream[.exe]` if that is
-  not set. `just test` builds it first.
+  not set. `CARGO_TARGET_DIR` replaces `target/` when it is set.
+  `just test` builds it first.
 - Dropping a `Dream` kills the process.
+- `dream.home()` is the temp `DREAM_HOME`, `dream.url()` the base URL, and
+  `dream.pid()` the process id. Test functions can return
+  `Result<(), dream_e2e::Error>`.
 
 ## Seeing the page
 
