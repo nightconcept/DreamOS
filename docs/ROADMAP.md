@@ -250,7 +250,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - e2e tests cover the layout on boot, `/sys` being read-only, and `/tmp` being cleared on restart.
 
 ### F3-02 · SQLite journal and restart
-- status: fixing
+- status: reviewing
 - deps: F3-01
 - model: opus
 - done when:
