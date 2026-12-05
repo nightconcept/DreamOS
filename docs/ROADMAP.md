@@ -219,7 +219,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - An e2e test for each command covers its normal use.
 
 ### F2-06 · App runtime: TypeScript apps on QuickJS
-- status: implementing
+- status: reviewing
 - deps: F2-05
 - model: opus
 - note: Reuses the QuickJS sandbox work on branch app-runtime/base (reviews F2-06-pre-r1.md and F2-06-pre-r2.md list the hardening it must keep); the per-line TypeScript evaluation on that branch is removed.
