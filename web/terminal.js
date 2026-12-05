@@ -193,6 +193,8 @@ lightQuery.addEventListener("change", () => {
 // with its history and folder, also after a server restart. Reconnect on
 // close.
 const SESSION_KEY = "dream-session";
+// The close code of a socket refused because Dream has the most sessions.
+const FULL = 1013;
 
 /** The tab's saved session key, or null. Storage can be off: then none. */
 function savedSession() {
@@ -244,8 +246,14 @@ function connect() {
       // Not a control message this page knows.
     }
   };
-  ws.onclose = () => {
+  ws.onclose = (event) => {
     if (socket === ws) socket = null;
+    // 1013: Dream already has the most sessions it allows. It said so in
+    // the terminal; a reconnect would be refused again, so wait for a reload.
+    if (event.code === FULL) {
+      setStatus("Dream is full. Reload the page to try again.");
+      return;
+    }
     setStatus("Disconnected. Reconnecting…");
     setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
   };

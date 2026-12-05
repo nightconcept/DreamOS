@@ -158,6 +158,9 @@ target/              every build and test output (gitignored)
     `drsh_quickjs::Interrupt`, which stops the running app call, and the
     other messages are handled in order after the update. Each session has
     its own app engine (`drsh_quickjs::QuickJs`) with its interrupt.
+    At most 64 sessions are open at once: one more socket gets a one-line
+    refusal and is closed with code 1013, and the page waits for a reload
+    (drsh.md, "Sessions and their cost", also for what a session costs).
   - All sessions share one `Computer` (`session.rs`): Dream's filesystem
     and its store under one lock, and the list of open sessions (`ps`,
     `kill`, session ids from 1 in each run). A session takes the filesystem
@@ -204,7 +207,10 @@ target/              every build and test output (gitignored)
     only (a release build does not read the variable).
     `DREAM_FAULT=<point>:<text>` kills the process at `accept`,
     `before-commit`, `mid-commit` or `after-commit` of the first transition
-    whose input holds `<text>`.
+    whose input holds `<text>`; `wait-<point>` does it in the commit of a
+    waiting line, and `panic-in-change` or `panic-in-commit` panic as a bug
+    would. A panic never commits half a line: the computer reloads its
+    filesystem from the store and the session ends (`session.rs`, "Panics").
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
   webgl addons) on `/ws/terminal`. It draws with the WebGL renderer, and falls

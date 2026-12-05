@@ -149,8 +149,11 @@ async fn serve(
     let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
         let size = session::size_from_query(query.as_deref());
         let key = session::session_from_query(query.as_deref());
-        let host = session::DreamHost::new(computer.clone(), size, key.as_deref());
-        std::future::ready::<Response>(upgrade.on_upgrade(move |socket| session::run(socket, host)))
+        let response = match session::DreamHost::new(computer.clone(), size, key.as_deref()) {
+            Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
+            Err(session::Full) => upgrade.on_upgrade(session::refuse),
+        };
+        std::future::ready::<Response>(response)
     };
     let app = Router::new()
         .route("/ws/terminal", get(terminal))

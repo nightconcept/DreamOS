@@ -615,6 +615,35 @@ impl Terminal {
         }
     }
 
+    /// Wait for the server to close the socket, and give its close code
+    /// (`None` for a close with no code). Messages before it are kept.
+    pub fn close_code(&mut self, timeout: Duration) -> Result<Option<u16>, Error> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(self.screen_error(&format!("terminal: not closed within {timeout:?}")));
+            }
+            self.ws.get_mut().set_read_timeout(Some(deadline - now))?;
+            match self.ws.read() {
+                Ok(Message::Text(t)) => self.screen.push_str(t.as_str()),
+                Ok(Message::Binary(b)) => {
+                    self.controls.push(String::from_utf8_lossy(&b).into_owned());
+                }
+                Ok(Message::Close(frame)) => return Ok(frame.map(|f| u16::from(f.code))),
+                Ok(_) => {}
+                Err(tungstenite::Error::Io(e))
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                Err(e) => {
+                    return Err(self.screen_error(&format!("terminal: read failed before the close: {e}")));
+                }
+            }
+        }
+    }
+
     /// The binary control messages received so far, as text.
     pub fn controls(&self) -> &[String] {
         &self.controls

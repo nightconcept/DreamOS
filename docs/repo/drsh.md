@@ -443,6 +443,35 @@ the same columns is always a table. Each value has one stable, tagged JSON
 form (`Value::to_json` and `Value::from_json`) for the app boundary in F2-06.
 The table of forms is at the top of `value.rs`.
 
+## Sessions and their cost
+
+Dream allows at most 64 sessions open at once (`MAX_SESSIONS` in
+`crates/dream/src/session.rs`). One more socket gets this line, and is
+closed with code 1013 ("try again later"):
+
+```text
+Session refused: Dream already has 64 sessions open, the most it allows. Close a tab, or end a session with `kill <id>` (see `ps`), then reload this page.
+```
+
+The page then shows "Dream is full. Reload the page to try again." and does
+not reconnect on its own.
+
+What one session can hold, at most:
+
+| Part | Cost |
+|---|---|
+| Its socket and task | A few KiB while it is idle |
+| A running update | One thread of tokio's blocking pool (2 MiB stack), only while an update runs |
+| A running app call | One thread with a 256 MiB stack, reserved address space only: pages are used as the compiler needs them. QuickJS itself has a 1 MiB stack limit and a 64 MiB heap limit. One call at a time |
+| Its variables | 16 MiB (see [Session variables](#session-variables)) |
+| One line's work | 1,000,000 steps (about 16 MB of values made during the line), freed when it ends |
+| Its history | The retained history (see [History](#history)) |
+
+So 64 sessions reserve at most 64 × 256 MiB of address space for app
+stacks (plus 4 calls left running past their time limit, process-wide;
+see [Apps as built](#apps-as-built-f2-06)), and use at most about 64 ×
+(64 + 16 + 16) MiB of memory with every session at every limit at once.
+
 ## Apps
 
 An app is TypeScript in `/apps/<name>/main.ts`:

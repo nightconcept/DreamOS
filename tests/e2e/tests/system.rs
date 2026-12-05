@@ -455,3 +455,37 @@ fn describe_gives_the_type_of_its_input() -> Result<(), Error> {
     )?;
     Ok(())
 }
+
+/// What a socket gets when 64 sessions are open.
+const FULL: &str = "Session refused: Dream already has 64 sessions open, the most it allows. Close a tab, or end a session with `kill <id>` (see `ps`), then reload this page.";
+
+#[test]
+fn a_65th_session_is_refused_with_a_clear_message() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut open = Vec::new();
+    for _ in 0..64 {
+        open.push(session(&dream)?);
+    }
+    ok(&mut open[0], "ps | length", "64")?;
+    // One more: the message, then a close with 1013 ("try again later"),
+    // and no session key.
+    let mut refused = dream.terminal_sized(120, 40)?;
+    assert_eq!(refused.close_code(WAIT)?, Some(1013));
+    assert_eq!(plain(refused.screen()), format!("{FULL}\r\n"));
+    assert!(refused.controls().is_empty(), "{:?}", refused.controls());
+    // The open sessions work on.
+    ok(&mut open[63], "echo still", "still")?;
+    // Once one ends, a new session opens.
+    ok(&mut open[0], "kill 64", "")?;
+    open[63].expect("Session ended: killed by session 1.", WAIT)?;
+    let deadline = std::time::Instant::now() + WAIT;
+    let mut again = loop {
+        let mut term = dream.terminal_sized(120, 40)?;
+        if term.expect("❯", Duration::from_secs(2)).is_ok() {
+            break term;
+        }
+        assert!(std::time::Instant::now() < deadline, "no session after a kill");
+    };
+    ok(&mut again, "ps | length", "64")?;
+    Ok(())
+}

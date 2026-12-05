@@ -113,3 +113,30 @@ test("a tab that reconnects after a restart keeps its files, history and folder"
     .toBe("❯ cd notes");
   await page.screenshot({ path: join(SCREENSHOTS, "persistence-after-restart.png") });
 });
+
+test("a tab that Dream refuses because it is full says so once and waits for a reload", async ({ page }) => {
+  dream = await startDream({ home });
+  // 64 sessions, the most Dream allows, each at its first message.
+  const wsUrl = dream.url.replace(/^http/, "ws") + "/ws/terminal";
+  const sockets = await Promise.all(
+    Array.from({ length: 64 }, () => new Promise((done, fail) => {
+      const ws = new WebSocket(wsUrl);
+      ws.onmessage = () => done(ws);
+      ws.onerror = fail;
+    })),
+  );
+  try {
+    await page.goto(dream.url);
+    await page.waitForFunction(() => window.dreamTerminal !== undefined);
+    await expectScreen(page, "Session refused: Dream already has 64 sessions open");
+    await expect(page.locator("#status")).toHaveText("Dream is full. Reload the page to try again.");
+    // It does not reconnect. An absence needs a window: the page would have
+    // retried twice in 750 ms (250 ms, then 500 ms), so 1.5 s shows it.
+    await page.waitForTimeout(1_500);
+    const text = await screen(page);
+    expect(text.split("Session refused").length - 1).toBe(1);
+    await page.screenshot({ path: join(SCREENSHOTS, "persistence-full.png") });
+  } finally {
+    for (const ws of sockets) ws.close();
+  }
+});

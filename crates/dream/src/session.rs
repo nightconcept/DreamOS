@@ -253,6 +253,24 @@ fn lock_computer(dir: &Path) -> Result<File, String> {
     }
 }
 
+/// The most sessions open at once. One more is refused with
+/// [`full_message`] (see "Sessions and their cost" in `docs/repo/drsh.md`).
+pub const MAX_SESSIONS: usize = 64;
+
+/// What a socket gets when [`MAX_SESSIONS`] are open.
+fn full_message() -> String {
+    format!(
+        "Session refused: Dream already has {MAX_SESSIONS} sessions open, the most it allows. \
+         Close a tab, or end a session with `kill <id>` (see `ps`), then reload this page."
+    )
+}
+
+/// The close code of a refused socket: 1013, "try again later".
+const CLOSE_FULL: u16 = 1013;
+
+/// [`MAX_SESSIONS`] are open: a new socket is refused.
+pub struct Full;
+
 /// A new session key: 32 hex digits from the process's random hash keys.
 fn new_key() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -312,8 +330,11 @@ pub struct DreamHost {
 impl DreamHost {
     /// Open a session on `computer`, with a terminal of `size`. It goes on
     /// from the saved session `key`, if there is one and no open socket
-    /// uses it.
-    pub fn new(computer: Arc<Computer>, size: Size, key: Option<&str>) -> Self {
+    /// uses it. [`Full`] if [`MAX_SESSIONS`] are open.
+    pub fn new(computer: Arc<Computer>, size: Size, key: Option<&str>) -> Result<Self, Full> {
+        if lock(&computer.sessions).open.len() >= MAX_SESSIONS {
+            return Err(Full);
+        }
         let kill = Arc::new(Notify::new());
         // A store that cannot read the session gives a new one: the saved
         // one stays in the store.
@@ -323,6 +344,10 @@ impl DreamHost {
         });
         let (id, key, resume) = {
             let mut sessions = lock(&computer.sessions);
+            // Checked again: another socket may have opened meanwhile.
+            if sessions.open.len() >= MAX_SESSIONS {
+                return Err(Full);
+            }
             let (key, resume) = match saved {
                 Some((k, s)) if !sessions.open.values().any(|o| o.key == k) => (k, Some(s)),
                 _ => (new_key(), None),
@@ -347,7 +372,7 @@ impl DreamHost {
             Some(s) => (s.history.len(), Some(s.cwd.clone())),
             None => (0, None),
         };
-        DreamHost {
+        Ok(DreamHost {
             computer,
             id,
             kill,
@@ -360,7 +385,7 @@ impl DreamHost {
             saved_cwd,
             engine: QuickJs::new(interrupt.clone()),
             interrupt,
-        }
+        })
     }
 
     /// The first state of the session: the saved one it goes on from, or
@@ -805,6 +830,18 @@ enum Next {
     Input(Input),
     Skip,
     Closed,
+}
+
+/// Refuse a socket because [`MAX_SESSIONS`] are open: say so, and close it
+/// with code 1013 ("try again later"), so the page does not reconnect.
+pub async fn refuse(mut socket: WebSocket) {
+    let note = Role::ErrorTitle.paint(&full_message());
+    let _ = socket.send(Message::Text(format!("{note}\r\n").into())).await;
+    let close = axum::extract::ws::CloseFrame {
+        code: CLOSE_FULL,
+        reason: "Dream is full".into(),
+    };
+    let _ = socket.send(Message::Close(Some(close))).await;
 }
 
 /// Run one session until the socket closes.
