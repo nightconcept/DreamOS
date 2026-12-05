@@ -133,3 +133,34 @@ for (const scheme of ["dark", "light"]) {
     await shoot(page, `render-error-${scheme}`);
   });
 }
+
+// F2-05: a pipeline of the filters, text and math builtins. The screenshot
+// is pipeline-dark.png.
+test("a pipeline of filters renders as a table in Tokyo Night dark", async ({ page }) => {
+  dream = await startDream({ home });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openTerminal(page, dream.url);
+  await expect.poll(() => screen(page)).toContain("❯");
+  await page.keyboard.press("Control+L");
+
+  await page.keyboard.type(LANGS);
+  await page.keyboard.press("Enter");
+  await run(page, "$langs | where typed == true | sort-by year | select name year size", "│ 2 │ rust       │ 2015 │ 12.4 MB │");
+  await run(page, "$langs | get size | math sum", "15.5 MB");
+  await run(page, "$langs | get name | str upcase | to json --raw", '["RUST","TYPESCRIPT","NUSHELL","日本語"]');
+
+  const text = await screen(page);
+  expect(text).toContain(
+    [
+      "╭───┬────────────┬──────┬─────────╮",
+      "│ # │    name    │ year │  size   │",
+      "├───┼────────────┼──────┼─────────┤",
+      "│ 0 │ 日本語     │ 1990 │   512 B │",
+      "│ 1 │ typescript │ 2012 │  3.1 MB │",
+      "│ 2 │ rust       │ 2015 │ 12.4 MB │",
+      "╰───┴────────────┴──────┴─────────╯",
+    ].join("\n"),
+  );
+  expect(await colorOf(page, "typescript")).toBe(2); // strings
+  await shoot(page, "pipeline-dark");
+});

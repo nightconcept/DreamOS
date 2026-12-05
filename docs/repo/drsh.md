@@ -82,14 +82,18 @@ Details of the grammar as built (F2-02):
 - A column path reads a record field (`.name`), a list item or a table row
   (`.0`), or a column of a table or of a list of records (`.name`).
 - `echo` with no argument gives nothing, with one gives that value, and with
-  more gives their texts joined by spaces (`echo hello dream`).
+  more gives the list of their values, as in Nushell: `echo a b` is
+  `[a, b]`. Quote text with spaces: `echo "hello dream"`.
 - `sleep <duration>` gives nothing. drsh waits after the line has run, then
   prints its output. Ctrl-C stops the wait, and the line changes nothing.
   Its file changes commit when the wait ends (see
   [Concurrency](#concurrency)).
 - A value at the end of a line renders as described in
-  [Rendering](#rendering). `echo` with more than one argument joins the
-  compact text of each value, like `[1, 2]`.
+  [Rendering](#rendering). `to text` gives the compact text of each item
+  of a list, one to a line, like `[1, 2]`.
+- `each` on a list or a table runs the block for each row. On any other
+  value (a record, a string) it runs the block once and gives its value,
+  as in Nushell. On nothing it gives nothing.
 
 ### Limits
 
@@ -254,6 +258,68 @@ below it). A waiting line keeps the sequence it ran at and the
 paths it used. At the end of the wait, one `BEGIN IMMEDIATE` transaction
 reads the journal rows after that sequence, and if none changed a used
 path, makes the changes and adds its own row. Else it rolls back.
+
+### Filters, Text, Formats and Math (F2-05)
+
+These builtins follow Nushell (decision 0006). `help <cmd>` gives the
+usage of each. A command that reads rows takes a list or a table; a table's
+rows are records.
+
+| Command | Gives |
+|---|---|
+| `select <column>...`, `reject <column>...` | The record or table with only (or without) those columns. `select` gives them in the order named. A column no row has is an error; with `select`, a row that lacks a column other rows have gets nothing in it |
+| `get <path>` | The value at a cell path: `get items`, `get 0`, `get items.0.name`. A name of a table gives that column as a list |
+| `sort-by [--reverse] [column]...` | The rows sorted by those columns (with none, by the values). Stable. Values of different kinds sort by kind: bools, numbers, filesizes, durations, datetimes, strings, then the rest |
+| `first [n]`, `last [n]` | With no count, the row itself (an empty input is an error); with a count, a list of at most `n` rows |
+| `skip [n]` | The rows after the first `n` (1 with no count) |
+| `length` | The number of rows (nothing has 0) |
+| `reverse`, `uniq` | The rows in reverse order; each row once, in first-seen order |
+| `group-by [column]` | A record: for each value of the column (by its text, in first-seen order), the table of its rows. With no column, by the values |
+| `flatten` | One level: lists and tables in a list are spliced in. In a record or a row, a record field's fields are lifted (`a_b` if the name is taken), and a list field gives one row per item (every pair, for two list fields) |
+| `columns` | The column names of a record or a table (for a list of records, every name, in first-seen order) |
+| `insert <column> <value \| block>`, `update <column> <value \| block>` | The record or table with the column added (an error if it exists) or changed (an error if it does not). The block gets the row as its parameter; its input is the row for `insert`, and the old value for `update` (Nushell's `$in`) |
+| `lines` | The lines of the text. A last line break does not start an empty line |
+| `split row <sep>`, `split chars`, `split words` | A list of the parts. Words are runs of letters, digits and `'` |
+| `str upcase`, `str downcase`, `str trim` | The changed text |
+| `str contains [--ignore-case] <s>`, `str starts-with <s>`, `str ends-with <s>` | A bool |
+| `str replace [--all] <find> <replace>` | The text with the first match (each, with `--all`) replaced. The text to find is plain, not a pattern |
+| `str length` | The length in bytes, as in Nushell (`"é"` is 2) |
+| `grep [--ignore-case] <text>` | The lines of a string, or the rows of a list or a table, that contain the text (a row of a table if any cell does). Plain text, as `grep -F` |
+| `wrap <column>` | A record `{column: value}`, or for a list, a table with that one column |
+| `to json [--raw]` | JSON text: pretty with two spaces (as Nushell), or one compact line with `--raw` |
+| `from json`, `from toml` | The value of the text (`open` reads the same way) |
+| `to toml` | TOML text of a record |
+| `to text` | A string as it is; a list or table, one line per item; a record, one `key: value` line per field |
+| `table` | The text that the value draws as at the end of a line |
+| `math sum`, `math avg` | The sum or the average of numbers, filesizes or durations. The sum of an empty list is 0 |
+| `math min`, `math max` | The smallest or largest of numbers, filesizes, durations, strings or datetimes of one kind |
+
+`str` and `split` commands take a string, or a list of strings (each one).
+
+**Formats.** JSON and TOML keep nothing, bools, ints, floats, strings,
+lists and records (a table is a list of records) exactly, so
+`($v | to json | from json) == $v`. As in Nushell, three kinds are lossy:
+a filesize is written as its bytes and a duration as its nanoseconds (both
+read back as ints), and a datetime as its RFC 3339 text (read back as a
+string). A float that is Infinity or NaN has no JSON or TOML form, and TOML
+has no form for nothing; each is an error (`drsh::shell::cannot_save`).
+A JSON integer past the int range reads as a float.
+
+**Math.** Every int, filesize and duration sum is checked: an overflow is
+`drsh::shell::overflow`. A float sum that would be Infinity is the same
+error, and a float input that is already Infinity or NaN is
+`drsh::shell::bad_argument`, so no math result is ever Infinity or NaN.
+The average divides like `/`: ints that divide evenly give an int.
+
+**Limits.** Each of these builtins charges the line's work for what it
+copies or makes, before it makes it: one step per row and per 16 bytes of
+text. So a `split chars` of a huge string, a `flatten` that would make
+millions of rows, or a `str replace --all` that would grow the text past
+the limit fails with `too_much_work`, and nothing is made. `flatten` lifts
+one level and nothing recurses into a value. The text that `to json`,
+`to toml` and `to text` make is bounded too, before it is made: TOML
+repeats a nested table's whole path in its header, so the bound counts
+that.
 
 ### System (F2-04)
 

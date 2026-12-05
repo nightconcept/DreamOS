@@ -626,11 +626,22 @@ impl Eval<'_> {
                     value.clone()
                 }
                 (None, Some(block)) => {
+                    // The row and the block's input are copies: charge
+                    // for them before they are made.
+                    for (k, v) in &fields {
+                        self.charge_bytes(k.len() as u64)?;
+                        self.charge_copy(v)?;
+                    }
                     let row = Value::Record(fields.clone());
-                    self.charge_copy(&row)?;
                     let input = match at {
-                        Some(at) => fields[at].1.clone(),
-                        None => row.clone(),
+                        Some(at) => {
+                            self.charge_copy(&fields[at].1)?;
+                            fields[at].1.clone()
+                        }
+                        None => {
+                            self.charge_copy(&row)?;
+                            row.clone()
+                        }
                     };
                     self.run_block(block, row, input)?
                 }

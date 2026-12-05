@@ -1,4 +1,5 @@
-//! Plain JSON and TOML text to and from `Value`s, for `open` and `save`.
+//! Plain JSON and TOML text to and from `Value`s, for `open`, `save`, and
+//! `to`/`from` json and toml.
 //!
 //! This is the everyday form of the data (`{"name": "ada", "age": 36}`), not
 //! the tagged JSON form of `value.rs`, which is for the app boundary.

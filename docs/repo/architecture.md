@@ -198,9 +198,15 @@ target/              every build and test output (gitignored)
     name, family, description, usage, flags and an example, which `help`
     shows. `parser.rs` turns a call to any of them into `Call::Builtin`
     (`echo`, `sleep`, `where` and `each` keep their own calls).
-    `commands.rs` runs the Files and System builtins, `path.rs` resolves
-    Dream paths (`.`, `..`, `~`, relative), and `convert.rs` reads and
-    writes plain JSON and TOML.
+    `commands.rs` runs the Files and System builtins and sends every call
+    to its code, `path.rs` resolves Dream paths (`.`, `..`, `~`,
+    relative), and `convert.rs` reads and writes plain JSON and TOML.
+  - **Filters, Text, Formats and Math** (F2-05): `filters.rs` runs the
+    Filters builtins (`select` … `update`; `where` and `each` stay in
+    `eval.rs`), and `text.rs` runs Text (`lines`, `split`, `str`, `grep`,
+    `wrap`; `echo` stays in `eval.rs`), Formats (`to`/`from` json and
+    toml, `to text`, `table`) and Math. See "Filters, Text, Formats and
+    Math" in [drsh.md](drsh.md).
   - `build.rs` generates `drsh::theme` (the `Role` enum and both palettes)
     from `web/theme/tokyo-night.json`. The `dream` banner takes its colors
     from `Role`.

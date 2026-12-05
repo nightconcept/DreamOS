@@ -268,7 +268,7 @@ impl Eval<'_> {
         let made = match c.name {
             "to json" => convert::to_json(&input, !c.has("raw"), TEXT_CAP),
             "to toml" => convert::to_toml(&input, TEXT_CAP),
-            "to text" => return self.to_text(input).map(Value::String),
+            "to text" => return self.text_of(c, input).map(Value::String),
             _ => return self.draw(&input).map(Value::String),
         };
         let text = made.map_err(|e| match e {
@@ -278,7 +278,7 @@ impl Eval<'_> {
                 format!(
                     "cannot give {} as {}: {why}",
                     input.type_name(),
-                    &c.name[3..].to_uppercase()
+                    c.name[3..].to_uppercase()
                 ),
             )
             .label(format!("the input is {}", input.type_name()))
@@ -291,7 +291,7 @@ impl Eval<'_> {
     /// `to text`: a string as it is; a list or a table, one line for each
     /// item; a record, a `key: value` line for each field; other values as
     /// their compact text.
-    fn to_text(&mut self, input: Value) -> Result<String, Error> {
+    fn text_of(&mut self, c: &Args<'_>, input: Value) -> Result<String, Error> {
         let mut out = String::new();
         let add = |e: &mut Self, out: &mut String, text: &str| {
             e.charge_bytes(text.len() as u64)?;
@@ -315,7 +315,7 @@ impl Eval<'_> {
                 }
             }
             rows @ (Value::List(_) | Value::Table { .. }) => {
-                for (i, row) in rows.into_rows().unwrap_or_default().iter().enumerate() {
+                for (i, row) in self.rows(c.name, c.at, rows)?.iter().enumerate() {
                     if i > 0 {
                         add(self, &mut out, "\n")?;
                     }
