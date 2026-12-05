@@ -6,3 +6,8 @@ members = ["crates/dream", "crates/drsh", "crates/drsh-quickjs", "tests/e2e"]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+# QuickJS's C code, optimized in dev builds too, so an app's time limit
+# means the same in `just test` as in a release.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3

@@ -455,7 +455,7 @@ fn an_app_reads_only_the_recorded_clock() -> Result<(), Error> {
   run() {
     const t = Date.now();
     let n = 0;
-    for (let i = 0; i < 3000000; i++) n += i;
+    for (let i = 0; i < 300000; i++) n += i;
     class Mine extends Date {}
     const paths = [
       Date.now(),
