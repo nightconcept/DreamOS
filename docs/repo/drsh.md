@@ -83,6 +83,8 @@ Details of the grammar as built (F2-02):
   more gives their texts joined by spaces (`echo hello dream`).
 - `sleep <duration>` gives nothing. drsh waits after the line has run, then
   prints its output. Ctrl-C stops the wait, and the line changes nothing.
+  Its file changes commit when the wait ends (see
+  [Concurrency](#concurrency)).
 - A value at the end of a line renders as described in
   [Rendering](#rendering). `echo` with more than one argument joins the
   compact text of each value, like `[1, 2]`.
@@ -155,8 +157,8 @@ never the host's filesystem, and there is no mapping to host paths at all.
 | `cd [path]` | Nothing. With no path, `~`. The prompt and the title follow |
 | `pwd` | The current folder, a string |
 | `mkdir <path>...` | Nothing. Missing parent folders are made too |
-| `touch <path>...` | Nothing. An empty file, or a file or folder marked as changed now |
-| `cp [--recursive] <from> <to>`, `mv <from> <to>` | Nothing. If `<to>` is a folder, the entry goes into it. A file replaces a file |
+| `touch <path>...` | Nothing. An empty file, or a file or folder marked as changed now (only its `modified` time changes) |
+| `cp [--recursive] <from> <to>`, `mv <from> <to>` | Nothing. If `<to>` is a folder, the entry goes into it. A file replaces a file. The same path for both (`mv a.txt .`) is an error, as is a folder into itself |
 | `rm [--recursive] <path>...` | Nothing. A folder needs `--recursive`. `/` and `/home` stay |
 | `open <path>` | `.json` and `.toml` as values (a JSON object or a TOML table is a record), other files as a string |
 | `<value> \| save [--force] <path>` | Nothing. A string as it is; another value as JSON (`.json`) or TOML (`.toml`, a record only); else an error. An existing file needs `--force` |
@@ -169,17 +171,16 @@ never the host's filesystem, and there is no mapping to host paths at all.
   `/home`. A path with `\`, a control character, a drive (`C:`) or a URL
   scheme (`file://`) fails with `drsh::shell::bad_path`.
 - **Text only.** A file holds UTF-8 text.
-- **A line's changes are one unit.** A line that fails changes no file. A
-  line that waits (`sleep`) applies its changes when it ends, and none if
-  Ctrl-C stops it. Each session holds the filesystem for a whole line, so
-  the lines of two sessions never mix.
+- **A line's changes are one unit.** A line that fails changes no file. See
+  [Concurrency](#concurrency) for lines that wait.
 - **Interim store.** For now the filesystem is in memory, shared by all
   sessions of the computer. It starts with an empty `/home` and is lost
   when dream stops. F3-01 adds the full layout and F3-02 replaces this
   store with the SQLite journal.
 - **Errors** name the path as typed: `drsh::shell::not_found`,
   `not_a_folder`, `is_a_folder`, `already_exists`, `protected`,
-  `filesystem_limit`, `cannot_parse` and `cannot_save`.
+  `filesystem_limit`, `cannot_parse` and `cannot_save`. A waiting line that
+  cannot commit fails with `files_changed`.
 
 Limits (each fails with a clear error and changes nothing):
 
@@ -192,9 +193,53 @@ Limits (each fails with a clear error and changes nothing):
 | A name | 255 bytes |
 | A path | 4,096 bytes |
 
+The depth and path limits hold for the absolute path, so also below a deep
+current folder, and for every path below a folder that `mv` or `cp` puts
+somewhere. Every change checks every limit, also when a waiting line
+commits.
+
 What a builtin reads, copies or lists counts as the line's work (one step
-per 16 bytes, and one per entry), so `cat`, `open`, `cp`, `find` and `du`
-stay inside the per-line work limit.
+per 16 bytes, and one per entry), so `cat`, `open`, `cp` and `find` stay
+inside the per-line work limit. `du` reads only sizes, so it is charged per
+entry. `touch` and `mv` copy nothing.
+
+#### Concurrency
+
+All sessions share one filesystem. Each line's changes are one unit, and
+the units commit in one global order (PRD §5), numbered by a commit
+sequence. Nothing is ever written back from a stale copy.
+
+- **A line that does not wait** runs and commits while its session holds
+  the filesystem. No other line runs in between.
+- **A line that waits** (`sleep`) ran against the filesystem as it was at
+  one commit, but it commits only when its wait ends. Until then its
+  changes are set aside, and other sessions do not see them. When the wait
+  ends, Dream checks every path that the line read or changed. If another
+  session committed a change to one of them since (to the path, to a folder
+  above it, or, for a folder the line listed, copied or changed, to an
+  entry below it), the line saves nothing and fails:
+
+  ```text
+  Error: drsh::shell::files_changed
+    × files changed by another session while this line waited; nothing was saved — run it again
+  ```
+
+  Otherwise its changes are made again, with every limit check, and commit
+  as one unit. If a limit fails now (another session filled the
+  filesystem meanwhile), the line saves nothing and fails with
+  `filesystem_limit`.
+- **A waiting line that is stopped** saves nothing: Ctrl-C, `kill` of its
+  session, or a closed tab.
+- A line that only marks a folder as changed (`touch`) does not conflict
+  with a change to a file in it.
+
+F3-02 keeps this rule with SQLite. A line that does not wait is one
+`BEGIN IMMEDIATE` transaction (SQLite has one writer, so commits keep one
+order). Each commit adds a journal row with the next sequence number and
+the paths it changed. A waiting line keeps the sequence it ran at and the
+paths it used. At the end of the wait, one `BEGIN IMMEDIATE` transaction
+reads the journal rows after that sequence, and if none changed a used
+path, makes the changes and adds its own row. Else it rolls back.
 
 ### System (F2-04)
 
@@ -204,7 +249,7 @@ stay inside the per-line work limit.
 | `history` | A table with one `command` column: this session's lines, this one last |
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
-| `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` Your own session is an error |
+| `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
 | `which <command>...` | A table: `command`, `type` (`builtin`; apps come later) |
 | `date now` | The datetime now, from `sys.clock.now()` |
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
@@ -267,8 +312,10 @@ access in the MVP. A later design offers them to apps through the sandbox.
 | `sys.history()` | Session history (for now, drsh keeps it in the session) |
 | `sys.term.size()` | Terminal columns and rows, for rendering |
 
-Every primitive is synchronous. The line's changes commit to the journal
-together when the line finishes. A line that fails commits nothing.
+Every primitive is synchronous. The line's changes commit together when the
+line finishes. A line that fails commits nothing. A line that waits commits
+at the end of its wait, if nothing it used changed (see
+[Concurrency](#concurrency)).
 
 ## Session start and prompt
 

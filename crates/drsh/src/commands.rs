@@ -844,6 +844,15 @@ impl Eval<'_> {
         let arg = &c.args[0];
         let id = match self.expr(arg)? {
             Value::Int(n) if n >= 0 => n.unsigned_abs(),
+            Value::Int(n) => {
+                return Err(Error::new(
+                    name::BAD_ARGUMENT,
+                    format!("`{n}` is not a process id: a process id is a positive int"),
+                )
+                .label("not a process id")
+                .help("run `ps` to see the processes")
+                .at(arg.span));
+            }
             other => {
                 return Err(Error::new(
                     name::TYPE_MISMATCH,

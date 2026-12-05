@@ -265,6 +265,12 @@ fn kill_ends_another_session_but_not_your_own() -> Result<(), Error> {
         "drsh::shell::type_mismatch",
         "`kill` needs a process id, like `kill 2`, not string",
     )?;
+    fails(
+        &mut one,
+        "kill -1",
+        "drsh::shell::bad_argument",
+        "`-1` is not a process id: a process id is a positive int",
+    )?;
     Ok(())
 }
 

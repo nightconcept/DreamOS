@@ -138,8 +138,9 @@ target/              every build and test output (gitignored)
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
   - All sessions share one `Computer` (`session.rs`): Dream's filesystem
     and the list of open sessions (`ps`, `kill`, session ids from 1). A
-    session holds the filesystem lock for each whole update, so the lines
-    of two sessions never mix. `kill` wakes the other session, which prints
+    session holds the filesystem lock for each whole update. A line that
+    waits commits at the end of its wait, only if no other commit changed
+    a path it used (drsh.md, "Concurrency"). `kill` wakes the other session, which prints
     `Session ended: killed by session <id>.` and closes its socket.
   - `fs.rs` is Dream's own filesystem (`sys.fs`): an in-memory tree, never
     the host's files, with no mapping to host paths. It starts with an empty
