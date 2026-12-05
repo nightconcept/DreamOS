@@ -13,11 +13,12 @@
 //! # }
 //! ```
 
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -84,44 +85,115 @@ pub fn dream_bin() -> PathBuf {
         .join(format!("dream{}", std::env::consts::EXE_SUFFIX))
 }
 
-/// A running `dream up` process with its own temp `DREAM_HOME`.
+/// How to start `dream`: its arguments and environment. Make one with
+/// [`Dream::launch`], then call [`Launch::start`].
+///
+/// `--no-open --ready-json` are always appended. `DREAM_HOME` is a fresh
+/// temp dir unless the test overrides or removes it.
+pub struct Launch {
+    temp: TempDir,
+    args: Vec<OsString>,
+    env: Vec<(OsString, Option<OsString>)>,
+}
+
+impl Launch {
+    /// The temp dir this launch owns. It lives as long as the `Dream`. Use it
+    /// for fake `HOME` or `APPDATA` dirs.
+    pub fn temp_path(&self) -> &Path {
+        self.temp.path()
+    }
+
+    /// Replace the default arguments (`up --port 0`).
+    pub fn args<S: AsRef<OsStr>>(mut self, args: impl IntoIterator<Item = S>) -> Self {
+        self.args = args.into_iter().map(|a| a.as_ref().to_owned()).collect();
+        self
+    }
+
+    /// Set an environment variable for the process.
+    pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
+        self.env
+            .push((key.as_ref().to_owned(), Some(value.as_ref().to_owned())));
+        self
+    }
+
+    /// Remove an environment variable (for example `DREAM_HOME`).
+    pub fn env_remove(mut self, key: impl AsRef<OsStr>) -> Self {
+        self.env.push((key.as_ref().to_owned(), None));
+        self
+    }
+
+    /// Start the process and wait for its ready line.
+    pub fn start(self) -> Result<Dream, Error> {
+        Dream::spawn(self)
+    }
+}
+
+/// A running `dream` process with its own temp `DREAM_HOME`.
 ///
 /// Dropping it kills the process and removes the temp home.
 pub struct Dream {
     child: Child,
     url: String,
     home: PathBuf,
+    stdout: String,
+    lines: mpsc::Receiver<String>,
     // Kept so the temp dir lives as long as the process (and across restarts).
     // `None` only while `restart` moves it to the next `Dream`.
-    temp: Option<TempDir>,
+    launch: Option<Launch>,
 }
 
 impl Dream {
     /// Start `dream up --port 0 --no-open --ready-json` with a fresh temp
     /// `DREAM_HOME`, and wait for its ready line.
     pub fn start() -> Result<Dream, Error> {
-        let temp = tempfile::Builder::new().prefix("dream-e2e-").tempdir()?;
-        // A path that does not exist yet: dream creates its home.
-        let home = temp.path().join("home");
-        Dream::spawn(temp, home)
+        Dream::launch()?.start()
     }
 
-    /// Stop this process and start a new one on the same `DREAM_HOME`.
+    /// Prepare a launch with a fresh temp dir, to change its arguments or
+    /// environment before [`Launch::start`].
+    pub fn launch() -> Result<Launch, Error> {
+        let temp = tempfile::Builder::new().prefix("dream-e2e-").tempdir()?;
+        Ok(Launch {
+            temp,
+            args: ["up", "--port", "0"].map(OsString::from).to_vec(),
+            env: Vec::new(),
+        })
+    }
+
+    /// Stop this process and start a new one with the same arguments and
+    /// the same `DREAM_HOME`.
     pub fn restart(mut self) -> Result<Dream, Error> {
         self.kill();
-        let temp = self
-            .temp
+        let launch = self
+            .launch
             .take()
-            .ok_or_else(|| Error::new("restart: temp home already moved"))?;
-        let home = self.home.clone();
-        Dream::spawn(temp, home)
+            .ok_or_else(|| Error::new("restart: launch already moved"))?;
+        Dream::spawn(launch)
     }
 
-    fn spawn(temp: TempDir, home: PathBuf) -> Result<Dream, Error> {
+    fn spawn(launch: Launch) -> Result<Dream, Error> {
         let bin = dream_bin();
-        let mut child = Command::new(&bin)
-            .args(["up", "--port", "0", "--no-open", "--ready-json"])
-            .env("DREAM_HOME", &home)
+        // A path that does not exist yet: dream creates its home.
+        let mut home = launch.temp.path().join("home");
+        let mut command = Command::new(&bin);
+        command
+            .args(&launch.args)
+            .args(["--no-open", "--ready-json"])
+            .env("DREAM_HOME", &home);
+        for (key, value) in &launch.env {
+            match value {
+                Some(value) => {
+                    command.env(key, value);
+                }
+                None => {
+                    command.env_remove(key);
+                }
+            }
+            if key == "DREAM_HOME" {
+                home = value.as_ref().map(PathBuf::from).unwrap_or_default();
+            }
+        }
+        let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -137,15 +209,20 @@ impl Dream {
         if let Some(pipe) = child.stderr.take() {
             drain(pipe, Arc::clone(&stderr));
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, lines) = mpsc::channel();
         if let Some(pipe) = child.stdout.take() {
+            // Read every line, so a full pipe never blocks dream.
             thread::spawn(move || {
-                let mut reader = BufReader::new(pipe);
-                let mut line = String::new();
-                let first = reader.read_line(&mut line).map(|_| line);
-                let _ = tx.send(first);
-                // Keep reading so a full pipe never blocks dream.
-                let _ = io::copy(&mut reader, &mut io::sink());
+                for line in BufReader::new(pipe).lines() {
+                    match line {
+                        Ok(line) => {
+                            if tx.send(line).is_err() {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
             });
         }
 
@@ -153,28 +230,33 @@ impl Dream {
             child,
             url: String::new(),
             home,
-            temp: Some(temp),
+            stdout: String::new(),
+            lines,
+            launch: Some(launch),
         };
-        let line = match rx.recv_timeout(START_TIMEOUT) {
-            Ok(Ok(line)) => line,
-            Ok(Err(e)) => {
-                return Err(dream.start_error(&format!("reading stdout failed: {e}"), &stderr));
-            }
-            Err(_) => {
-                return Err(
-                    dream.start_error(&format!("no ready line within {START_TIMEOUT:?}"), &stderr)
-                );
-            }
-        };
-        let url = serde_json::from_str::<serde_json::Value>(&line)
-            .ok()
-            .and_then(|v| v.get("url")?.as_str().map(str::to_owned));
-        match url {
-            Some(url) => {
+        // The ready line is the first stdout line that is JSON with a `url`.
+        let deadline = Instant::now() + START_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line = match dream.lines.recv_timeout(left) {
+                Ok(line) => line,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let what = format!("no ready line within {START_TIMEOUT:?}");
+                    return Err(dream.start_error(&what, &stderr));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(dream.start_error("stdout closed before the ready line", &stderr));
+                }
+            };
+            dream.stdout.push_str(&line);
+            dream.stdout.push('\n');
+            let url = serde_json::from_str::<serde_json::Value>(&line)
+                .ok()
+                .and_then(|v| v.get("url")?.as_str().map(str::to_owned));
+            if let Some(url) = url {
                 dream.url = url;
-                Ok(dream)
+                return Ok(dream);
             }
-            None => Err(dream.start_error(&format!("bad ready line {line:?}"), &stderr)),
         }
     }
 
@@ -182,7 +264,8 @@ impl Dream {
         self.kill();
         let stderr = stderr.lock().map(|s| s.clone()).unwrap_or_default();
         Error::new(format!(
-            "dream up: {what}\n--- stderr ---\n{stderr}--- end stderr ---"
+            "dream up: {what}\n--- stdout ---\n{}--- stderr ---\n{stderr}--- end stderr ---",
+            self.stdout
         ))
     }
 
@@ -190,6 +273,66 @@ impl Dream {
         // Both fail only if the process is already gone, which is the goal.
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+
+    /// All stdout lines received so far, each ending in a newline.
+    pub fn stdout(&self) -> &str {
+        &self.stdout
+    }
+
+    /// Wait until `text` appears in stdout. On timeout, the error shows all
+    /// stdout received so far.
+    pub fn expect_stdout(&mut self, text: &str, timeout: Duration) -> Result<(), Error> {
+        let deadline = Instant::now() + timeout;
+        while !self.stdout.contains(text) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    self.stdout.push_str(&line);
+                    self.stdout.push('\n');
+                }
+                Err(e) => {
+                    let why = match e {
+                        mpsc::RecvTimeoutError::Timeout => format!("within {timeout:?}"),
+                        mpsc::RecvTimeoutError::Disconnected => "before stdout closed".into(),
+                    };
+                    return Err(Error::new(format!(
+                        "stdout: did not see {text:?} {why}\n--- stdout ---\n{}--- end stdout ---",
+                        self.stdout
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Send SIGINT, as Ctrl-C in a terminal does.
+    #[cfg(unix)]
+    pub fn interrupt(&self) -> Result<(), Error> {
+        let pid = libc::pid_t::try_from(self.child.id())
+            .map_err(|e| Error::new(format!("pid does not fit pid_t: {e}")))?;
+        // SAFETY: kill(2) takes plain integers and has no memory effects.
+        if unsafe { libc::kill(pid, libc::SIGINT) } != 0 {
+            return Err(Error::new(format!(
+                "kill -INT {pid} failed: {}",
+                io::Error::last_os_error()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Wait for the process to exit, and return its status.
+    pub fn wait_exit(&mut self, timeout: Duration) -> Result<ExitStatus, Error> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(status) = self.child.try_wait()? {
+                return Ok(status);
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::new(format!("dream did not exit within {timeout:?}")));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// The base URL from the ready line, like `http://127.0.0.1:54321`.
@@ -214,13 +357,18 @@ impl Dream {
 
     /// Open the terminal WebSocket (`/ws/terminal`).
     pub fn terminal(&self) -> Result<Terminal, Error> {
+        self.socket("/ws/terminal")
+    }
+
+    /// Open any WebSocket path (like `/__dream/reload`) on this process.
+    pub fn socket(&self, path: &str) -> Result<Terminal, Error> {
         let addr = self
             .url
             .strip_prefix("http://")
             .ok_or_else(|| Error::new(format!("url is not http: {}", self.url)))?;
         let stream = TcpStream::connect(addr)?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let ws_url = format!("ws://{addr}/ws/terminal");
+        let ws_url = format!("ws://{addr}{path}");
         let (ws, _) = tungstenite::client(ws_url.as_str(), stream)
             .map_err(|e| Error::new(format!("websocket handshake with {ws_url} failed: {e}")))?;
         Ok(Terminal {

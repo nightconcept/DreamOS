@@ -20,12 +20,22 @@ term.send("ls\r")?;
 term.expect("notes", Duration::from_secs(5))?;   // timeout prints the screen it received
 let dream = dream.restart()?;           // same DREAM_HOME: persistence tests
 let page = dream.get("/")?;             // page.status, page.body
+let mut dream = Dream::launch()?          // custom args and env
+    .args(["up", "--port", "0", "--dev"])
+    .env("HOME", "/some/dir")
+    .start()?;
+dream.expect_stdout("Data:", Duration::from_secs(5))?;  // dream.stdout(): all stdout so far
+let reload = dream.socket("/__dream/reload")?;           // any WebSocket path
+dream.interrupt()?;                                      // SIGINT (unix only)
+let status = dream.wait_exit(Duration::from_secs(5))?;
 ```
 
 - The binary comes from `DREAM_BIN`, or `target/debug/dream[.exe]` if that is
   not set. `CARGO_TARGET_DIR` replaces `target/` when it is set.
   `just test` builds it first.
 - Dropping a `Dream` kills the process.
+- `Dream::start()` waits for the first stdout line that is JSON with a
+  `url`. Other lines (the banner) are kept in `dream.stdout()`.
 - `dream.home()` is the temp `DREAM_HOME`, `dream.url()` the base URL, and
   `dream.pid()` the process id. Test functions can return
   `Result<(), dream_e2e::Error>`.

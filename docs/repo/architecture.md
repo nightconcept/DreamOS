@@ -46,7 +46,7 @@ PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
 ```text
 crates/dream/        binary
 crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
-web/                 index.html, terminal.js, style.css, vendor/xterm/, fonts/JetBrainsMono/
+web/                 index.html (served at /), terminal.js, style.css, vendor/xterm/, fonts/JetBrainsMono/
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
@@ -57,14 +57,27 @@ target/              every build and test output (gitignored)
 ## Crates and commands (now)
 
 - `crates/dream`: the binary. Dependencies: tokio, axum (with `ws`), clap,
-  serde_json.
+  serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
+  (browser).
   - `dream --version` prints `dream 0.1.0`.
-  - `dream up --port <n> [--no-open] [--ready-json]` serves on `127.0.0.1`.
-    `--port 0` lets the OS pick a port. `--ready-json` prints one line
-    `{"url":"http://127.0.0.1:<port>"}` once it listens. `--no-open` is
-    accepted (browser opening comes later). `--port` is required until F1-03 adds the
-    default port. If `DREAM_HOME` is set, dream creates it.
-  - `GET /` serves a minimal page titled `Dream`.
+  - `dream` with no command is `dream up`, and takes the same flags.
+  - `dream up [--port <n>] [--no-open] [--ready-json] [--dev]` serves on
+    `127.0.0.1:7777`. If the port is taken, it uses the next free port.
+    `--port 0` lets the OS pick a port. It prints a vite-style banner
+    (`DREAM v0.1.0  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
+    `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
+    `NO_COLOR` turns them off. It opens the default browser unless
+    `--no-open` is set.
+  - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
+    the banner. The e2e harness takes the first stdout line that is this JSON.
+  - It creates `DREAM_HOME` with `config.toml` (commented defaults, kept if it
+    exists) and `computers/default/`.
+  - Ctrl-C (and Ctrl-Break on Windows) shuts down cleanly with exit code 0.
+  - Without `--dev`, `GET /<path>` serves the `web/` files embedded in the
+    binary (`/` is `index.html`). With `--dev`, it reads them from the source
+    tree the binary was built from, adds a reload script to HTML pages, and
+    sends `reload` on the WebSocket `/__dream/reload` when a file in `web/`
+    changes.
   - `/ws/terminal` is a WebSocket that echoes each text message back.
 - `crates/drsh`: the shell library (empty so far).
 - `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`) and the tests.
