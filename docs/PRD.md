@@ -1,6 +1,6 @@
 # Dream OS — Product Requirements Document
 
-**Version:** 0.2.0. Architecture baseline, plus the v0.1.0 MVP scope (§23).
+**Revision:** 2 (2026-12-04). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
 **First distribution:** Apollo
 **Status:** Implementation specification. The MVP is in progress; see `ROADMAP.md`.
 **Primary deployment:** a native `dream` binary that serves a browser UI on localhost (MVP). Docker follows (§16).
@@ -363,7 +363,7 @@ Open implementation choices: exact QuickJS WASM integration and ABI; schema/seri
 
 Dream succeeds when a human or unfamiliar AI can operate and evolve a running computer using documented primitives, recover its last committed logical state after a crash, reproduce a failure outside the machine and safely install a repair. Apollo demonstrates the usefulness of this architecture as a personal computing environment, while Base proves that the platform is independent of any particular desktop, AI or distribution.
 
-## 23. v0.1.0 MVP scope (added in 0.2.0)
+## 23. v0.1.0 MVP scope (added in revision 2)
 
 The MVP is UX first. It proves that the system can be used and built by agents before the full architecture lands. Its scope:
 
@@ -386,7 +386,7 @@ The MVP is UX first. It proves that the system can be used and built by agents b
 
 **Development.** AI agents build the MVP from `ROADMAP.md` in an implement, review, fix loop (`docs/repo/loop.md`). The work happens on `dev/0.1.0`, which merges into `main` with one merge commit at release.
 
-### Changes in 0.2.0
+### Changes in revision 2
 
 - Added drsh: Nushell syntax over TypeScript, with a sealed stdlib (§12).
 - Added Dream's own filesystem layout (§12).
