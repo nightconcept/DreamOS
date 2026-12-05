@@ -1,0 +1,49 @@
+# DreamOS
+
+Dream is a computer inside your computer: a small, functional operating system that runs as one binary and opens
+in your browser.
+
+You run `dream`, and a terminal opens on localhost. It holds a shell in the style of Nushell, its own filesystem,
+and tools that you (or an AI agent) write inside Dream itself. Everything you do is saved, so Dream picks up where
+you left off. Apollo is the first distribution, the creator's own build of the environment.
+
+## Status
+
+Early. v0.1.0, the MVP, is in progress on `dev/0.1.0`: the web terminal, the shell, persistence, an interface for
+agents, and userland tools written in TypeScript. AI agents build Dream from [ROADMAP.md](ROADMAP.md).
+
+## Why
+
+Most operating systems treat building software as something that happens outside them. Dream makes it an ordinary
+thing you do inside the running system: you write a tool, it runs at once, and its state survives a crash. Humans
+and AI agents use the same interfaces. Dream keeps working when no AI is connected. The long-term design (functional
+actors, a replaceable WASM microkernel, replay of any failure) is in [docs/PRD.md](docs/PRD.md).
+
+## Quick start
+
+1. Install the toolchain: `mise install`
+2. Build and run: `just build`, then `target/debug/dream`
+3. Your browser opens at `http://localhost:7777`. Type `help`.
+4. For live reload while you work on Dream: `just dev`
+5. To let an AI agent drive Dream, connect it to `dream mcp`.
+
+## Requirements
+
+* macOS, Linux or Windows 10/11, on x86-64 or arm64.
+* [mise](https://mise.jdx.dev), which installs the pinned Rust (1.100.1), just, Python and Node.
+* A current browser.
+
+Dream keeps its data in `~/.config/dream/` (`%APPDATA%\dream\` on Windows). Set `DREAM_HOME` to change it.
+
+## Credits
+
+- [Nushell](https://www.nushell.sh) (MIT): the inspiration for Dream's shell and its structured pipelines.
+- [xterm.js](https://xtermjs.org) (MIT): the terminal in the browser, in `web/vendor/xterm`.
+- [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1): the terminal font, in `web/fonts/JetBrainsMono`.
+- [QuickJS](https://bellard.org/quickjs/) (MIT): runs the TypeScript tools.
+- PICO-8, Elm, Erlang, Smalltalk and microkernels: the ideas behind Dream.
+
+## License
+
+DreamOS is licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE),
+at your option.
