@@ -46,3 +46,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 20:37 | F1-07 | reviewer | opus | item/F1-07 | started r1
 - 2026-12-04 20:38 | F1-05 | implementer | sonnet | item/F1-05 | done 34949cb
 - 2026-12-04 20:38 | F1-05 | reviewer | opus | item/F1-05 | started r1
+- 2026-12-04 20:40 | F1-07 | reviewer | opus | item/F1-07 | CHANGES_REQUESTED r1 (docs)
+- 2026-12-04 20:40 | F1-07 | fixer | sonnet | item/F1-07 | started r1

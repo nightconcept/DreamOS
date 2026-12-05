@@ -100,7 +100,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The image size is reported in the job summary. The target is under 30 MB.
 
 ### F1-07 · Terminal feel and accessibility basics
-- status: reviewing
+- status: fixing
 - deps: F1-04
 - model: sonnet
 - done when:
