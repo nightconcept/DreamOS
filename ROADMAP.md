@@ -76,7 +76,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
 ### F1-05 · Theme in code
-- status: implementing
+- status: reviewing
 - deps: F1-04
 - model: sonnet
 - done when:
