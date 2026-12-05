@@ -829,6 +829,40 @@ fn one_mib(term: &mut Terminal) -> Result<(), Error> {
 }
 
 #[test]
+fn du_and_a_big_recursive_copy_work_on_a_full_filesystem() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    one_mib(&mut term)?;
+    ok(&mut term, "mkdir big", "")?;
+    for i in 1..=14 {
+        ok(&mut term, &format!("cp one.txt big/c{i:02}"), "")?;
+    }
+    // And half a MiB: 15.5 MiB of the 16, more bytes than the line's work
+    // limit would allow to read. `du` reads only sizes, so it works.
+    ok(&mut term, &format!("let h = \"{}\"", "b".repeat(32 * 1024)), "")?;
+    for _ in 0..4 {
+        ok(&mut term, "let h = $h + $h", "")?;
+    }
+    ok(&mut term, "$h | save half.txt", "")?;
+    ok(&mut term, "du / | get path | to text", "/")?;
+    ok(&mut term, "du /home | get size | to text", "16.3 MB")?;
+    // Too big to copy: the filesystem limit says so, not the work limit.
+    fails(
+        &mut term,
+        "cp --recursive big big2",
+        "drsh::shell::filesystem_limit",
+        "Dream's filesystem is full (the limit is 16 MiB)",
+    )?;
+    // A copy of 7 MiB fits, and is inside the work limit.
+    let extra: Vec<String> = (8..=14).map(|i| format!("big/c{i:02}")).collect();
+    ok(&mut term, &format!("rm one.txt half.txt {}", extra.join(" ")), "")?;
+    ok(&mut term, "cp --recursive big big2", "")?;
+    ok(&mut term, "ls big2 | length", "7")?;
+    ok(&mut term, "du / | get path | to text", "/")?;
+    Ok(())
+}
+
+#[test]
 fn a_waiting_line_checks_the_limits_again_when_it_commits() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut a = session(&dream)?;
