@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/dream-dark.png" alt="Dream" width="480">
+  <img src="docs/assets/dreamos-logo.png" alt="DreamOS" width="480">
 </p>
 
 # DreamOS
