@@ -5,7 +5,8 @@
   clean.py old   delete target/ but keep the current dream binaries
                  (target/debug/dream[.exe], target/release/dream[.exe]) and the
                  latest screenshots (target/browser/screenshots/), then prune
-                 dangling Docker images left by old builds (dream:dev is kept)
+                 Docker images unused for a day (dream:dev is kept) and trim
+                 colima's VM disk so the space returns to the Mac
 """
 
 from __future__ import annotations
@@ -65,15 +66,23 @@ def clean_old() -> None:
 
 
 def prune_docker() -> None:
-    """Remove dangling (untagged) images from old `just docker` builds."""
+    """Free Docker space: images not used for a day (dream:dev is kept), then
+    trim colima's VM disk so the freed space returns to the Mac."""
     if shutil.which("docker") is None:
         return
-    res = subprocess.run(["docker", "image", "prune", "--force"], capture_output=True, text=True)
+    keep = subprocess.run(["docker", "image", "inspect", "dream:dev"], capture_output=True).returncode == 0
+    res = subprocess.run(
+        ["docker", "image", "prune", "--all", "--force", "--filter", "until=24h"],
+        capture_output=True, text=True,
+    )
     if res.returncode != 0:
         print("skipped docker prune: the Docker daemon is not running")
         return
     lines = [line for line in res.stdout.splitlines() if line.startswith("Total reclaimed space")]
-    print(f"docker: {lines[0] if lines else 'nothing to prune'}")
+    print(f"docker: {lines[0] if lines else 'nothing to prune'}" + ("" if keep else " (no dream:dev image)"))
+    if shutil.which("colima") is not None:
+        trim = subprocess.run(["colima", "ssh", "--", "sudo", "fstrim", "-a"], capture_output=True, text=True)
+        print("colima: trimmed the VM disk" if trim.returncode == 0 else "skipped colima trim: the VM is not running")
 
 
 if __name__ == "__main__":

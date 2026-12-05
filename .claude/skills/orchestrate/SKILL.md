@@ -51,7 +51,8 @@ All state lives in files, so a compacted or new session can carry on.
 6. **Clean old builds.** Once a day (record the date in `.claude/loop/cron.md`
    as `cleaned:`), or whenever `target/` in the main checkout is over 3 GB,
    run `just clean-old` in the main checkout. It keeps the current `dream`
-   binaries and the latest screenshots, and prunes dangling Docker images.
+   binaries and the latest screenshots, prunes Docker images unused for a day,
+   and trims colima's VM disk. Also run it after every `just docker` item merges.
    Also delete the worktree and `target/` of any item that is `done`, and run
    `git worktree prune`.
 7. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
