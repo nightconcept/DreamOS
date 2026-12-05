@@ -184,11 +184,7 @@ fn first_session_greets_a_fresh_computer() -> Result<(), Error> {
         ),
         WAIT,
     )?;
-    term.expect(
-        "\x1b[39mWelcome. This is a fresh computer.\x1b[0m\r\n",
-        WAIT,
-    )?;
-    // The title, a blank line, then the prompt.
+    // A first boot has no second greeting line: the title follows at once.
     term.expect("\x1b]2;dream — ~\x07\r\n", WAIT)?;
     let (info, symbol) = next_prompt(&mut term)?;
     assert_eq!(after_clock(&info), format!("  {FOLDER}  ~"));
@@ -647,11 +643,10 @@ fn greeting_and_prompt_are_flush_left() -> Result<(), Error> {
         lines[0].starts_with(&format!("{CRESCENT}  DreamOS 0.1.0")),
         "{screen:?}"
     );
-    assert_eq!(lines[1], "Welcome. This is a fresh computer.", "{screen:?}");
-    assert_eq!(lines[2], "", "{screen:?}");
-    assert_eq!(after_clock(lines[3]), format!("  {FOLDER}  ~"));
+    assert_eq!(lines[1], "", "{screen:?}");
+    assert_eq!(after_clock(lines[2]), format!("  {FOLDER}  ~"));
     assert!(
-        lines[4].trim_start_matches('\r').starts_with('❯'),
+        lines[3].trim_start_matches('\r').starts_with('❯'),
         "{screen:?}"
     );
     Ok(())

@@ -77,9 +77,10 @@ for (const scheme of ["dark", "light"]) {
   test(`a new session shows the greeting and the two-line prompt in Tokyo Night ${scheme}`, async ({ page }) => {
     dream = await startDream({ home });
     await page.emulateMedia({ colorScheme: scheme });
-    // The first session meets a fresh computer; the reload is a later session.
+    // The first session shows only the greeting's first line; the reload is a later session.
     await openTerminal(page, dream.url);
-    await expect.poll(() => screen(page)).toContain("Welcome. This is a fresh computer.");
+    await expect.poll(() => screen(page)).toMatch(/^\S  DreamOS 0\.1\.0( \(\d{4}-\d\d-\d\d [0-9a-f]{7}\))?\n\n/u);
+    expect(await screen(page)).not.toContain("Last login");
     await openTerminal(page, dream.url);
     await expect.poll(() => screen(page)).toMatch(/Last login: \w{3} \w{3} \d{1,2} \d\d:\d\d from browser/);
     expect(await screen(page)).toMatch(/^\S  DreamOS 0\.1\.0( \(\d{4}-\d\d-\d\d [0-9a-f]{7}\))?\n/u);

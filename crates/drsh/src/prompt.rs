@@ -27,7 +27,8 @@ const GAP: &str = "  ";
 /// A `took` segment shows only when the line ran longer than this.
 const TOOK_AFTER_MS: u64 = 2000;
 
-/// The two greeting lines, each ending in a line break.
+/// The greeting: the first line, then the last login when there is one. Each
+/// line ends in a line break.
 pub fn greeting(version: &str, stamp: Option<&str>, last: Option<Login>) -> String {
     let mut line1 = format!(
         "{}  {}",
@@ -38,15 +39,17 @@ pub fn greeting(version: &str, stamp: Option<&str>, last: Option<Login>) -> Stri
         line1.push(' ');
         line1.push_str(&Role::GreetingDetail.paint(&format!("({stamp})")));
     }
-    let line2 = match last {
-        Some(login) => Role::GreetingDetail.paint(&format!(
-            "Last login: {} from {}",
-            clock::login(login.at),
-            login.client.name()
-        )),
-        None => Role::GreetingText.paint("Welcome. This is a fresh computer."),
-    };
-    format!("{line1}\r\n{line2}\r\n")
+    match last {
+        Some(login) => {
+            let line2 = Role::GreetingDetail.paint(&format!(
+                "Last login: {} from {}",
+                clock::login(login.at),
+                login.client.name()
+            ));
+            format!("{line1}\r\n{line2}\r\n")
+        }
+        None => format!("{line1}\r\n"),
+    }
 }
 
 /// What the info line shows.
