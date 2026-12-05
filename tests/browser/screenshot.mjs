@@ -68,6 +68,19 @@ function visibleText(want) {
   return want === undefined ? text : text.includes(want);
 }
 
+// The page drops keys typed before its terminal socket is open, so on the
+// terminal page wait for the first prompt (it comes over the socket).
+async function waitForPrompt(page) {
+  if (!(await page.locator('script[src*="terminal.js"]').count())) return;
+  try {
+    // terminal.js sets window.dreamTerminal after its top-level awaits.
+    await page.waitForFunction(() => Boolean(window.dreamTerminal), null, { timeout: WAIT_MS });
+    await page.waitForFunction(visibleText, "❯", { timeout: WAIT_MS });
+  } catch {
+    throw new Error(`the terminal showed no prompt after ${WAIT_MS / 1000}s`);
+  }
+}
+
 // Give focus once, before the first keystroke: xterm first, else the first editable field.
 async function focusPage(page) {
   const target = page.locator(".xterm, input:not([type=hidden]), textarea, [contenteditable]:not([contenteditable=false])").first();
@@ -108,7 +121,7 @@ async function main() {
 
     let focused = false;
     for (const step of opts.steps) {
-      if (!focused) { await focusPage(page); focused = true; }
+      if (!focused) { await waitForPrompt(page); await focusPage(page); focused = true; }
       if (step.type !== undefined) await typeText(page, step.type);
       else await page.keyboard.press(step.key);
     }
