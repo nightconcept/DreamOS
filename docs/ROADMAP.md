@@ -187,7 +187,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - e2e tests cover rendering at 80 and 120 columns, a parse error, a runtime error, and an unknown command.
 
 ### F2-04 · Builtins: files and system
-- status: reviewing
+- status: done
 - deps: F2-03
 - model: opus
 - done when:
@@ -203,7 +203,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The F2-01 e2e test `first_session_greets_a_fresh_computer` and the browser screenshots change to the new spec (Danny removed the line).
 
 ### F2-05 · Builtins: filters, text, formats and math
-- status: todo
+- status: implementing
 - deps: F2-04
 - model: opus
 - done when:

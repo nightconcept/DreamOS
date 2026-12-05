@@ -59,3 +59,10 @@ Rules:
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells |
 | F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |
 | F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test |
+| F2-04 r3 | A line that changes more than 256 paths fails every line waiting at that moment, even on unrelated paths (commit-side cap; counts touched-and-saved paths twice). Nothing is lost; document it in drsh.md and count each changed path once |
+| F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) |
+| F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration |
+| F2-04 r2 | Typo hints use Levenshtein: transpositions (`mkdri`, `hepl`, `sl`) get no "did you mean"; use Damerau |
+| F2-04 r2 | `rm -r x` says "`-r` does not exist"; add a hint toward `--recursive` for POSIX-style short flags |
+| F2-04 r2 | `which ls date now` fails on `now`: subcommands only work quoted (`"date now"`) |
+| F2-04 r2 | `open` turns a JSON integer above i64 into a float without notice; TOML datetimes open as strings |
