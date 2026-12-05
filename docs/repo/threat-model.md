@@ -39,19 +39,19 @@ Rules:
 
 | From | Finding | Closed by |
 |---|---|---|
-| F2-06-pre r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) |
+| F2-06-pre r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) | F3-03b · a_65th_session_is_refused_with_a_clear_message |
 | F2-06-pre r2 | Local-time `Date` methods use the host time zone |
 | F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
 | F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile |
 | F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
 | F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
 | F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |
-| F2-02 r2 | No cap on total session variable memory: a session can add about 16 MB per line without bound |
+| F2-02 r2 | No cap on total session variable memory: a session can add about 16 MB per line without bound | F3-03b · the_session_variables_together_stay_under_16_mib |
 | F2-02 r2 | Float arithmetic still yields `Infinity`/`NaN` (only literals are rejected); these have no JSON form and must be handled before the F2-06 app boundary | F2-06 · infinity_and_nan_cross_the_app_boundary |
 | F2-02 r2 | `[1] == [1.0]` is false while `1 == 1.0` is true | F3-03a · an_int_equals_the_same_float_inside_lists_and_records |
 | F2-02 r2 | The per-line panic guard has no test (no input reaches it); it cannot catch a stack overflow |
 | F2-02 r1 | `[1, , 2]` and `{a: 1,,}` are accepted (repeated commas skipped) | F3-03a · two_commas_in_a_row_are_an_error |
-| F2-02 r1 | Evaluation runs synchronously on a tokio worker thread (bounded by the work limit: 13 ms release, 64 ms debug) |
+| F2-02 r1 | Evaluation runs synchronously on a tokio worker thread (bounded by the work limit: 13 ms release, 64 ms debug) | F3-03b · more_running_lines_than_cores_do_not_stop_the_server |
 | F2-02 r1 | `1.`, `.5` and `1e3` give `unknown command`; a "not a number" hint would be clearer | F3-03a · floats_take_nushell_forms_and_a_bad_number_says_so |
 | F2-03 r1 | Line breaks are converted after the 1 MiB output check: a table near the cap can exceed it by about 1 KB | F3-03a · text_with_many_line_breaks_counts_them_toward_the_output_limit |
 | F2-03 r1 | Error text does not count toward the output cap (bounded to about 250 KB by the 64 KiB input limit) |
@@ -59,9 +59,9 @@ Rules:
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells | F3-03a · records_with_different_columns_draw_one_table_with_empty_cells |
 | F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |
 | F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test |
-| F2-04 r3 | A line that changes more than 256 paths fails every line waiting at that moment, even on unrelated paths (commit-side cap; counts touched-and-saved paths twice). Nothing is lost; document it in drsh.md and count each changed path once |
-| F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) |
-| F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration |
+| F2-04 r3 | A line that changes more than 256 paths fails every line waiting at that moment, even on unrelated paths (commit-side cap; counts touched-and-saved paths twice). Nothing is lost; document it in drsh.md and count each changed path once | F3-03b · a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder |
+| F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) | F3-03b · du_and_a_big_recursive_copy_work_on_a_full_filesystem |
+| F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
 | F2-04 r2 | Typo hints use Levenshtein: transpositions (`mkdri`, `hepl`, `sl`) get no "did you mean"; use Damerau | F3-03a · a_swapped_pair_of_letters_gets_a_did_you_mean |
 | F2-04 r2 | `rm -r x` says "`-r` does not exist"; add a hint toward `--recursive` for POSIX-style short flags | F3-03a · a_posix_short_flag_hints_at_the_long_flag |
 | F2-04 r2 | `which ls date now` fails on `now`: subcommands only work quoted (`"date now"`) | F3-03a · which_reads_a_subcommand_from_two_words |
@@ -86,16 +86,16 @@ Rules:
 | F2-06 r1 | `--top=5` style flags are rejected |
 | F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems |
 | F3-01 r1 | `paths` is not a reserved name: an app named `paths` loads but `help paths` never shows its help, with no warning; the `help` table does not list the topic | F3-03a · an_app_may_not_take_a_help_topics_name |
-| F3-01 r1 | Every line briefly takes the file lock to look in `/apps`, even `echo`; it can wait up to 10 s behind another session's line (same cause as the F2-04 r2 lock row) |
+| F3-01 r1 | Every line briefly takes the file lock to look in `/apps`, even `echo`; it can wait up to 10 s behind another session's line (same cause as the F2-04 r2 lock row) | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
 | F3-01 r1 | The `PATHS` constant sits between `help()`'s doc comment and the function, so the comment documents the wrong item | F3-03a · doc comment only, no behavior to test |
-| F3-01 r1 | Two error messages show raw debug text (`{e:?}`); nothing reaches them today |
-| F3-02 r1 | The journal and history tables grow without bound (no cap or retention yet) |
-| F3-02 r1 | A panic during a line reuses the shared state as it was left; the next commit could save that line half-applied (no input reaches a panic today) |
-| F3-02 r1 | DREAM_FAULT cannot target the commit a waiting line makes when its timer fires; the conformance suite has no boundary kill there |
+| F3-01 r1 | Two error messages show raw debug text (`{e:?}`); nothing reaches them today | F3-03b · a_stored_file_where_a_top_folder_must_be_is_a_one_line_boot_error |
+| F3-02 r1 | The journal and history tables grow without bound (no cap or retention yet) | F3-03b · the_store_keeps_the_newest_10000_commits_and_history_lines |
+| F3-02 r1 | A panic during a line reuses the shared state as it was left; the next commit could save that line half-applied (no input reaches a panic today) | F3-03b · a_panic_inside_a_file_change_saves_nothing_of_its_line, a_panic_while_a_line_commits_saves_nothing_of_it |
+| F3-02 r1 | DREAM_FAULT cannot target the commit a waiting line makes when its timer fires; the conformance suite has no boundary kill there | F3-03b · a_kill_at_each_boundary_of_a_waiting_lines_commit_recovers |
 | F3-02 r1 | Every line costs two full disk syncs, even a read-only line |
-| F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table |
+| F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table | F3-03b · a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder |
 | F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) |
-| F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) |
+| F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) | F3-03b · history_is_shared_and_a_reconnecting_tab_keeps_its_own_folder |
 | F3-03a r1 | `0x10` and `1_000` (Nushell number forms) are rejected | |
 | F3-03a r1 | `where { $in > 1 }`, `let x = { $in }` and `update a { { $in } }` fail with a confusing "record key" error | |
 | F3-03a r1 | `[1] \| each {}` is an error; Nushell gives an empty result | |
