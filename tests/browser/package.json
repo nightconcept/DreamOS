@@ -1,0 +1,9 @@
+{
+  "name": "dream-browser-tests",
+  "private": true,
+  "type": "module",
+  "description": "Playwright browser tests and the screenshot tool for DreamOS",
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

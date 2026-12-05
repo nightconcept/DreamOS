@@ -25,6 +25,12 @@ let dream = dream.restart()?;           // same DREAM_HOME: persistence tests
   not set. `just test` builds it first.
 - Dropping a `Dream` kills the process.
 
+## Seeing the page
+
+To see the page, use the `dream-screenshot` skill (`.claude/skills/dream-screenshot/`).
+Run `just screenshot <url> --type "ls\n" --wait-for "<text>"`. It prints a PNG path.
+Read the PNG to see the page, and the `.txt` next to it for the visible text.
+
 ## Rules
 
 - Do not write unit tests of internals or `#[cfg(test)]` blocks in `src/`.

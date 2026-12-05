@@ -23,7 +23,13 @@ check:
 test:
     cargo build -p dream --locked
     if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked --no-tests=pass; else cargo test --workspace --locked; fi
-    if [ -f tests/browser/package.json ]; then cd tests/browser && npm ci --silent && npx playwright test; fi
+    if [ -f tests/browser/package.json ]; then cd tests/browser && npm ci --silent && npx playwright test --pass-with-no-tests --output ../../target/browser/test-results; fi
+
+# screenshot a page so an agent can see it (prints the PNG path; see .claude/skills/dream-screenshot)
+[positional-arguments]
+screenshot url *args:
+    @[ -d tests/browser/node_modules ] || (cd tests/browser && npm ci --silent >/dev/null 2>&1) || true
+    @node tests/browser/screenshot.mjs "$@"
 
 # format code (tidy only)
 fmt:

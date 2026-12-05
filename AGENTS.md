@@ -52,4 +52,5 @@ Danny steers the UX.
 - `/orchestrate`: run the build loop (start, tick, stop, status).
 - `dream-implement`: build one ROADMAP item test-first.
 - `dream-review`: completeness-first review of one item, including the UX.
+- `dream-screenshot`: screenshot the web UI (`just screenshot <url>`) to see it.
 - Agents in `.claude/agents/`: implementer, reviewer and fixer.
