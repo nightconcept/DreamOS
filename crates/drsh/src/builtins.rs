@@ -757,6 +757,14 @@ pub fn subcommands(word: &str) -> Vec<&'static Builtin> {
 }
 
 /// The help text of a builtin, without colors. Lines end with `\n`.
+/// `help paths`: Dream's filesystem layout, in five lines.
+pub const PATHS: &str = "\
+/home    your files. The shell starts here.
+/apps    your TypeScript apps, as commands: /apps/<name>/main.ts
+/sys     live views, read-only: procs, history, info. Never stored.
+/config  the shell and system config: /config/shell.toml
+/tmp     scratch space, empty at each boot.";
+
 pub fn help(b: &Builtin) -> String {
     let mut out = format!("{}: {}\n\nUsage:\n  {}\n", b.name, b.description, b.usage);
     if let Some(input) = b.input {

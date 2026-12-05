@@ -191,3 +191,77 @@ fn the_top_folders_cannot_be_removed_or_moved() -> Result<(), Error> {
     ok(&mut term, "rm /tmp/scratch.txt", "")?;
     Ok(())
 }
+
+/// An app that doubles its input, as one line of drsh text.
+const DOUBLE: &str = "export default command({\\n  name: \\\"double\\\",\\n  description: \\\"Double a number\\\",\\n  params: {},\\n  run(args, input) { return input * 2; },\\n});\\n";
+
+#[test]
+fn apps_in_slash_apps_are_on_the_command_path() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "mkdir /apps/double", "")?;
+    ok(
+        &mut term,
+        &format!("\"{DOUBLE}\" | save /apps/double/main.ts"),
+        "",
+    )?;
+    ok(&mut term, "21 | double", "42")?;
+    ok(
+        &mut term,
+        "which double | to json --raw",
+        "[{\"command\":\"double\",\"path\":\"/apps/double/main.ts\",\"type\":\"app\"}]",
+    )?;
+    // Another session finds it too.
+    let mut other = session(&dream)?;
+    ok(&mut other, "[1 2] | each { |n| $n | double } | to json --raw", "[2,4]")?;
+    // A folder without a main.ts is not an app.
+    ok(&mut term, "mkdir /apps/empty", "")?;
+    fails(
+        &mut term,
+        "empty",
+        "drsh::parser::unknown_command",
+        "unknown command `empty`",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn tmp_is_empty_after_a_restart() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "mkdir /tmp/build", "")?;
+    ok(&mut term, "\"scratch\" | save /tmp/build/a.txt", "")?;
+    ok(&mut term, "\"kept\" | save /home/notes.txt", "")?;
+    drop(term);
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    // /tmp is there, and empty. (That /home/notes.txt is back is F3-02's
+    // half of this test: until the SQLite journal, /home starts empty too.)
+    ok(&mut term, "[(ls /tmp).name] | to text", "[]")?;
+    ok(
+        &mut term,
+        "[(ls /).name] | to text",
+        "[\"/apps\", \"/config\", \"/home\", \"/sys\", \"/tmp\"]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn help_paths_explains_the_layout_in_five_lines() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    // Five rows on the default 80-column terminal: no line wraps.
+    let mut term = dream.terminal()?;
+    term.expect("❯", WAIT)?;
+    ok(
+        &mut term,
+        "help paths",
+        concat!(
+            "/home    your files. The shell starts here.\n",
+            "/apps    your TypeScript apps, as commands: /apps/<name>/main.ts\n",
+            "/sys     live views, read-only: procs, history, info. Never stored.\n",
+            "/config  the shell and system config: /config/shell.toml\n",
+            "/tmp     scratch space, empty at each boot.",
+        ),
+    )?;
+    Ok(())
+}

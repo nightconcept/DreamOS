@@ -130,6 +130,18 @@ impl Node {
         }
     }
 
+    /// The names of the folders in this folder.
+    fn clone_entries(&self) -> Vec<String> {
+        match self {
+            Node::Dir { entries, .. } => entries
+                .iter()
+                .filter(|(_, n)| matches!(n, Node::Dir { .. }))
+                .map(|(k, _)| k.clone())
+                .collect(),
+            Node::File { .. } => Vec::new(),
+        }
+    }
+
     fn modified_mut(&mut self) -> &mut Time {
         match self {
             Node::File { modified, .. } | Node::Dir { modified, .. } => modified,
@@ -422,6 +434,24 @@ impl Fs {
         match self.get(parent)? {
             Node::Dir { .. } => Ok(()),
             Node::File { .. } => Err(FsError::NotADir),
+        }
+    }
+
+    /// The names of the folders in the folder at `path`, outside any line:
+    /// nothing is logged, so no line depends on it. For the app lookup.
+    pub fn peek_dirs(&self, path: &str) -> Vec<String> {
+        match stored(path).and_then(|parts| self.get(&parts).map(|n| n.clone_entries())) {
+            Ok(names) => names,
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The text of the file at `path`, outside any line, like
+    /// [`Fs::peek_dirs`]. `None` if there is no such file.
+    pub fn peek_read(&self, path: &str) -> Option<String> {
+        match self.get(&stored(path).ok()?).ok()? {
+            Node::File { text, .. } => Some(text.clone()),
+            Node::Dir { .. } => None,
         }
     }
 

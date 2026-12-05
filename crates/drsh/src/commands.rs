@@ -855,6 +855,10 @@ impl Eval<'_> {
             }
             return Ok(Value::String(text));
         }
+        // A topic, not a command.
+        if wanted == "paths" {
+            return Ok(Value::String(builtins::PATHS.to_owned()));
+        }
         if !crate::app::is_taken_name(&wanted) && self.host.app_names().contains(&wanted) {
             let at = c.args[0].span.to(c.args[c.args.len() - 1].span);
             let source = self.load_source(&wanted, at)?;

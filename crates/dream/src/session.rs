@@ -19,10 +19,12 @@
 //! session's [`Interrupt`], which stops the line's app call at once. The
 //! other messages wait and are handled in order when the update ends.
 //!
-//! Apps (until F3 moves them into Dream's own `/apps`) are the folders of
-//! the interim host folder `DREAM_HOME/computers/default/apps/<name>/`,
-//! each with a `main.ts`. Only this crate reads them; drsh runs them on the
-//! QuickJS engine (`drsh-quickjs`).
+//! Apps are the folders of Dream's own `/apps`, each with a `main.ts`
+//! (`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
+//! moves them all there, the folders of the interim host folder
+//! `DREAM_HOME/computers/default/apps/<name>/` are apps too; an app in
+//! `/apps` wins over one of the same name there. Only this crate reads
+//! them; drsh runs them on the QuickJS engine (`drsh-quickjs`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -213,6 +215,31 @@ impl Line<'_> {
     fn fs(&mut self) -> &mut Fs {
         self.fs.get_or_insert_with(|| lock(self.mutex))
     }
+
+    /// Look at the filesystem outside the line: with the lock the update
+    /// holds, or else with the lock for just this look. So a line that only
+    /// runs an app holds no lock while the app runs.
+    fn peek<T>(&self, look: impl FnOnce(&Fs) -> T) -> T {
+        match &self.fs {
+            Some(fs) => look(fs),
+            None => look(&lock(self.mutex)),
+        }
+    }
+
+    /// The apps in Dream's own `/apps`: each folder with a `main.ts` file.
+    fn logical_apps(&self) -> Vec<String> {
+        self.peek(|fs| {
+            fs.peek_dirs("/apps")
+                .into_iter()
+                .filter(|name| fs.peek_read(&logical_main(name)).is_some())
+                .collect()
+        })
+    }
+}
+
+/// The `main.ts` of the app `name` in Dream's own `/apps`.
+fn logical_main(name: &str) -> String {
+    format!("/apps/{name}/main.ts")
 }
 
 impl Host for Line<'_> {
@@ -364,22 +391,34 @@ impl Host for Line<'_> {
     }
 
     fn app_names(&mut self) -> Vec<String> {
-        let Ok(entries) = fs::read_dir(self.host.apps_dir()) else {
-            return Vec::new();
-        };
-        let mut names: Vec<String> = entries
-            .filter_map(Result::ok)
-            .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|name| drsh::is_app_name(name))
-            .filter(|name| self.host.apps_dir().join(name).join("main.ts").is_file())
-            .collect();
+        let mut names = self.logical_apps();
+        let dir = self.host.apps_dir();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            names.extend(
+                entries
+                    .filter_map(Result::ok)
+                    .filter_map(|e| e.file_name().into_string().ok())
+                    .filter(|name| drsh::is_app_name(name))
+                    .filter(|name| dir.join(name).join("main.ts").is_file()),
+            );
+        }
+        names.retain(|name| drsh::is_app_name(name));
         names.sort();
+        names.dedup();
         names
     }
 
     fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String> {
         if !drsh::is_app_name(name) {
             return Ok(None);
+        }
+        let main = logical_main(name);
+        if let Some(text) = self.peek(|fs| fs.peek_read(&main)) {
+            return Ok(Some(AppSource {
+                name: name.to_owned(),
+                path: main,
+                text,
+            }));
         }
         let path = self.host.apps_dir().join(name).join("main.ts");
         let file = match fs::File::open(&path) {
