@@ -235,7 +235,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 ## F3 · Filesystem and persistence
 
 ### F3-01 · Dream filesystem layout
-- status: implementing
+- status: reviewing
 - deps: F2-03
 - model: opus
 - done when:

@@ -140,3 +140,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 10:54 | F2-06 | reviewer | opus | item/F2-06 | PASS r2, merged; P2s to backlog
 - 2026-12-05 10:54 | F2 | feature | - | dev/0.1.0 | DONE, pushed
 - 2026-12-05 10:54 | F3-01 | implementer | opus | item/F3-01 | started
+- 2026-12-05 11:12 | F3-01 | implementer | opus | item/F3-01 | done 0e4bab1
+- 2026-12-05 11:12 | F3-01 | reviewer | opus | item/F3-01 | started r1 (CI dispatched)
