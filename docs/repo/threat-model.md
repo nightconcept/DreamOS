@@ -39,10 +39,10 @@ Rules:
 
 | From | Finding |
 |---|---|
-| F2-02 r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) |
-| F2-02 r2 | Local-time `Date` methods use the host time zone |
-| F2-02 r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
-| F2-02 r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile |
+| F2-06-pre r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) |
+| F2-06-pre r2 | Local-time `Date` methods use the host time zone |
+| F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
+| F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile |
 | F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
 | F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
 | F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |

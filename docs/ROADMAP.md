@@ -207,7 +207,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - status: todo
 - deps: F2-05
 - model: opus
-- note: Reuses the QuickJS sandbox work on branch item/F2-02 (reviews F2-02-r1.md and F2-02-r2.md list the hardening it must keep); the per-line TypeScript evaluation on that branch is removed.
+- note: Reuses the QuickJS sandbox work on branch app-runtime/base (reviews F2-06-pre-r1.md and F2-06-pre-r2.md list the hardening it must keep); the per-line TypeScript evaluation on that branch is removed.
 - done when:
   - An app is `main.ts` that exports `default command({ name, description, params, run(args, input) })`, as "Apps" in `docs/repo/drsh.md` describes. Until F3, the app directory is the interim host folder `DREAM_HOME/computers/default/apps/<name>/main.ts`. F5 moves it into the logical `/apps`.
   - An app works in a pipeline like a builtin: `ls | where size > 1kb | wordcount`.
