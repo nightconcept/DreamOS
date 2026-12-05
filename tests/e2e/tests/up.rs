@@ -1,8 +1,9 @@
 //! `dream up`: default command, port, banner, DREAM_HOME, shutdown, --dev.
 
 use std::fs;
-use std::net::TcpListener;
+use std::net::{Ipv6Addr, TcpListener};
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::Duration;
 
 use dream_e2e::{Dream, Error};
@@ -232,5 +233,154 @@ fn dev_pushes_a_reload_event_when_a_web_file_changes() -> Result<(), Error> {
     let bytes = fs::read(&index)?;
     fs::write(&index, &bytes)?;
     reload.expect("reload", WAIT)?;
+    Ok(())
+}
+
+/// A port that is free now. It is below the OS ephemeral ranges, so tests
+/// running in parallel do not grab it from `--port 0` or an outgoing socket.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let start = 20_000 + (std::process::id() % 5_000) as u16 * 2;
+    loop {
+        let port = start + NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
+}
+
+/// A launch whose `DREAM_HOME` already holds this `config.toml`.
+fn launch_with_config(config: &str) -> Result<dream_e2e::Launch, Error> {
+    let launch = Dream::launch()?;
+    let home = launch.temp_path().join("configured");
+    fs::create_dir_all(&home)?;
+    fs::write(home.join("config.toml"), config)?;
+    Ok(launch.env("DREAM_HOME", home))
+}
+
+#[test]
+fn port_in_config_toml_is_used_when_there_is_no_port_flag() -> Result<(), Error> {
+    let port = free_port();
+    let launch = launch_with_config(&format!("port = {port}\n"))?.args(["up"]);
+    let dream = start_with_banner(launch)?;
+    assert_eq!(port_of(dream.url()), port);
+    Ok(())
+}
+
+#[test]
+fn port_flag_wins_over_config_toml() -> Result<(), Error> {
+    let (from_file, from_flag) = (free_port(), free_port());
+    assert_ne!(from_file, from_flag);
+    let launch = launch_with_config(&format!("port = {from_file}\n"))?.args([
+        "up",
+        "--port",
+        &from_flag.to_string(),
+    ]);
+    let dream = start_with_banner(launch)?;
+    assert_eq!(port_of(dream.url()), from_flag);
+    Ok(())
+}
+
+#[test]
+fn config_toml_with_open_browser_false_starts_normally() -> Result<(), Error> {
+    // The e2e harness always passes --no-open and a browser cannot be seen
+    // from here, so this proves only that the setting parses and dream serves.
+    let launch = launch_with_config("open_browser = false\n")?;
+    let dream = start_with_banner(launch)?;
+    assert_eq!(dream.get("/")?.status, 200);
+    Ok(())
+}
+
+#[test]
+fn bad_config_toml_gives_a_one_line_error_that_names_the_file() {
+    let cases = [
+        ("port = [\n", "line 1"),
+        ("port = \"high\"\n", "`port` must be a number"),
+        ("port = 70000\n", "`port` must be 0 to 65535"),
+        (
+            "open_browser = \"no\"\n",
+            "`open_browser` must be true or false",
+        ),
+    ];
+    for (text, expect) in cases {
+        let launch = launch_with_config(text).expect("launch");
+        let err = match launch.start() {
+            Ok(_) => panic!("dream started with config.toml {text:?}"),
+            Err(e) => e.to_string(),
+        };
+        assert!(err.contains("config.toml"), "{text:?}: {err}");
+        assert!(err.contains(expect), "{text:?}: {err}");
+        assert!(!err.contains("panicked"), "{text:?}: {err}");
+    }
+}
+
+#[test]
+fn port_held_on_ipv6_loopback_falls_back_to_a_free_port() -> Result<(), Error> {
+    let Ok(taken) = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) else {
+        eprintln!("skipped: no IPv6 loopback on this host");
+        return Ok(());
+    };
+    let port = taken.local_addr()?.port();
+    let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
+    let dream = start_with_banner(launch)?;
+    let got = port_of(dream.url());
+    assert!(
+        got > port,
+        "dream got port {got}, but {port} was taken on [::1]"
+    );
+    drop(taken);
+    Ok(())
+}
+
+#[test]
+fn port_held_on_a_wildcard_address_falls_back_to_a_free_port() -> Result<(), Error> {
+    let taken = TcpListener::bind("0.0.0.0:0")?;
+    let port = taken.local_addr()?.port();
+    let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
+    let dream = start_with_banner(launch)?;
+    let got = port_of(dream.url());
+    assert!(
+        got > port,
+        "dream got port {got}, but {port} was taken on 0.0.0.0"
+    );
+    drop(taken);
+    Ok(())
+}
+
+#[test]
+fn localhost_works_over_ipv6_when_the_host_has_it() -> Result<(), Error> {
+    if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+        eprintln!("skipped: no IPv6 loopback on this host");
+        return Ok(());
+    }
+    let dream = Dream::start()?;
+    let url = format!("http://[::1]:{}/", port_of(dream.url()));
+    assert_eq!(dream_e2e::get(&url)?.status, 200);
+    Ok(())
+}
+
+/// Removes the probe file even if the test panics, so the tree stays clean.
+struct Probe(PathBuf);
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+#[test]
+fn embedded_mode_does_not_read_web_from_disk() -> Result<(), Error> {
+    // The binary was built before this file existed, so only a disk read can
+    // serve it.
+    let name = format!("zz-probe-{}.txt", std::process::id());
+    let _probe = Probe(web_dir().join(&name));
+    fs::write(web_dir().join(&name), "from disk")?;
+    let embedded = Dream::start()?;
+    assert_eq!(embedded.get(&format!("/{name}"))?.status, 404);
+    let dev = Dream::launch()?
+        .args(["up", "--port", "0", "--dev"])
+        .start()?;
+    let page = dev.get(&format!("/{name}"))?;
+    assert_eq!((page.status, page.body.as_str()), (200, "from disk"));
     Ok(())
 }

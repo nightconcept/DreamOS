@@ -2,9 +2,10 @@
 
 mod banner;
 mod home;
+mod listen;
 mod web;
 
-use std::io::{ErrorKind, Write};
+use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -14,7 +15,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use axum::routing::get;
 use clap::{Args, Parser, Subcommand};
-use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 #[derive(Parser)]
 #[command(
@@ -41,10 +42,11 @@ enum Command {
 
 #[derive(Args)]
 struct UpArgs {
-    /// Port to listen on. If it is taken, the next free port is used (0 lets the OS pick)
-    #[arg(long, default_value_t = 7777)]
-    port: u16,
-    /// Do not open the default browser
+    /// Port to listen on (default: `port` in config.toml, else 7777). If it is
+    /// taken, the next free port is used (0 lets the OS pick)
+    #[arg(long)]
+    port: Option<u16>,
+    /// Do not open the default browser (also: `open_browser = false` in config.toml)
     #[arg(long)]
     no_open: bool,
     /// Print one JSON line {"url": ...} to stdout once listening, before the banner
@@ -74,22 +76,27 @@ fn main() -> ExitCode {
 fn up(args: &UpArgs, started: Instant) -> Result<(), String> {
     let home = home::resolve()?;
     home::prepare(&home)?;
+    let config = home::Config::load(&home)?;
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    runtime.block_on(serve(args, &home, started))
+    runtime.block_on(serve(args, &config, &home, started))
 }
 
-async fn serve(args: &UpArgs, home: &Path, started: Instant) -> Result<(), String> {
+async fn serve(
+    args: &UpArgs,
+    config: &home::Config,
+    home: &Path,
+    started: Instant,
+) -> Result<(), String> {
     let assets = if args.dev {
         web::Assets::dev()?
     } else {
         web::Assets::embedded()
     };
-    let listener = bind(args.port).await?;
-    let port = listener
-        .local_addr()
-        .map_err(|e| format!("cannot read the listening address: {e}"))?
-        .port();
+    // Flags win over config.toml, which wins over the built-in defaults.
+    let wanted = args.port.or(config.port).unwrap_or(7777);
+    let open_browser = !args.no_open && config.open_browser.unwrap_or(true);
+    let listen::Listeners { v4, v6, port } = listen::bind(wanted).await?;
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
@@ -106,43 +113,35 @@ async fn serve(args: &UpArgs, home: &Path, started: Instant) -> Result<(), Strin
         .map_err(|e| format!("cannot write the banner: {e}"))?;
     drop(out);
 
-    if !args.no_open
-        && let Err(e) = open::that_detached(&local)
-    {
+    if open_browser && let Err(e) = open::that_detached(&local) {
         eprintln!("dream: cannot open a browser: {e}");
     }
 
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
         .merge(assets.router());
-    axum::serve(listener, app)
-        .with_graceful_shutdown(ctrl_c())
-        .await
-        .map_err(|e| format!("server stopped: {e}"))
-}
-
-/// Listen on `127.0.0.1:<port>`, or on the next free port if it is taken.
-/// Port 0 lets the OS pick.
-async fn bind(port: u16) -> Result<TcpListener, String> {
-    let mut candidate = port;
-    loop {
-        match TcpListener::bind(("127.0.0.1", candidate)).await {
-            Ok(listener) => return Ok(listener),
-            // Windows reports ports reserved by the system as access denied.
-            Err(e)
-                if candidate != 0
-                    && candidate < u16::MAX
-                    && matches!(e.kind(), ErrorKind::AddrInUse | ErrorKind::PermissionDenied) =>
-            {
-                candidate += 1;
+    let (stop, stopped) = watch::channel(false);
+    tokio::spawn(async move {
+        ctrl_c().await;
+        let _ = stop.send(true);
+    });
+    let wait = |mut stopped: watch::Receiver<bool>| async move {
+        let _ = stopped.wait_for(|stop| *stop).await;
+    };
+    let on_v4 = axum::serve(v4, app.clone()).with_graceful_shutdown(wait(stopped.clone()));
+    let on_v6 = async {
+        match v6 {
+            Some(v6) => {
+                axum::serve(v6, app)
+                    .with_graceful_shutdown(wait(stopped))
+                    .await
             }
-            Err(e) => {
-                return Err(format!(
-                    "cannot listen on 127.0.0.1:{candidate} (asked for {port}): {e}"
-                ));
-            }
+            None => Ok(()),
         }
-    }
+    };
+    tokio::try_join!(on_v4, on_v6)
+        .map(|_| ())
+        .map_err(|e| format!("server stopped: {e}"))
 }
 
 /// Resolve when the user presses Ctrl-C (or Ctrl-Break on Windows).

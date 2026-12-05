@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 const CONFIG_TOML: &str = "\
 # Dream settings. Every setting is commented out and shows its default.
-# Remove the leading `# ` from a line to change it.
+# Remove the leading `# ` from a line to change it. Command line flags
+# (`--port`, `--no-open`) win over this file.
 
 # The port `dream up` listens on. If it is taken, Dream uses the next free port.
 # port = 7777
@@ -67,4 +68,55 @@ pub fn prepare(home: &Path) -> Result<(), String> {
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
         Err(e) => Err(format!("cannot create {}: {e}", config.display())),
     }
+}
+
+/// Settings read from `config.toml`. A missing key means "use the default".
+#[derive(Debug, Default)]
+pub struct Config {
+    pub port: Option<u16>,
+    pub open_browser: Option<bool>,
+}
+
+impl Config {
+    /// Read `<home>/config.toml`. A bad file gives a one-line error that names it.
+    pub fn load(home: &Path) -> Result<Config, String> {
+        let path = home.join("config.toml");
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Config::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    fn parse(text: &str) -> Result<Config, String> {
+        let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
+            let line = e
+                .span()
+                .map(|span| format!("line {}: ", text[..span.start].matches('\n').count() + 1))
+                .unwrap_or_default();
+            one_line(&format!("{line}{}", e.message()))
+        })?;
+        let port = match table.get("port") {
+            None => None,
+            Some(toml::Value::Integer(n)) => {
+                Some(u16::try_from(*n).map_err(|_| format!("`port` must be 0 to 65535, not {n}"))?)
+            }
+            Some(other) => {
+                return Err(format!("`port` must be a number, not {}", other.type_str()));
+            }
+        };
+        let open_browser = match table.get("open_browser") {
+            None => None,
+            Some(toml::Value::Boolean(b)) => Some(*b),
+            Some(other) => {
+                return Err(format!(
+                    "`open_browser` must be true or false, not {}",
+                    other.type_str()
+                ));
+            }
+        };
+        Ok(Config { port, open_browser })
+    }
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
