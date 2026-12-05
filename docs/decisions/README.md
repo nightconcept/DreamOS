@@ -71,3 +71,5 @@ be edited in place.
 | [0002](0002-drsh-native-pipeline-language.md) | drsh is a native pipeline language; TypeScript is for apps only | Accepted |
 | [0003](0003-mvp-threat-model.md) | An MVP threat model sets the review bar | Accepted |
 | [0004](0004-terminal-look-a.md) | Terminal look A, "Ghostty clean": a flat terminal | Accepted |
+| [0005](0005-store-trait.md) | Storage behind a `Store` trait with a conformance suite | Accepted |
+| [0006](0006-least-surprise-for-llms.md) | Open choices follow the option least surprising to an LLM | Accepted |

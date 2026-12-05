@@ -21,3 +21,8 @@ Every agent in this repo obeys these rules.
 10. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
 11. Do not push. The orchestrator pushes when a feature is done.
+
+**Open choices:** when the specs do not settle a behavior, pick the option an
+LLM agent would most likely predict: Nushell first, then common POSIX and CLI
+conventions (decision 0006). State the choice in your report. The threat
+model and Danny's decision records always win.

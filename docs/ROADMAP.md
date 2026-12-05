@@ -199,6 +199,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - deps: F2-04
 - model: opus
 - done when:
+  - `echo` follows Nushell: `echo a b` gives a list (decision 0006). The F2-01 tests that relied on joining with spaces are updated to the new spec.
   - The Filters, Text, Formats and Math rows of the builtins table in `docs/repo/drsh.md` are implemented as Rust builtins.
   - These pipelines work in e2e tests: `ls | where type == dir | sort-by name`, `open data.json | get items | length`, `cat notes.txt | lines | grep todo`, `ls | group-by type | columns`, and `ls | get size | math sum`.
   - An e2e test for each command covers its normal use.
@@ -239,6 +240,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - deps: F3-01
 - model: opus
 - done when:
+  - All persistence goes through a `Store` trait in the `dream` crate (decision 0005), with SQLite as the only backend. A conformance suite runs against every backend and covers atomic commit, SIGKILL durability at each commit boundary, the F2-04 concurrency rule, limits and restart recovery. The SQLite backend passes it.
   - The storage follows decision record `docs/decisions/0001-storage.md`: an ordered journal of inputs, and atomic per-line commits that keep the F2-04 concurrency rule. A flat file table is allowed if its schema leaves room for tree nodes and revision records without a breaking migration.
   - Each shell transition commits atomically to `computers/default/dream.db` (SQLite, WAL, `synchronous=FULL`) before its output is sent. Only the `dream` crate writes to it.
   - After a restart, `/home`, `/apps`, `/config`, the history and the current directory are all restored.
