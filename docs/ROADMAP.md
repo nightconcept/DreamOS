@@ -273,7 +273,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
 
 ### F3-03b · Hardening: filesystem, store, sessions and concurrency
-- status: reviewing
+- status: done
 - deps: F3-02
 - model: opus
 - area: the F2-04, F3-01 and F3-02 rows about locks, commit caps, `du`, sync cost, journal growth, panic-reused state and fault hooks; the F2-02 row about total variable memory; the F2-06-pre rows about the session cap and the 256 MiB stack; history shared across sessions (Nushell, decision 0006)
@@ -294,7 +294,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
 
 ### F3-03d · Hardening: UI, container and test infrastructure
-- status: todo
+- status: implementing
 - deps: F3-02
 - model: sonnet
 - area: the F1-06 (`--host ::` banner, healthcheck port), F1-09 (WebGL test skips on CI), F2-01 (prompt repaint after resize), F2-03 (device pixel ratio 2–3 test) and F3-02 (greeting after reconnect) rows, plus the F2-06 r2 row "a session does not see `kill` until its queued keys have run" (the fix is in the session loop, `session.rs`)

@@ -101,3 +101,8 @@ Rules:
 | F3-03a r1 | `[1] \| each {}` is an error; Nushell gives an empty result | |
 | F3-03a r2 | `1e400` fails as `not_a_number` though its message says the number is too big | |
 | F3-03a r2 | Deciding whether a call uses `$in` scans nested blocks too, so `each { $in * 2 }` charges one extra input copy (results correct) | |
+| F3-03b r1 | The schema 2 migration orders old history lines by session key, not by time, so Up can recall the wrong line after migrating | |
+| F3-03b r1 | The 16 MiB variable cap counts like the work limit, not real bytes; many small items use several times that | |
+| F3-03b r1 | The "Dream is full" status box covers part of the refusal message's first line | |
+| F3-03b r1 | If reloading the filesystem after a panic fails, the computer is not marked broken (no data lost) | |
+| F3-03b r1 | Interrupted inputs are never pruned (bounded by crashes × open sessions) | |
