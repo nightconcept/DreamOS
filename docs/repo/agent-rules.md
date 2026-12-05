@@ -15,9 +15,9 @@ Every agent in this repo obeys these rules.
 7. Do not leave placeholders: no `todo!()`, `unimplemented!()`, stubs or
    "for now" code. If you cannot finish, report blocked.
 8. Keep `drsh` free of host I/O. Only the `dream` crate does I/O.
-11. Inside Dream, the stdlib is sealed. In the repo, change
+9. Inside Dream, the stdlib is sealed. In the repo, change
     `crates/drsh/stdlib/` only when a ROADMAP item asks for it. Never add a
     way to edit, extend or shadow it at runtime.
-9. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
+10. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
-10. Do not push. The orchestrator pushes when a feature is done.
+11. Do not push. The orchestrator pushes when a feature is done.
