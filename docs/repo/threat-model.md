@@ -85,3 +85,7 @@ Rules:
 | F2-06 r1 | `which` adds the `path` column only when an app is in the table; Nushell always shows it |
 | F2-06 r1 | `--top=5` style flags are rejected |
 | F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems |
+| F3-01 r1 | `paths` is not a reserved name: an app named `paths` loads but `help paths` never shows its help, with no warning; the `help` table does not list the topic |
+| F3-01 r1 | Every line briefly takes the file lock to look in `/apps`, even `echo`; it can wait up to 10 s behind another session's line (same cause as the F2-04 r2 lock row) |
+| F3-01 r1 | The `PATHS` constant sits between `help()`'s doc comment and the function, so the comment documents the wrong item |
+| F3-01 r1 | Two error messages show raw debug text (`{e:?}`); nothing reaches them today |

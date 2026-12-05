@@ -235,7 +235,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 ## F3 · Filesystem and persistence
 
 ### F3-01 · Dream filesystem layout
-- status: reviewing
+- status: done
 - deps: F2-03
 - model: opus
 - done when:
@@ -250,7 +250,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - e2e tests cover the layout on boot, `/sys` being read-only, and `/tmp` being cleared on restart.
 
 ### F3-02 · SQLite journal and restart
-- status: todo
+- status: implementing
 - deps: F3-01
 - model: opus
 - done when:
@@ -259,6 +259,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Each shell transition commits atomically to `computers/default/dream.db` (SQLite, WAL, `synchronous=FULL`) before its output is sent. Only the `dream` crate writes to it.
   - After a restart, `/home`, `/apps`, `/config`, the history and the current directory are all restored.
   - e2e test: write files, kill the process with SIGKILL (or TerminateProcess on Windows), restart, and check that every committed file is back.
+  - `tmp_is_empty_after_a_restart` (from F3-01) proves the clearing: it writes to `/tmp` and `/home`, restarts, and finds `/tmp` empty while `/home` is kept. The interim host files for last login and the old host `shell.toml` are gone; last login lives in the store.
   - A second browser tab attaches to the same computer and sees the same files.
 
 ### F3-03 · Hardening before agents connect
