@@ -263,7 +263,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A second browser tab attaches to the same computer and sees the same files.
 
 ### F3-03a · Hardening: shell language, rendering and help
-- status: implementing
+- status: reviewing
 - deps: F3-02
 - model: opus
 - area: rows from F2-02, F2-03 and F2-05, plus the F2-04 and F3-01 rows about typo hints, help, `which`, short flags and doc comments
