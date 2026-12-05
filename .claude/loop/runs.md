@@ -109,3 +109,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 08:15 | F2-04 | implementer | opus | item/F2-04 | started
 - 2026-12-05 08:36 | F2-04 | implementer | opus | item/F2-04 | done 530e4c8
 - 2026-12-05 08:36 | F2-04 | reviewer | opus | item/F2-04 | started r1
+- 2026-12-05 08:44 | F2-04 | reviewer | opus | item/F2-04 | CHANGES_REQUESTED r1 (P0 waiting line overwrites other sessions)
+- 2026-12-05 08:44 | F2-04 | fixer | opus | item/F2-04 | started r1 (opus: concurrency + data loss)
