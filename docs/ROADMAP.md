@@ -110,7 +110,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
 ### F1-08 · Fix: Windows port fallback with a wildcard listener
-- status: implementing
+- status: reviewing
 - deps: F1-04
 - model: opus
 - done when:
