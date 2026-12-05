@@ -87,7 +87,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests: the banner in a pseudo-TTY uses the role colors, and the generated palette matches the JSON.
 
 ### F1-06 · Alpine container image and container e2e
-- status: reviewing
+- status: fixing
 - deps: F1-05
 - model: opus
 - done when:
