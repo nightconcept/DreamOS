@@ -25,7 +25,10 @@ fn run(term: &mut Terminal, line: &str, output: &str) -> Result<(), Error> {
 /// Run a line that fails, and give its whole error text, without colors.
 fn error_of(term: &mut Terminal, line: &str) -> Result<String, Error> {
     let got = plain(&term.output_of(line, WAIT)?);
-    assert!(got.starts_with("Error: drsh::"), "{line:?} should fail: {got}");
+    assert!(
+        got.starts_with("Error: drsh::"),
+        "{line:?} should fail: {got}"
+    );
     Ok(got)
 }
 
@@ -51,7 +54,11 @@ fn in_is_the_input_of_a_block() -> Result<(), Error> {
     run(&mut term, "[1, 2] | each { $in * 2 } | math sum", "6")?;
     run(&mut term, "{a: 1} | insert b { $in.a + 1 } | get b", "2")?;
     // A call first in the block takes the input, and `$in` still reads it.
-    run(&mut term, "[[1, 2]] | each { length | $in + 1 }", "╭───┬───╮\n│ 0 │ 3 │\n╰───┴───╯")?;
+    run(
+        &mut term,
+        "[[1, 2]] | each { length | $in + 1 }",
+        "╭───┬───╮\n│ 0 │ 3 │\n╰───┴───╯",
+    )?;
     // A record value is still a value, not a block.
     run(&mut term, "{a: 1} | update a {b: 2} | get a.b", "2")?;
     Ok(())
@@ -108,7 +115,10 @@ fn floats_take_nushell_forms_and_a_bad_number_says_so() -> Result<(), Error> {
     let got = error_of(&mut term, "1.")?;
     assert!(got.contains("× `1.` is not a number"), "{got}");
     assert!(got.contains("╰── not a number"), "{got}");
-    assert!(got.contains("help: a number is like `1`, `-2`, `1.5`, `.5` or `1e3`"), "{got}");
+    assert!(
+        got.contains("help: a number is like `1`, `-2`, `1.5`, `.5` or `1e3`"),
+        "{got}"
+    );
     fails(&mut term, "2x", "`2x` is not a number")?;
     Ok(())
 }
@@ -119,8 +129,16 @@ fn the_whole_right_side_of_a_comparison_reads_bare_words_as_strings() -> Result<
     let mut term = session(&dream)?;
     // `a` and `b` are columns too, but on the right of `==` they are text.
     let rows = "[{n: ab, a: x, b: y}, {n: xy, a: x, b: y}]";
-    run(&mut term, &format!("{rows} | where n == a + b | get n.0"), "ab")?;
-    run(&mut term, &format!("{rows} | where n == b + a | length"), "0")?;
+    run(
+        &mut term,
+        &format!("{rows} | where n == a + b | get n.0"),
+        "ab",
+    )?;
+    run(
+        &mut term,
+        &format!("{rows} | where n == b + a | length"),
+        "0",
+    )?;
     // After `and`, a bare word is a column again.
     run(
         &mut term,
@@ -194,12 +212,20 @@ fn an_int_equals_the_same_float_inside_lists_and_records() -> Result<(), Error> 
     run(&mut term, "1 == 1.0", "true")?;
     run(&mut term, "[1] == [1.0]", "true")?;
     run(&mut term, "{a: [1, 2]} == {a: [1.0, 2]}", "true")?;
-    run(&mut term, "[{n: 1}, {n: 2}] == [{n: 1.0}, {n: 2.0}]", "true")?;
+    run(
+        &mut term,
+        "[{n: 1}, {n: 2}] == [{n: 1.0}, {n: 2.0}]",
+        "true",
+    )?;
     run(&mut term, "[1] != [1.0]", "false")?;
     run(&mut term, "[1] == [1.5]", "false")?;
     run(&mut term, "[1, 2] == [1]", "false")?;
     run(&mut term, "{a: 1} == {b: 1.0}", "false")?;
-    run(&mut term, "[9007199254740993] == [9007199254740992.0]", "false")?;
+    run(
+        &mut term,
+        "[9007199254740993] == [9007199254740992.0]",
+        "false",
+    )?;
     Ok(())
 }
 
@@ -211,7 +237,10 @@ fn sort_by_help_shows_the_column_is_optional() -> Result<(), Error> {
     let mut term = session(&dream)?;
     // The help text has blank lines, so wait for its usage line.
     term.send("help sort-by\r")?;
-    term.expect("Usage:\r\n  <table> | sort-by [--reverse] [column]...\r\n", WAIT)?;
+    term.expect(
+        "Usage:\r\n  <table> | sort-by [--reverse] [column]...\r\n",
+        WAIT,
+    )?;
     term.expect("❯", WAIT)?;
     run(&mut term, "[3, 1, 2] | sort-by | first", "1")?;
     Ok(())
@@ -301,7 +330,10 @@ fn a_table_near_the_output_limit_stays_under_it_with_line_breaks() -> Result<(),
     assert!(plain(&got).contains(" more rows"), "the table is cut");
     // What the line printed, with its `\r\n` line breaks and the last one.
     let bytes = got.len() + 2;
-    assert!(bytes <= 1024 * 1024, "{bytes} bytes is past the 1 MiB limit");
+    assert!(
+        bytes <= 1024 * 1024,
+        "{bytes} bytes is past the 1 MiB limit"
+    );
     Ok(())
 }
 

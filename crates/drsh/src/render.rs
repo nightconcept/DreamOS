@@ -481,7 +481,8 @@ fn grid(
     let bottom = border_line(&widths, "╰", "┴", "╯");
     let rows = columns.first().map_or(0, |c| c.cells.len());
     let mut drawn = 0;
-    let mut breaks = out.matches('\n').count();
+    // The line breaks so far: the frame's, and one before each row.
+    let header_breaks = out.matches('\n').count();
     for r in 0..rows {
         let mut cells: Vec<&Cell> = columns[..kept].iter().map(|c| &c.cells[r]).collect();
         if more {
@@ -489,12 +490,13 @@ fn grid(
         }
         let line = row_text(cells);
         // The terminal gets each line break as `\r\n`: count the `\r`s.
-        if out.len() + breaks + line.len() + bottom.len() + 4 + NOTE_ROOM > MAX_OUTPUT {
+        if out.len() + header_breaks + drawn + line.len() + bottom.len() + 4 + NOTE_ROOM
+            > MAX_OUTPUT
+        {
             break;
         }
         out.push('\n');
         out.push_str(&line);
-        breaks += 1;
         drawn += 1;
     }
     out.push('\n');

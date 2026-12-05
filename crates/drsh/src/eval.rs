@@ -887,9 +887,7 @@ pub(crate) fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error
         .label(format!("{} and {}", left.type_name(), right.type_name()))
     };
     match op {
-        Op::Eq | Op::Ne => {
-            Ok(Value::Bool(equal(left, right) == (op == Op::Eq)))
-        }
+        Op::Eq | Op::Ne => Ok(Value::Bool(equal(left, right) == (op == Op::Eq))),
         Op::Lt | Op::Le | Op::Gt | Op::Ge => {
             let order = match order(left, right) {
                 Some(order) => order,
