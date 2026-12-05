@@ -94,6 +94,9 @@ const term = new Terminal({
   screenReaderMode: config?.screen_reader === true,
   fontFamily: FONT_FAMILY,
   fontSize: FONT_SIZE,
+  // WCAG AA for all text: xterm lifts a color that has less than 4.5:1 on
+  // its background (dark muted text, 4.18:1) just enough to pass.
+  minimumContrastRatio: 4.5,
   scrollback: 5000,
   theme: xtermTheme(),
 });
@@ -113,7 +116,9 @@ lightQuery.addEventListener("change", () => {
   term.options.theme = xtermTheme();
 });
 
-// The socket: keystrokes go up, output comes down. Reconnect on close.
+// The socket: keystrokes go up as text, output comes down. The terminal size
+// goes in the URL, and a resize goes up as a binary JSON message. Reconnect on
+// close.
 const status = document.getElementById("status");
 let socket = null;
 let failures = 0;
@@ -126,7 +131,8 @@ function setStatus(text) {
 
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal`);
+  const size = `cols=${term.cols}&rows=${term.rows}`;
+  const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal?${size}`);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
     socket = ws;
@@ -145,6 +151,11 @@ function connect() {
 
 term.onData((data) => {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(data);
+});
+term.onResize(({ cols, rows }) => {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(new TextEncoder().encode(JSON.stringify({ resize: { cols, rows } })));
+  }
 });
 connect();
 

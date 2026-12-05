@@ -1,5 +1,5 @@
 //! F1-04: the web terminal page. The server side: the `theme` setting, the
-//! vendored assets, and the echo that the page shows.
+//! vendored assets, and the typed text that the page shows.
 
 use std::fs;
 use std::time::Duration;
@@ -110,11 +110,14 @@ fn enter_echoes_a_new_line() -> Result<(), Error> {
 }
 
 #[test]
-fn backspace_echoes_an_erase() -> Result<(), Error> {
+fn backspace_erases_one_cell() -> Result<(), Error> {
+    // Since F2-01 drsh edits the line: Backspace redraws it without the cell
+    // (clear to the end of the screen, then `❯ a`).
     let dream = Dream::start()?;
     let mut term = dream.terminal()?;
     term.send("ab")?;
+    term.expect("ab", WAIT)?;
     term.send("\u{7f}")?;
-    term.expect("ab\u{8} \u{8}", WAIT)?;
+    term.expect("\r\x1b[J\x1b[32m❯\x1b[0m a", WAIT)?;
     Ok(())
 }

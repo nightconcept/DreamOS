@@ -69,6 +69,39 @@ impl From<tungstenite::Error> for Error {
     }
 }
 
+/// The build info the binary under test should show, read from git the
+/// way a person would: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build (the
+/// commit date in UTC), or `0.1.0` when HEAD is the release tag `v0.1.0`.
+/// `None` when git cannot tell (no git, or not a checkout).
+pub fn build_info_from_git() -> Option<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .env("TZ", "UTC")
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    let tags = git(&["tag", "--points-at", "HEAD"])?;
+    if tags.lines().any(|t| t == format!("v{version}")) {
+        return Some(version.to_owned());
+    }
+    let sha = git(&["rev-parse", "--short=7", "HEAD"])?;
+    let date = git(&[
+        "log",
+        "-1",
+        "--format=%cd",
+        "--date=format-local:%Y-%m-%d",
+        "HEAD",
+    ])?;
+    Some(format!("{version} ({date} {sha})"))
+}
+
 /// The path of the `dream` binary under test.
 ///
 /// `DREAM_BIN` wins. Otherwise `<target>/debug/dream[.exe]`, where `<target>`
@@ -370,6 +403,12 @@ impl Dream {
         self.socket("/ws/terminal")
     }
 
+    /// Open the terminal WebSocket for a terminal of `cols` x `rows` cells
+    /// (`/ws/terminal?cols=<cols>&rows=<rows>`). `terminal()` is 80 x 24.
+    pub fn terminal_sized(&self, cols: u16, rows: u16) -> Result<Terminal, Error> {
+        self.socket(&format!("/ws/terminal?cols={cols}&rows={rows}"))
+    }
+
     /// Open the terminal WebSocket on another host name for this process's
     /// port, like `[::1]` (the address a browser uses for `localhost` on
     /// macOS).
@@ -464,6 +503,29 @@ impl Terminal {
     pub fn send(&mut self, text: &str) -> Result<(), Error> {
         self.ws.send(Message::text(text))?;
         Ok(())
+    }
+
+    /// Tell the server the terminal is now `cols` x `rows` cells, as the page
+    /// does when its window resizes.
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<(), Error> {
+        let json = format!(r#"{{"resize":{{"cols":{cols},"rows":{rows}}}}}"#);
+        self.ws.send(Message::binary(json.into_bytes()))?;
+        Ok(())
+    }
+
+    /// Everything received so far, escapes included.
+    pub fn screen(&self) -> &str {
+        &self.screen
+    }
+
+    /// Everything received up to the end of the last `expect` match.
+    pub fn matched(&self) -> &str {
+        &self.screen[..self.cursor]
+    }
+
+    /// Everything received after the last `expect` match.
+    pub fn unmatched(&self) -> &str {
+        &self.screen[self.cursor..]
     }
 
     /// Wait until `text` appears in output not yet matched. On timeout, the

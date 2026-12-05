@@ -1,4 +1,5 @@
 // F1-04: the web terminal page, driven in a real browser against the real binary.
+// Since F2-01 the server runs drsh: typed text shows after the `❯ ` prompt.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -62,16 +63,17 @@ function backgrounds(page) {
 }
 
 for (const [scheme, theme] of [["dark", DARK], ["light", LIGHT]]) {
-  test(`typing hello shows the echo in Tokyo Night ${scheme}`, async ({ page }) => {
+  test(`typing hello shows it on the input line in Tokyo Night ${scheme}`, async ({ page }) => {
     dream = await startDream({ home });
     await page.emulateMedia({ colorScheme: scheme });
     await openTerminal(page, dream.url);
 
     await page.keyboard.type("hello");
-    await expectScreen(page, "hello");
+    await expectScreen(page, "❯ hello");
     await page.keyboard.press("Enter");
     await page.keyboard.type("echo from dream: wide 🥺, nerd  , no ligatures -> != ===");
-    await expectScreen(page, "hello\necho from dream");
+    await expectScreen(page, "❯ hello\nError: unknown command `hello`");
+    await expectScreen(page, "❯ echo from dream");
 
     expect(await backgrounds(page)).toEqual({
       page: rgb(theme.tokens.bg),
@@ -133,9 +135,11 @@ test("the page reconnects after a server restart on the same port, without a rel
   dream = await startDream({ home, port });
   expect(dream.url).toBe(`http://127.0.0.1:${port}`);
   await expect(page.locator("#status")).toBeHidden({ timeout: 15_000 });
-  await page.keyboard.press("Enter");
+  // The new process starts a new session: a greeting, then a fresh prompt.
+  await expectScreen(page, "Last login:");
   await page.keyboard.type("after");
-  await expectScreen(page, "before\nafter");
+  await expectScreen(page, "❯ after");
+  expect(await screen(page)).toContain("❯ before");
   expect(await page.evaluate(() => window.notReloaded)).toBe(true);
 });
 
@@ -214,13 +218,15 @@ test("a wide emoji takes two cells (unicode11)", async ({ page }) => {
   await expectScreen(page, "a🥺b");
   const cells = await page.evaluate(() => {
     const term = window.dreamTerminal;
-    const line = term.buffer.active.getLine(0);
+    const buffer = term.buffer.active;
+    // The input line: "❯ a🥺b", so `a` is in cell 2.
+    const line = buffer.getLine(buffer.baseY + buffer.cursorY);
     const cell = (x) => line.getCell(x);
     return {
       version: term.unicode.activeVersion,
-      emoji: [cell(1).getChars(), cell(1).getWidth()],
-      spacer: cell(2).getWidth(),
-      after: [cell(3).getChars(), cell(3).getWidth()],
+      emoji: [cell(3).getChars(), cell(3).getWidth()],
+      spacer: cell(4).getWidth(),
+      after: [cell(5).getChars(), cell(5).getWidth()],
     };
   });
   expect(cells).toEqual({ version: "11", emoji: ["🥺", 2], spacer: 0, after: ["b", 1] });

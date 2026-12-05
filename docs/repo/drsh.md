@@ -7,9 +7,9 @@ rewrites into TypeScript calls.
 ## One runtime, two ways to write
 
 ```text
-dream:/home $ ls | where size > 1kb | sort-by modified | first 5        # command syntax (Nushell-style)
-dream:/home $ const big = ls().filter(f => f.size > 1024)               # TypeScript
-dream:/home $ big | select name size                                    # mix both
+❯ ls | where size > 1kb | sort-by modified | first 5        # command syntax (Nushell-style)
+❯ const big = ls().filter(f => f.size > 1024)               # TypeScript
+❯ big | select name size                                    # mix both
 ```
 
 - **Command syntax:** `cmd arg --flag value | cmd2 ...`. drsh rewrites it into

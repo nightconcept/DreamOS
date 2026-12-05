@@ -23,6 +23,21 @@ const CONFIG_TOML: &str = "\
 # screen_reader = false
 ";
 
+const SHELL_TOML: &str = "\
+# drsh settings. Every setting is commented out and shows its default.
+# Remove the leading `# ` from a line to change it. A new session reads it.
+
+# Print the greeting when a session starts.
+# greeting = true
+
+# The segments of the prompt's info line.
+# [prompt]
+# clock = true    # the time, first on the line
+# folder = true   # the current folder
+# apps = true     # the running apps count, when it is more than 0
+# took = true     # how long the last line ran, when it took more than 2 s
+";
+
 /// `DREAM_HOME` if it is set, else the platform default.
 pub fn resolve() -> Result<PathBuf, String> {
     match std::env::var_os("DREAM_HOME") {
@@ -57,23 +72,24 @@ pub fn user_home() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// Create the home layout: `config.toml` (kept if it exists) and
-/// `computers/default/`.
+/// Create the home layout: `config.toml` and `computers/default/` with
+/// `config/shell.toml`. Files that exist are kept.
 pub fn prepare(home: &Path) -> Result<(), String> {
-    let computer = home.join("computers").join("default");
-    fs::create_dir_all(&computer)
-        .map_err(|e| format!("cannot create {}: {e}", computer.display()))?;
-    let config = home.join("config.toml");
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&config)
-    {
+    let shell_config = home.join("computers").join("default").join("config");
+    fs::create_dir_all(&shell_config)
+        .map_err(|e| format!("cannot create {}: {e}", shell_config.display()))?;
+    create_new(&home.join("config.toml"), CONFIG_TOML)?;
+    create_new(&shell_config.join("shell.toml"), SHELL_TOML)
+}
+
+/// Write `text` to a new file at `path`. An existing file is kept.
+fn create_new(path: &Path, text: &str) -> Result<(), String> {
+    match OpenOptions::new().write(true).create_new(true).open(path) {
         Ok(mut file) => file
-            .write_all(CONFIG_TOML.as_bytes())
-            .map_err(|e| format!("cannot write {}: {e}", config.display())),
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("cannot write {}: {e}", path.display())),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(format!("cannot create {}: {e}", config.display())),
+        Err(e) => Err(format!("cannot create {}: {e}", path.display())),
     }
 }
 

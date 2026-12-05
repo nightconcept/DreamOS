@@ -59,9 +59,15 @@ target/              every build and test output (gitignored)
 
 - `crates/dream`: the binary. Dependencies: tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
-  (browser), socket2 (listening sockets), toml (`config.toml`), and
-  windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE`).
-  - `dream --version` prints `dream 0.1.0`.
+  (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
+  local UTC offset for the shell clock), and windows-sys (Windows only,
+  `SO_EXCLUSIVEADDRUSE`).
+  - `dream --version` prints `dream <build info>`, for example
+    `dream 0.1.0 (2026-12-04 a1b2c3d)`. `build.rs` stamps the build info from
+    git (the commit date in UTC and the short hash), or from
+    `DREAM_BUILD_DATE` and `DREAM_BUILD_SHA`. A build of the tag `v0.1.0`
+    shows `0.1.0`, and a build with no git and no overrides shows
+    `0.1.0 (unknown)`. The banner and the shell greeting show the same string.
   - `dream` with no command is `dream up`, and takes the same flags.
   - `dream up [--port <n>] [--host <addr>] [--no-open] [--ready-json] [--dev]`
     serves on `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
@@ -77,7 +83,7 @@ target/              every build and test output (gitignored)
     macOS and Linux and 3 s on Windows, where a refused loopback connect takes
     about 2 s. If the host has no IPv6 loopback, it serves IPv4 only.
     `--port 0` lets the OS pick a port. It prints a vite-style banner
-    (`DREAM v0.1.0  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
+    (`DREAM v<build info>  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
     `NO_COLOR` turns them off. It opens the default browser unless
     `--no-open` is set or `open_browser = false` is in `config.toml`.
@@ -101,7 +107,8 @@ target/              every build and test output (gitignored)
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
     the banner. The e2e harness takes the first stdout line that is this JSON.
   - It creates `DREAM_HOME` with `config.toml` (commented defaults, kept if it
-    exists) and `computers/default/`.
+    exists) and `computers/default/` with `config/shell.toml` (commented
+    defaults, kept if it exists).
   - Ctrl-C (and Ctrl-Break on Windows) shuts down cleanly with exit code 0.
   - Without `--dev`, `GET /<path>` serves the `web/` files embedded in the
     binary (`/` is `index.html`). With `--dev`, it reads them from the source
@@ -109,9 +116,14 @@ target/              every build and test output (gitignored)
     sends `reload` on the WebSocket `/__dream/reload` when a file in `web/`
     changes.
   - `GET /api/config` gives the page its settings: `{"theme":"auto","screen_reader":false}`.
-  - `/ws/terminal` is a WebSocket that echoes each text message back. Enter
-    (`\r`) echoes as `\r\n` and Backspace (DEL) as `\b \b`. F2 replaces the
-    echo with drsh.
+  - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
+    messages are keystrokes, and the server sends drsh's output back as text.
+    The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,
+    80x24 if absent) and sends a resize as a binary JSON message
+    `{"resize":{"cols":120,"rows":40}}`. Each socket is one session: it starts
+    with `Input::Start` (client `browser`), then each message is
+    `Input::Keys`, and a timer that drsh asked for comes back as
+    `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11 and web-links
   addons) on `/ws/terminal`. It loads the xterm theme from
@@ -119,9 +131,28 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-- `crates/drsh`: the shell library. `build.rs` generates `drsh::theme` (the
-  `Role` enum and both palettes) from `web/theme/tokyo-night.json`. The `dream`
-  banner takes its colors from `Role`.
+- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`) and
+  unicode-width (cell widths). No tokio, rusqlite, `std::fs` or `std::net`.
+  - `Drsh::init() -> State` and
+    `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
+    `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
+    terminal) or `Timer`. `Host` is the `sys` primitives: `now`, `term_size`,
+    `shell_config`, `last_login`, `record_login` and `running_apps`.
+  - The line editor: insert, Backspace, Delete, Left, Right, Home and End
+    (and Ctrl-A, Ctrl-E), Ctrl-C (cancel the line, or stop a running line),
+    Ctrl-L (clear the screen, keep the line), and Up and Down through the
+    session history. Long lines wrap.
+  - The greeting and the two-line prompt from [drsh.md](drsh.md), flush
+    left. The session starts in `/home`. drsh sets the terminal title to
+    `dream — <folder>` (OSC 2).
+  - **The interim evaluator** (`eval.rs`) runs a line until the TypeScript
+    runtime and the stdlib (F2-02, F2-03) replace it. An empty line succeeds.
+    `echo <text>` prints the text. `sleep <n><unit>` (`ms`, `s`, `sec`,
+    `min`) waits through a host timer. Any other line fails with
+    `Error: unknown command `<name>``.
+  - `build.rs` generates `drsh::theme` (the `Role` enum and both palettes)
+    from `web/theme/tokyo-night.json`. The `dream` banner takes its colors
+    from `Role`.
 - `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`, and
   `src/container.rs` for `Dream::container()`) and the tests.
   Dependencies: tempfile, tungstenite, ureq, serde_json.
@@ -187,6 +218,11 @@ compatibility), but the names are familiar:
 
 - `config.toml`: settings
 - `computers/default/dream.db`: the journal and state of one computer
+- `computers/default/config/shell.toml`: the shell config. The shell sees it
+  as `/config/shell.toml`. F3 moves it into Dream's own `/config`.
+- `computers/default/last-login.json`: the last session start (time and
+  client) for the greeting. Only the `dream` crate writes it, through
+  `Host::record_login`. F3 replaces it with the SQLite journal.
 - `token`: the RPC bearer token (0600)
 - `run.json`: the URL and process id of the running computer (removed on exit)
 

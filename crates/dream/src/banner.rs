@@ -2,7 +2,7 @@
 //!
 //! ```text
 //!
-//!   DREAM v0.1.0  ready in 123 ms
+//!   DREAM v0.1.0 (2026-12-04 a1b2c3d)  ready in 123 ms
 //!
 //!   ➜  Local:   http://localhost:7777/
 //!   ➜  Data:    ~/.config/dream
@@ -45,7 +45,7 @@ pub fn write(out: &mut impl Write, ready_ms: u128, urls: &[Url], home: &Path) ->
         paint(Role::BannerName, "DREAM"),
         paint(
             Role::BannerVersion,
-            &format!("v{}", env!("CARGO_PKG_VERSION"))
+            &format!("v{}", env!("DREAM_BUILD_VERSION"))
         ),
     );
     let ready = format!(

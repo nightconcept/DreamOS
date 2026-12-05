@@ -45,7 +45,11 @@ fn dream_with_no_subcommand_serves_on_7777_or_the_next_free_port() -> Result<(),
 fn banner_shows_the_version_and_the_ready_time_in_ms() -> Result<(), Error> {
     let dream = start_with_banner(Dream::launch()?)?;
     let out = dream.stdout();
-    assert!(out.contains("DREAM v0.1.0"), "no version:\n{out}");
+    let build = dream_e2e::build_info_from_git().expect("git can read the build info");
+    assert!(
+        out.contains(&format!("DREAM v{build}  ready in ")),
+        "no version {build:?}:\n{out}"
+    );
     let after = out
         .split_once("ready in ")
         .map(|(_, rest)| rest)

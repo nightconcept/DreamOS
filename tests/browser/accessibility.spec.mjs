@@ -29,6 +29,12 @@ async function openTerminal(page, url) {
   await page.locator("#terminal .xterm").click();
 }
 
+/** The row the cursor is on: the input line after `❯ `. */
+function inputLine() {
+  const buffer = window.dreamTerminal.buffer.active;
+  return buffer.getLine(buffer.baseY + buffer.cursorY).translateToString(true);
+}
+
 function option(page, name) {
   return page.evaluate((n) => window.dreamTerminal.options[n], name);
 }
@@ -56,7 +62,7 @@ test("screen_reader off (the default) keeps the rows out of the accessibility tr
   await openTerminal(page, dream.url);
   expect(await option(page, "screenReaderMode")).toBe(false);
   await page.keyboard.type("hello silent");
-  await expect.poll(() => page.evaluate(() => window.dreamTerminal.buffer.active.getLine(0).translateToString(true))).toContain("hello silent");
+  await expect.poll(() => page.evaluate(`(${inputLine})()`)).toContain("hello silent");
   expect(await page.locator("#terminal").ariaSnapshot()).not.toContain("hello silent");
 });
 
@@ -115,7 +121,7 @@ for (const scheme of ["dark", "light"]) {
     await page.emulateMedia({ colorScheme: scheme });
     await openTerminal(page, dream.url);
     await page.keyboard.type("hello");
-    await expect.poll(() => page.evaluate(() => window.dreamTerminal.buffer.active.getLine(0).translateToString(true))).toContain("hello");
+    await expect.poll(() => page.evaluate(`(${inputLine})()`)).toContain("hello");
     const { violations } = await new AxeBuilder({ page }).analyze();
     const bad = violations.filter((v) => v.impact === "serious" || v.impact === "critical");
     expect(bad.map((v) => `${v.id}: ${v.help} (${v.nodes.map((n) => n.target).join(", ")})`)).toEqual([]);

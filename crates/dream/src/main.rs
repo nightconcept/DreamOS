@@ -3,6 +3,7 @@
 mod banner;
 mod home;
 mod listen;
+mod session;
 mod web;
 
 use std::io::Write;
@@ -12,7 +13,8 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use axum::Router;
-use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::extract::RawQuery;
+use axum::extract::ws::WebSocketUpgrade;
 use axum::response::Response;
 use axum::routing::get;
 use clap::{Args, Parser, Subcommand};
@@ -21,7 +23,7 @@ use tokio::sync::watch;
 #[derive(Parser)]
 #[command(
     name = "dream",
-    version,
+    version = env!("DREAM_BUILD_VERSION"),
     about = "Dream: an AI-native virtual operating system",
     long_about = "Dream: an AI-native virtual operating system\n\n\
         With no command, `dream` runs `dream up`.\n\
@@ -136,6 +138,12 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
+    let computer = home.join("computers").join("default");
+    let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
+        let size = session::size_from_query(query.as_deref());
+        let host = session::DreamHost::new(computer.clone(), size);
+        std::future::ready::<Response>(upgrade.on_upgrade(move |socket| session::run(socket, host)))
+    };
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
         .route(
@@ -228,27 +236,6 @@ async fn ctrl_c() {
         // (terminate) stays in place, so wait forever here.
         if tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
-        }
-    }
-}
-
-async fn terminal(upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(echo)
-}
-
-/// Echo each text message back, like a terminal line discipline: Enter
-/// (`\r`) starts a new line and Backspace (DEL) erases one cell. F2 replaces
-/// this with the shell.
-async fn echo(mut socket: WebSocket) {
-    while let Some(Ok(message)) = socket.recv().await {
-        if let Message::Text(text) = message {
-            let echoed = text
-                .as_str()
-                .replace('\r', "\r\n")
-                .replace('\u{7f}', "\u{8} \u{8}");
-            if socket.send(Message::Text(echoed.into())).await.is_err() {
-                break;
-            }
         }
     }
 }

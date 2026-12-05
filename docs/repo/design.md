@@ -265,31 +265,25 @@ hints. Numbers use base09 orange, as base16 styling and Tokyo Night do.
 | help text | default | `39` |
 | `warning:` title | 3 yellow, bold | `1;33` |
 
-### Prompt
-
-`dream:/home $ ` is the prompt.
-
-| Role | Index | SGR |
-|---|---|---|
-| `dream:` | 20 muted | `38;5;20` |
-| cwd | 4 blue, bold | `1;34` |
-| `$` | 5 magenta | `35` |
-| `$` after a failed command | 1 red | `31` |
-| typed input | default | `39` |
-
 ### Session start and prompt
 
-Roles for the greeting and the two-line prompt in [drsh.md](drsh.md).
+Roles for the greeting and the two-line prompt in [drsh.md](drsh.md). The
+prompt has no other form: the info line, then `❯ ` and the input.
 
-| Role | Index | SGR |
-|---|---|---|
-| crescent glyph (accent) | 4 blue | `34` |
-| greeting name and version | default, bold | `1` |
-| active theme name, `muted` | 20 muted | `38;5;20` |
-| `❯` after success | 2 green | `32` |
-| `❯` after an error | 1 red | `31` |
-| `❯` while a line runs | 4 blue | `34` |
-| clock | 20 muted | `38;5;20` |
+| Role | Key | Index | SGR |
+|---|---|---|---|
+| crescent glyph (accent) | `greeting-glyph` | 4 blue | `34` |
+| greeting name and version | `greeting-name` | default, bold | `1` |
+| dev build stamp `(2026-12-04 a1b2c3d)`, `Last login:` line | `greeting-detail` | 20 muted | `38;5;20` |
+| fresh-computer line | `greeting-text` | default | `39` |
+| folder glyph and current folder | `prompt-folder` | 4 blue, bold | `1;34` |
+| apps glyph and running apps count | `prompt-apps` | 5 magenta | `35` |
+| hourglass glyph and `took <duration>` | `prompt-took` | 3 yellow | `33` |
+| clock glyph and time, first on the info line | `prompt-clock` | 20 muted | `38;5;20` |
+| `❯` after success | `prompt-ok` | 2 green | `32` |
+| `❯` after an error | `prompt-error` | 1 red | `31` |
+| `❯` while a line runs | `prompt-running` | 4 blue | `34` |
+| typed input | `prompt-input` | default | `39` |
 
 ### `dream up` banner (host terminal, indices 0–15 only)
 
@@ -353,9 +347,10 @@ Large text and UI parts need 3:1.
 - **Dark `fg-muted` `#787c99`: 4.18:1 on `bg`, 4.40:1 on `bg-alt`.** It passes
   3:1 only. No official slot lies between base04 and base05. We keep it, and
   limit it to text that is not essential: null markers, `…`, line numbers, the
-  `dream:` prompt prefix, the index column in surfaces, placeholders with a
+  prompt clock, the greeting's build stamp and last login, the index column in surfaces, placeholders with a
   label, disabled text. Error help, tab labels, input values and banner labels
-  use `fg`.
+  use `fg`. The web terminal sets xterm's `minimumContrastRatio` to 4.5, so
+  it draws muted text a little lighter where it would miss 4.5:1.
 - **`fg-subtle` and ANSI 8 (2.00:1 dark, 2.35:1 light).** Decoration only:
   table borders and separators. Cell text keeps its own color.
 - **ANSI 0, 18 and 19.** These are background shades. Do not use them for

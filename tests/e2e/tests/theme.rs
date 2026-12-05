@@ -134,7 +134,9 @@ fn roles_give_the_sgr_codes_in_the_design_tables() {
         (Role::Directory, 4, "1;34"),
         (Role::ErrorTitle, 1, "1;31"),
         (Role::WarningTitle, 3, "1;33"),
-        (Role::PromptSymbol, 5, "35"),
+        (Role::PromptOk, 2, "32"),
+        (Role::PromptFolder, 4, "1;34"),
+        (Role::PromptTook, 3, "33"),
         (Role::BannerName, 4, "1;34"),
         (Role::BannerPort, 6, "1;36"),
     ];
@@ -313,7 +315,8 @@ mod banner_in_a_terminal {
     #[test]
     fn banner_in_a_terminal_uses_the_role_colors() {
         let out = banner(false);
-        let version = env!("CARGO_PKG_VERSION");
+        // The version carries the build info (F2-01).
+        let version = dream_e2e::build_info_from_git().expect("git can read the build info");
         let name = format!("\x1b[1;34mDREAM\x1b[0m \x1b[35mv{version}\x1b[0m");
         for want in [
             name.as_str(),
