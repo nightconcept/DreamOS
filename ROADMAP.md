@@ -69,8 +69,10 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - `web/index.html` shows a full-window terminal using vendored xterm.js (`web/vendor/xterm/`, with its license). There is no bundler.
   - The font stack is vendored in `web/fonts/` with its licenses. It is JetBrains Mono (variable woff2, regular and italic, OFL), then Symbols Nerd Font Mono (MIT; powerline, devicons, codicons), then the system emoji font. Ligatures are off. The xterm.js `unicode11` addon is on, so wide glyphs and emoji take the right number of cells.
   - The page connects to `/ws/terminal`. Keystrokes go up and output comes down. It reconnects after a server restart without a page reload.
+  - Colors come from `docs/repo/design.md`. The xterm theme loads from `web/theme/tokyo-night.json`. The page uses the semantic tokens in `web/theme/tokyo-night.css`, and no hex values are hard-coded elsewhere.
+  - Tokyo Night Dark and Light are the defaults. `auto` follows the OS (`prefers-color-scheme`) and switches live when the OS changes. `theme = "auto" | "tokyo-night-dark" | "tokyo-night-light"` in `config.toml` overrides it.
   - For now, the server echoes the input lines back (the shell replaces this in F2).
-  - Using the existing Playwright setup in `tests/browser` (from the `dream-screenshot` skill), add `playwright.config` with output in `target/browser/`. Add a test that opens the page, types `hello`, sees the echo, and saves `target/browser/screenshots/terminal.png`.
+  - Using the existing Playwright setup in `tests/browser` (from the `dream-screenshot` skill), add `playwright.config` with output in `target/browser/`. Add a test that opens the page, types `hello`, sees the echo, and saves `target/browser/screenshots/terminal-dark.png` and `terminal-light.png` (emulating each color scheme).
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
 ## F2 · drsh, the Dream shell
@@ -119,7 +121,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 - deps: F2-03
 - model: opus
 - done when:
-  - Tables render in Nushell's style: rounded borders, a `#` index column, colors for each type, fitted to the terminal width, with `…` truncation. Records and lists render as `docs/repo/drsh.md` describes.
+  - Tables render in Nushell's style: rounded borders, a `#` index column, colors for each type, fitted to the terminal width, with `…` truncation. Every color is an ANSI palette index from the role table in `docs/repo/design.md`, never a hex value, so output follows the theme. Records and lists render as `docs/repo/drsh.md` describes.
   - Errors render in Nushell's style: the name, the source line, and a `╰──` marker. TypeScript errors map back through the rewrite to the span the user typed.
   - e2e tests cover rendering at 80 and 120 columns, a parse error, a TypeScript runtime error, and an unknown command.
 
@@ -253,7 +255,7 @@ HTML or JS.
 - done when:
   - `view(state)` returns a surface tree made of these primitives: `text`, `button`, `input`, `list`, `table`, `row`, `column` and `panel`. Each node has a stable id, and the schema is versioned (`surface/1`) and documented in `docs/repo/surfaces.md`.
   - drsh validates every tree. An unknown node, a bad prop, or raw HTML in it is rejected with an error. No surface path can inject HTML or JS.
-  - The page shows a running app's surface in a pane beside the terminal. Several apps show as tabs. The renderer sends only the changed nodes. It uses the font stack and the terminal theme, and it handles focus and keyboard access.
+  - The page shows a running app's surface in a pane beside the terminal. Several apps show as tabs. The renderer sends only the changed nodes. It uses the font stack and the surface/1 tokens from `docs/repo/design.md`, in both Tokyo Night themes, and it handles focus and keyboard access.
   - UI events (a click, an input change, a submit) become typed messages to `update`. They are recorded like any other input.
   - Commands can return a surface too: `ls | table --interactive` opens a sortable table pane.
   - Browser e2e tests (with screenshots) cover rendering each primitive, a click that changes state, an input submit, tabs with two apps, and a rejected bad tree.
