@@ -64,3 +64,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:07 | F1-06 | fixer | sonnet | item/F1-06 | started r1
 - 2026-12-04 21:08 | F1-06 | fixer | sonnet | item/F1-06 | done 58cd5ce
 - 2026-12-04 21:08 | F1-06 | reviewer | opus | item/F1-06 | started r2
+- 2026-12-04 21:10 | F2-01 | reviewer | opus | item/F2-01 | CHANGES_REQUESTED r1 (scrollback ❯ stays accent)
+- 2026-12-04 21:10 | F2-01 | fixer | sonnet | item/F2-01 | started r1
