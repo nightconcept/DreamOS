@@ -84,3 +84,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:41 | F1-10 | reviewer | opus | item/F1-10 | started r1
 - 2026-12-04 21:45 | F1-10 | reviewer | opus | item/F1-10 | PASS r1, merged
 - 2026-12-04 21:45 | F1 | feature | - | dev/0.1.0 | DONE, pushed
+- 2026-12-04 22:05 | F2-02 | implementer | opus | item/F2-02 | done c1df517
+- 2026-12-04 22:05 | F2-02 | reviewer | opus | item/F2-02 | started r1 (CI dispatched on item branch)
