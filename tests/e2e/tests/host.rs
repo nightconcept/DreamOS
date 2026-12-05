@@ -70,6 +70,21 @@ fn host_0_0_0_0_serves_on_every_interface_and_shows_a_network_line() -> Result<(
 }
 
 #[test]
+fn host_double_colon_shows_the_ipv6_loopback_as_its_local_url() -> Result<(), Error> {
+    if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_err() {
+        eprintln!("skipped: this machine has no IPv6 loopback");
+        return Ok(());
+    }
+    let dream = start(&["--host", "::", "--port", "0"])?;
+    let port = port_of(dream.url());
+    let out = dream.stdout();
+    let local = format!("➜  Local:   http://[::1]:{port}/");
+    assert!(out.contains(&local), "banner has no {local:?}:\n{out}");
+    assert!(!out.contains("localhost"), "banner names localhost:\n{out}");
+    Ok(())
+}
+
+#[test]
 fn host_127_0_0_1_listens_on_that_address_only() -> Result<(), Error> {
     let dream = start(&["--host", "127.0.0.1", "--port", "0"])?;
     let port = port_of(dream.url());

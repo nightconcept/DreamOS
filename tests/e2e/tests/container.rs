@@ -107,3 +107,25 @@ fn container_runs_dream_as_a_non_root_user() -> Result<(), Error> {
     assert_eq!(ids, ["10001"; 4], "uid line {uid:?}");
     Ok(())
 }
+
+#[test]
+fn container_is_healthy_with_the_port_from_config_toml() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    // No `--port` and no environment variable: only config.toml names 8123.
+    let mut dream = Dream::container_with_config("port = 8123", 8123)?;
+    dream.wait_healthy()?;
+    assert_eq!(dream.exec(&["cat", "/data/port"])?.trim(), "8123");
+    Ok(())
+}
+
+#[test]
+fn container_is_healthy_on_the_default_port() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    let mut dream = Dream::container()?;
+    dream.wait_healthy()?;
+    Ok(())
+}

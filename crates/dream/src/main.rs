@@ -122,6 +122,10 @@ async fn serve(
         None => listen::bind(wanted).await?,
     };
     let (ready, urls) = addresses(args.host, port);
+    // The container healthcheck reads the port from here, whatever chose it
+    // (`--port`, `port` in config.toml, or the next free port). Dream runs
+    // fine without it, so a failure to write it is not an error.
+    let _ = std::fs::write(home.join("port"), port.to_string());
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
@@ -199,10 +203,13 @@ fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {
                 IpAddr::V6(_) => IpAddr::from(Ipv6Addr::LOCALHOST),
             };
             let network = format!("{}/", at(lan_address(ip).unwrap_or(ip)));
-            (
-                at(loopback),
-                vec![localhost(), banner::Url::Network(network)],
-            )
+            // On `::` the page opens at `[::1]`, like the ready URL, not
+            // `localhost` (which a browser may resolve to 127.0.0.1).
+            let local = match ip {
+                IpAddr::V4(_) => localhost(),
+                IpAddr::V6(_) => banner::Url::Local(format!("{}/", at(loopback))),
+            };
+            (at(loopback), vec![local, banner::Url::Network(network)])
         }
         Some(ip) if ip.is_loopback() => (at(ip), vec![banner::Url::Local(format!("{}/", at(ip)))]),
         Some(ip) => (at(ip), vec![banner::Url::Network(format!("{}/", at(ip)))]),

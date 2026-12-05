@@ -43,9 +43,9 @@ Rules:
 | F2-06-pre r2 | Local-time `Date` methods use the host time zone | F3-03c · local_time_in_an_app_uses_the_recorded_offset_not_the_host_time_zone |
 | F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
 | F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile | F3-03c · eval_and_function_constructors_are_blocked_in_an_app |
-| F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
-| F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
-| F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |
+| F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line | F3-03d · the_green_mark_lands_on_the_right_row_after_a_resize_that_unwraps_the_line, the_green_mark_lands_on_the_right_row_after_a_resize_that_wraps_the_line, no_mark_is_repainted_when_the_line_has_scrolled_off_the_screen |
+| F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck | F3-03d · host_double_colon_shows_the_ipv6_loopback_as_its_local_url, container_is_healthy_with_the_port_from_config_toml, dream_writes_the_port_it_listens_on_to_home_port |
+| F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset | F3-03d · requireWebgl in look.spec.mjs fails on CI instead of skipping (checked by running with `CI=1` and no WebGL) |
 | F2-02 r2 | No cap on total session variable memory: a session can add about 16 MB per line without bound | F3-03b · the_session_variables_together_stay_under_16_mib |
 | F2-02 r2 | Float arithmetic still yields `Infinity`/`NaN` (only literals are rejected); these have no JSON form and must be handled before the F2-06 app boundary | F2-06 · infinity_and_nan_cross_the_app_boundary |
 | F2-02 r2 | `[1] == [1.0]` is false while `1 == 1.0` is true | F3-03a · an_int_equals_the_same_float_inside_lists_and_records |
@@ -58,7 +58,7 @@ Rules:
 | F2-03 r1 | The `╰── label` row of an error is not cut to the terminal width, so it wraps on a phone | F3-03a · the_label_of_an_error_is_cut_to_a_narrow_terminal |
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells | F3-03a · records_with_different_columns_draw_one_table_with_empty_cells |
 | F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |
-| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test |
+| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-03d · pixel-ratio.spec.mjs: the terminal fits the viewport and draws every column (DPR 2 and 3, desktop and phone) |
 | F2-04 r3 | A line that changes more than 256 paths fails every line waiting at that moment, even on unrelated paths (commit-side cap; counts touched-and-saved paths twice). Nothing is lost; document it in drsh.md and count each changed path once | F3-03b · a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder |
 | F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) | F3-03b · du_and_a_big_recursive_copy_work_on_a_full_filesystem |
 | F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
@@ -76,7 +76,7 @@ Rules:
 | F2-06 r2 | The `busy` message says stuck calls "ran past their time limit", but Ctrl-C-abandoned calls count too | F3-03c · at_most_four_stuck_app_calls_run_at_once |
 | F2-06 r2 | A Ctrl-C in the same message as Enter (a paste) does not stop the line | F3-03c · ctrl_c_in_the_same_message_as_enter_stops_the_app |
 | F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) | F3-03c · keys_typed_while_sleep_waits_run_after_it_as_during_an_app_call |
-| F2-06 r2 | A session does not see `kill` until its queued keys have run |
+| F2-06 r2 | A session does not see `kill` until its queued keys have run | F3-03d · a_killed_session_does_not_run_the_keys_it_had_queued |
 | F2-06 r2 | `which and` says `keyword`; Nushell finds nothing | F3-03c · which_always_has_a_path_column_and_finds_no_word_operator |
 | F2-06 r2 | The 10 s per-line app budget reads the wall clock, not a monotonic clock | F3-03c · a_jump_of_the_wall_clock_does_not_use_up_the_time_of_app_calls |
 | F2-06 r1 | The engine panic guard has no test | F3-03c · a_panic_in_the_app_engine_fails_the_call_and_the_session_goes_on |
@@ -94,7 +94,7 @@ Rules:
 | F3-02 r1 | DREAM_FAULT cannot target the commit a waiting line makes when its timer fires; the conformance suite has no boundary kill there | F3-03b · a_kill_at_each_boundary_of_a_waiting_lines_commit_recovers |
 | F3-02 r1 | Every line costs two full disk syncs, even a read-only line |
 | F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table | F3-03b · a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder |
-| F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) |
+| F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) | F3-03d · the greeting after a reconnect starts on its own line, not after the old prompt |
 | F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) | F3-03b · history_is_shared_and_a_reconnecting_tab_keeps_its_own_folder |
 | F3-03a r1 | `0x10` and `1_000` (Nushell number forms) are rejected | |
 | F3-03a r1 | `where { $in > 1 }`, `let x = { $in }` and `update a { { $in } }` fail with a confusing "record key" error | |

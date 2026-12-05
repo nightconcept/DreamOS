@@ -10,7 +10,7 @@
 //! ```
 //!
 //! With `--host 0.0.0.0` a `➜  Network: http://<address>:7777/` line follows
-//! the `Local:` line.
+//! the `Local:` line. With `--host ::` the `Local:` URL is `http://[::1]:7777/`.
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{MAIN_SEPARATOR, Path};

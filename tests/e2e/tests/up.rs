@@ -465,3 +465,17 @@ fn a_restarted_dream_takes_the_same_port_after_a_client_was_connected() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn dream_writes_the_port_it_listens_on_to_home_port() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let port = dream
+        .url()
+        .rsplit(':')
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    let written = std::fs::read_to_string(dream.home().join("port"))?;
+    assert_eq!(written.trim(), port);
+    Ok(())
+}

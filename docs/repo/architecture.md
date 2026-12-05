@@ -356,9 +356,10 @@ repo root, filtered by `.dockerignore`).
 - The image binds `0.0.0.0` and Dream has no authentication, so anyone who
   can reach the published port gets the terminal. Publish it only on
   `127.0.0.1` (`-p 127.0.0.1:7777:7777`) or on a trusted network.
-- `HEALTHCHECK` runs busybox `wget` on `http://127.0.0.1:${DREAM_PORT:-7777}/`
-  every 10 s. If you run the image with another `--port`, set `DREAM_PORT` to
-  the same number.
+- `HEALTHCHECK` runs busybox `wget` every 10 s on `http://127.0.0.1:<port>/`.
+  `dream up` writes the port it listens on to `$DREAM_HOME/port`, and the
+  check reads it, so `--port`, `port` in `config.toml` and the next-free-port
+  fallback all work (7777 if the file is missing).
 - `STOPSIGNAL SIGINT`: `docker stop` shuts dream down cleanly (exit code 0).
 - Build info: the context has no `.git`, so the build args
   `DREAM_BUILD_SHA` (short hash) and `DREAM_BUILD_DATE` (commit date, UTC)

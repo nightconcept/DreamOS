@@ -22,6 +22,9 @@ pub fn image() -> String {
 /// The port dream listens on inside the container (the image's `EXPOSE`).
 const CONTAINER_PORT: u16 = 7777;
 
+/// How long a container may take to report itself healthy.
+const HEALTHY_TIMEOUT: Duration = Duration::from_secs(90);
+
 /// How long a container may take to print its ready line and answer.
 const READY_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -149,14 +152,39 @@ impl Container {
         }
         let volume = volume_name();
         docker(&["volume", "create", volume.as_str()])?;
-        Container::run(image, volume)
+        Container::run(image, volume, CONTAINER_PORT)
+    }
+
+    /// Run the image on a fresh volume whose `config.toml` is `config`, with
+    /// dream listening on `port` (set by that file) in the container.
+    pub(crate) fn start_with_config(config: &str, port: u16) -> Result<Container, Error> {
+        let image = image();
+        let volume = volume_name();
+        docker(&["volume", "create", volume.as_str()])?;
+        let mount = format!("{volume}:/data");
+        let seeded = docker(&[
+            "run",
+            "--rm",
+            "--volume",
+            mount.as_str(),
+            "--entrypoint",
+            "sh",
+            image.as_str(),
+            "-c",
+            &format!("printf '%s\\n' '{config}' > /data/config.toml"),
+        ]);
+        if let Err(e) = seeded {
+            let _ = docker(&["volume", "rm", "--force", volume.as_str()]);
+            return Err(e);
+        }
+        Container::run(image, volume, port)
     }
 
     /// Start a container on `volume`. On failure the volume is removed.
-    fn run(image: String, volume: String) -> Result<Container, Error> {
+    fn run(image: String, volume: String, port: u16) -> Result<Container, Error> {
         let mount = format!("{volume}:/data");
         // `127.0.0.1::7777`: Docker picks a free host port on loopback.
-        let publish = format!("127.0.0.1::{CONTAINER_PORT}");
+        let publish = format!("127.0.0.1::{port}");
         let id = match docker(&[
             "run",
             "--detach",
@@ -190,11 +218,11 @@ impl Container {
                 }
             },
         };
-        container.wait_ready()?;
+        container.wait_ready(port)?;
         Ok(container)
     }
 
-    fn wait_ready(&mut self) -> Result<(), Error> {
+    fn wait_ready(&mut self, expected: u16) -> Result<(), Error> {
         let (tx, lines) = mpsc::channel();
         for pipe in [
             self.follow
@@ -244,9 +272,9 @@ impl Container {
         drop(lines);
         let port = url_port(&inside)
             .ok_or_else(|| self.error(&format!("no port in the ready URL {inside}")))?;
-        if port != CONTAINER_PORT {
+        if port != expected {
             return Err(self.error(&format!(
-                "dream listens on {port} in the container, not the exposed {CONTAINER_PORT}"
+                "dream listens on {port} in the container, not the exposed {expected}"
             )));
         }
         let mapped = docker(&["port", self.id.as_str(), &format!("{port}/tcp")])?;
@@ -317,7 +345,31 @@ impl Container {
     pub fn restart(mut self) -> Result<Container, Error> {
         self.remove_container();
         let volume = std::mem::take(&mut self.volume);
-        Container::run(image(), volume)
+        Container::run(image(), volume, CONTAINER_PORT)
+    }
+
+    /// Wait until Docker's HEALTHCHECK says `healthy`. An error shows the
+    /// last status and the container's logs.
+    pub fn wait_healthy(&mut self) -> Result<(), Error> {
+        let deadline = Instant::now() + HEALTHY_TIMEOUT;
+        loop {
+            let status = docker(&[
+                "inspect",
+                "--format",
+                "{{.State.Health.Status}}",
+                self.id.as_str(),
+            ])?;
+            if status.trim() == "healthy" {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(self.error(&format!(
+                    "not healthy within {HEALTHY_TIMEOUT:?} (status: {})",
+                    status.trim()
+                )));
+            }
+            thread::sleep(Duration::from_millis(500));
+        }
     }
 
     /// The base URL on the host, like `http://127.0.0.1:49153`.

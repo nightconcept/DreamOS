@@ -194,6 +194,12 @@ impl Dream {
         Container::start()
     }
 
+    /// Like [`Dream::container`], on a volume whose `config.toml` is
+    /// `config` (one line, no single quotes) and sets the port to `port`.
+    pub fn container_with_config(config: &str, port: u16) -> Result<Container, Error> {
+        Container::start_with_config(config, port)
+    }
+
     /// Prepare a launch with a fresh temp dir, to change its arguments or
     /// environment before [`Launch::start`].
     pub fn launch() -> Result<Launch, Error> {
