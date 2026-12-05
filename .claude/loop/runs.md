@@ -133,3 +133,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 09:38 | F2-06 | implementer | opus | item/F2-06 | started
 - 2026-12-05 10:16 | F2-06 | implementer | opus | item/F2-06 | done cc771a6, CI green 47551933038
 - 2026-12-05 10:16 | F2-06 | reviewer | opus | item/F2-06 | started r1
+- 2026-12-05 10:26 | F2-06 | reviewer | opus | item/F2-06 | CHANGES_REQUESTED r1 (clock proxy, native time limit, keyword names, docs)
+- 2026-12-05 10:26 | F2-06 | fixer | opus | item/F2-06 | started r1 (opus: sandbox)
