@@ -209,7 +209,7 @@ fn definition(message: impl Into<String>) -> Step {
 
 /// The definition from `describe`'s JSON text.
 fn info(text: &str) -> Result<AppInfo, Step> {
-    let json: Json = serde_json::from_str(text)
+    let json = parse(text)
         .map_err(|e| Step::App(AppError::Crashed(format!("bad definition text: {e}"))))?;
     if let Some(message) = json["error"].as_str() {
         return Err(definition(message));
@@ -249,10 +249,22 @@ fn info(text: &str) -> Result<AppInfo, Step> {
     })
 }
 
+/// Parse wire text. Each level of a value is up to three levels of JSON
+/// (`{"record": [["k", …]]}`), so a value as deep as drsh allows (128
+/// levels) passes serde_json's default limit of 128. The glue stops at 128
+/// levels, so the depth is still bounded, and the thread's stack is large.
+fn parse(text: &str) -> Result<Json, serde_json::Error> {
+    let mut reader = serde_json::Deserializer::from_str(text);
+    reader.disable_recursion_limit();
+    let json = serde::Deserialize::deserialize(&mut reader)?;
+    reader.end()?;
+    Ok(json)
+}
+
 /// The value from `call`'s wire text.
 fn value(text: &str) -> Result<Value, Step> {
-    let json: Json = serde_json::from_str(text)
-        .map_err(|e| Step::App(AppError::Crashed(format!("bad value text: {e}"))))?;
+    let json =
+        parse(text).map_err(|e| Step::App(AppError::Crashed(format!("bad value text: {e}"))))?;
     if let Some(what) = json["unsupported"].as_str() {
         return Err(Step::App(AppError::BadValue(what.to_owned())));
     }

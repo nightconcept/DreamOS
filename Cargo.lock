@@ -459,6 +459,7 @@ dependencies = [
  "drsh",
  "oxc",
  "rquickjs",
+ "serde",
  "serde_json",
 ]
 

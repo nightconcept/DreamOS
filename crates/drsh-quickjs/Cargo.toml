@@ -7,7 +7,8 @@ license.workspace = true
 
 [dependencies]
 drsh = { path = "../drsh" }
-serde_json = { version = "1.0.154", features = ["preserve_order"] }
+serde = "1.0.229"
+serde_json = { version = "1.0.154", features = ["preserve_order", "unbounded_depth"] }
 # TypeScript type stripping. Pinned: the AST API changes between releases.
 oxc = { version = "=0.161.0", default-features = false, features = ["semantic", "transformer", "codegen"] }
 rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "allocator", "properties"] }

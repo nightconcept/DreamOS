@@ -277,6 +277,11 @@ const VALUES: &str = r#"export default command({
     if (args.make === "inf") return 1 / 0;
     if (args.make === "nan") return 0 / 0;
     if (args.make === "negzero") return -0;
+    if (args.make === "deep") {
+      let v: unknown = "core";
+      for (let i = 0; i < 100; i++) v = { inner: v };
+      return v;
+    }
     return input;
   },
 });
@@ -318,6 +323,12 @@ fn infinity_and_nan_cross_the_app_boundary() -> Result<(), Error> {
     ok(&mut term, "same --make inf", "Infinity")?;
     ok(&mut term, "same --make nan", "NaN")?;
     ok(&mut term, "same --make negzero", "-0.0")?;
+    // A value as deep as drsh allows comes back whole.
+    ok(
+        &mut term,
+        &format!("same --make deep | get {}", vec!["inner"; 100].join(".")),
+        "core",
+    )?;
     // They still have no JSON form outside the boundary.
     fails(
         &mut term,
