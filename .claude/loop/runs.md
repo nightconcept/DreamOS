@@ -161,3 +161,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 14:02 | F3-03a | fixer | sonnet | item/F3-03a | started r1
 - 2026-12-05 14:12 | F3-03a | fixer | sonnet | item/F3-03a | done 4ec0734, CI green 47574884564
 - 2026-12-05 14:12 | F3-03a | reviewer | opus | item/F3-03a | started r2
+- 2026-12-05 14:17 | F3-03a | reviewer | opus | item/F3-03a | PASS r2, merged; P2s to backlog
+- 2026-12-05 14:17 | F3-03c | implementer | opus | item/F3-03c | started

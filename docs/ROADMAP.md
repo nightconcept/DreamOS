@@ -263,7 +263,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A second browser tab attaches to the same computer and sees the same files.
 
 ### F3-03a · Hardening: shell language, rendering and help
-- status: reviewing
+- status: done
 - deps: F3-02
 - model: opus
 - area: rows from F2-02, F2-03 and F2-05, plus the F2-04 and F3-01 rows about typo hints, help, `which`, short flags and doc comments
@@ -284,7 +284,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - At least: a cap on concurrent sessions with a clear message when full; a documented, bounded stack and memory cost per session; journal and history retention under an explicit policy (PRD D-05).
 
 ### F3-03c · Hardening: app runtime
-- status: todo
+- status: implementing
 - deps: F3-02
 - model: opus
 - area: every F2-06 and F2-06-pre row (stuck calls, counters, Ctrl-C paste, key handling, `eval`/`Function`, the deterministic time budget, host time zone, raw app output, error kinds, flags)

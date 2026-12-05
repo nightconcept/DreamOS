@@ -96,3 +96,8 @@ Rules:
 | F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table |
 | F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) |
 | F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) |
+| F3-03a r1 | `0x10` and `1_000` (Nushell number forms) are rejected | |
+| F3-03a r1 | `where { $in > 1 }`, `let x = { $in }` and `update a { { $in } }` fail with a confusing "record key" error | |
+| F3-03a r1 | `[1] \| each {}` is an error; Nushell gives an empty result | |
+| F3-03a r2 | `1e400` fails as `not_a_number` though its message says the number is too big | |
+| F3-03a r2 | Deciding whether a call uses `$in` scans nested blocks too, so `each { $in * 2 }` charges one extra input copy (results correct) | |
