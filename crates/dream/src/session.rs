@@ -1038,6 +1038,15 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     }
     let kill = host.kill.clone();
     loop {
+        // A kill ends the session before any queued key runs. The wake-up is
+        // kept until read, so one that came during an update is still here.
+        if tokio::time::timeout(Duration::ZERO, kill.notified())
+            .await
+            .is_ok()
+        {
+            end_killed(&mut socket, &host).await;
+            return;
+        }
         let input = if let Some(message) = queue.pop_front() {
             match next(message, &mut host, &mut drop_ctrl_c) {
                 Next::Input(input) => input,
@@ -1047,10 +1056,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
         } else {
             tokio::select! {
                 () = kill.notified() => {
-                    let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
-                    let note = Role::Muted.paint(&format!("Session ended: killed{by}."));
-                    let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
-                    let _ = socket.send(Message::Close(None)).await;
+                    end_killed(&mut socket, &host).await;
                     return;
                 }
                 message = socket.recv() => match next(message, &mut host, &mut drop_ctrl_c) {
@@ -1090,6 +1096,18 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
             return;
         }
     }
+}
+
+/// Tell the page that another session ended this one, and close the socket.
+async fn end_killed(socket: &mut WebSocket, host: &DreamHost) {
+    let by = host
+        .killed_by()
+        .map_or_else(String::new, |id| format!(" by session {id}"));
+    let note = Role::Muted.paint(&format!("Session ended: killed{by}."));
+    let _ = socket
+        .send(Message::Text(format!("\r\n{note}\r\n").into()))
+        .await;
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 /// The meaning of a socket message. After a Ctrl-C that stopped an app

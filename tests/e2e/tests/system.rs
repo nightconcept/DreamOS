@@ -285,6 +285,33 @@ fn ps_lists_the_open_sessions() -> Result<(), Error> {
 }
 
 #[test]
+fn a_killed_session_does_not_run_the_keys_it_had_queued() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let app = dream.home().join("computers/default/apps/spin");
+    std::fs::create_dir_all(&app)?;
+    std::fs::write(
+        app.join("main.ts"),
+        "export default command({ name: \"spin\", description: \"Loop\", run() { for (;;) {} } });\n",
+    )?;
+    let mut one = session(&dream)?;
+    let mut two = session(&dream)?;
+    // Session 2 spends 2 s in `spin`; its next line waits in the queue.
+    two.send("spin\r")?;
+    two.send("echo typed-ahead\r")?;
+    // Session 1 waits 0.5 s of the 2 s, then kills session 2.
+    one.send("sleep 500ms\r")?;
+    one.expect("\x1b8", WAIT)?; // the line ended: its `❯` was repainted
+    ok(&mut one, "kill 2", "")?;
+    two.expect("Session ended: killed by session 1.", WAIT)?;
+    assert!(
+        !two.matched().contains("typed-ahead"),
+        "the killed session ran its queued line:\n{:?}",
+        two.matched()
+    );
+    Ok(())
+}
+
+#[test]
 fn kill_ends_another_session_but_not_your_own() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut one = session(&dream)?;
