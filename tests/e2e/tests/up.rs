@@ -366,7 +366,10 @@ fn port_held_on_the_ipv6_wildcard_address_falls_back_to_a_free_port() -> Result<
     let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
     let dream = start_with_banner(launch)?;
     let got = port_of(dream.url());
-    assert!(got > port, "dream got port {got}, but {port} was taken on [::]");
+    assert!(
+        got > port,
+        "dream got port {got}, but {port} was taken on [::]"
+    );
     drop(taken);
     Ok(())
 }

@@ -28,6 +28,26 @@ use tokio::net::TcpListener;
 //   or on `[::]` (dual-stack or v6-only) blocks the strict `[::1]` bind and
 //   accepts on `[::1]`. A v6-only `[::]` or a `[::1]` listener does not
 //   conflict with `127.0.0.1`, and the `[::1]` step catches it.
+// - Windows breaks the "strict bind sees wildcards" rule above in one case.
+//   Its bind table ("Using SO_REUSEADDR and SO_EXCLUSIVEADDRUSE",
+//   https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse)
+//   says that when the first socket binds a wildcard with default options or
+//   `SO_REUSEADDR`, a second bind of a specific address with
+//   `SO_EXCLUSIVEADDRUSE` succeeds for the same user. So a strict
+//   `127.0.0.1:<p>` bind succeeds next to another process's `0.0.0.0:<p>`
+//   listener, and no probe runs. On Windows, before each strict bind, dream
+//   therefore binds the wildcard of the same family (`0.0.0.0` or `[::]`,
+//   v6-only) plainly and closes it at once (`wildcard_held`). The same table
+//   says that plain wildcard bind fails with INUSE if any socket holds that
+//   wildcard (default, `SO_REUSEADDR` or `SO_EXCLUSIVEADDRUSE`), for the same
+//   user or another one, and succeeds next to sockets on specific addresses.
+//   A dual-stack `[::]` socket holds the port on both stacks (same page), so
+//   the `0.0.0.0` check catches it. If that bind fails with INUSE, a probe on
+//   the family's loopback confirms a listener, so a failure for any other
+//   reason does not cost the port. This check costs one bind, no probe.
+//   TIME_WAIT leftovers of a restart sit on specific addresses (`127.0.0.1`,
+//   `::1`). If they ever failed the wildcard bind, the probe finds no
+//   listener, so the restart path (below) still keeps the port.
 // We do not probe all addresses before binding anything: that would put a
 // probe (about 2 s per address on Windows) on every start. Strict bind first
 // keeps the common path free of probes.
@@ -41,12 +61,16 @@ use tokio::net::TcpListener;
 //   RST and reports a refusal only after about 2 s. A short timeout would
 //   read a free port as taken and a restarted dream would move to port+1.
 //   So Windows waits 3 s. That time is only spent when the strict bind has
-//   already failed with AddrInUse. This is from documented Windows behavior
-//   and is not yet confirmed on Windows CI.
+//   already failed with AddrInUse (or the wildcard check above failed).
 // - Windows: dream's own listener (after the plain fallback bind) has no
 //   `SO_EXCLUSIVEADDRUSE`. Another process could share the port only if it
 //   set `SO_REUSEADDR`, and any socket in LISTEN completes the probe
 //   handshake, so a live listener is found first. Accepted for a dev tool.
+//   The strict bind uses `SO_EXCLUSIVEADDRUSE`
+//   (https://learn.microsoft.com/en-us/windows/win32/winsock/so-exclusiveaddruse),
+//   which fails while dream's own earlier connections on the port are still
+//   active (TIME_WAIT), as the bind-table page says. That is why the
+//   restart path probes and then binds plainly.
 #[cfg(windows)]
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 #[cfg(not(windows))]
@@ -142,6 +166,13 @@ fn taken(e: &io::Error) -> bool {
 /// (only TIME_WAIT leftovers from a previous run), bind again in a way that
 /// may reuse it. A restarted `dream up` then keeps its port.
 fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
+    #[cfg(windows)]
+    if let Some(wildcard) = wildcard_held(addr) {
+        return Err(io::Error::new(
+            ErrorKind::AddrInUse,
+            format!("the port is held on {wildcard}"),
+        ));
+    }
     match listen_with(addr, true) {
         Err(e) if e.kind() == ErrorKind::AddrInUse && !has_listener(addr) => {
             listen_with(addr, false)
@@ -170,6 +201,37 @@ fn has_listener(addr: SocketAddr) -> bool {
         Ok(_) => true,
         // Refused: nothing accepted.
         Err(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+    }
+}
+
+/// Windows only: if another socket holds the wildcard address of `addr`'s
+/// family on its port, return that wildcard address. A strict bind of a
+/// specific address does not see such a socket on Windows (see the comment at
+/// the top), so ask with a plain bind of the wildcard itself. The test socket
+/// is closed at once. A plain wildcard bind can also fail for reasons that are
+/// not a listener; then only a listener that answers on loopback counts.
+#[cfg(windows)]
+fn wildcard_held(addr: SocketAddr) -> Option<SocketAddr> {
+    if addr.port() == 0 || addr.ip().is_unspecified() {
+        return None;
+    }
+    let ip = match addr {
+        SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    let wildcard = SocketAddr::new(ip, addr.port());
+    let socket = Socket::new(Domain::for_address(wildcard), Type::STREAM, None).ok()?;
+    if wildcard.is_ipv6() {
+        socket.set_only_v6(true).ok()?;
+    }
+    match socket.bind(&wildcard.into()) {
+        Ok(()) => None,
+        // WSAEACCES: the holder set `SO_EXCLUSIVEADDRUSE`, or the port is
+        // reserved by the system.
+        Err(e) if e.kind() == ErrorKind::PermissionDenied => Some(wildcard),
+        Err(e) if e.kind() == ErrorKind::AddrInUse && has_listener(wildcard) => Some(wildcard),
+        // Free, or no stack for this family: the strict bind decides.
+        Err(_) => None,
     }
 }
 

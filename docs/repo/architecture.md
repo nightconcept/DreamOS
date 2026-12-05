@@ -81,7 +81,16 @@ target/              every build and test output (gitignored)
     A connect that succeeds or times out means a listener (taken). A refusal means free, and dream binds again with
     `SO_REUSEADDR` (Unix) or a plain bind (Windows). The probe waits 500 ms on
     macOS and Linux and 3 s on Windows, where a refused loopback connect takes
-    about 2 s. If the host has no IPv6 loopback, it serves IPv4 only.
+    about 2 s. On Windows a strict bind of a specific address succeeds next
+    to another process's wildcard listener without `SO_EXCLUSIVEADDRUSE`
+    (see the bind tables in [Using SO_REUSEADDR and
+    SO_EXCLUSIVEADDRUSE](https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse)).
+    So before each strict bind, dream also binds the wildcard of that family
+    (`0.0.0.0`, or `[::]` IPv6 only) plainly and closes it at once. If that
+    fails and a loopback probe finds a listener, the port is taken. This
+    check applies to `--host` with a specific address too. The full reasoning
+    is in the comment at the top of `crates/dream/src/listen.rs`. If the host
+    has no IPv6 loopback, it serves IPv4 only.
     `--port 0` lets the OS pick a port. It prints a vite-style banner
     (`DREAM v<build info>  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
