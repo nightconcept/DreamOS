@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/dream-dark.png" alt="Dream" width="480">
+</p>
+
 # DreamOS
 
 Dream is a computer inside your computer: a small, functional operating system that runs as one binary and opens
