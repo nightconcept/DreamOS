@@ -180,7 +180,7 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
         other => {
             let text = other.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
             charge(steps, 1 + text.len() as u64 / 16)?;
-            Ok(text)
+            Ok(terminal_safe(&text))
         }
     }
 }
@@ -247,6 +247,45 @@ fn plain_cell(text: &str, role: Role, align: Align) -> Cell {
         role,
         align,
     }
+}
+
+/// Text printed as it is (a string at the end of a line) keeps its tabs,
+/// its line breaks (`\n`, `\r\n`) and its colors (SGR, `ESC [ 1;31 m`, as
+/// `table` draws them); every other control character (any other escape
+/// sequence, BEL, a lone `\r`, C1 codes) shows as `?`, as in table cells
+/// and errors. So text from an app or a file cannot move the cursor, clear
+/// the screen, set the title or make a link in the terminal.
+fn terminal_safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if c == '\x1b'
+            && let Some(sgr) = sgr_len(rest)
+        {
+            out.push_str(&rest[..sgr]);
+            rest = &rest[sgr..];
+            continue;
+        }
+        rest = &rest[c.len_utf8()..];
+        out.push(match c {
+            '\n' | '\t' => c,
+            '\r' if rest.starts_with('\n') => c,
+            c if c.is_control() => '?',
+            c => c,
+        });
+    }
+    out
+}
+
+/// The length of the color sequence (`ESC [`, digits, `;` and `:`, then
+/// `m`) at the start of `text`, if there is one.
+fn sgr_len(text: &str) -> Option<usize> {
+    let body = text.strip_prefix("\x1b[")?;
+    let params = body
+        .bytes()
+        .take_while(|b| b.is_ascii_digit() || *b == b';' || *b == b':')
+        .count();
+    (body.as_bytes().get(params) == Some(&b'm')).then_some(2 + params + 1)
 }
 
 fn index_cell(i: usize) -> Cell {
