@@ -758,10 +758,7 @@ impl Eval<'_> {
             let row = self.entry_row(rel, &e)?;
             if let Some(block) = c.block {
                 self.charge_copy(&row)?;
-                self.scope.push((block.param.clone(), row.clone()));
-                let result = self.pipeline(&block.body, row.clone());
-                self.scope.pop();
-                match result? {
+                match self.run_block(block, row.clone(), row.clone())? {
                     Value::Bool(true) => {}
                     Value::Bool(false) => continue,
                     other => {

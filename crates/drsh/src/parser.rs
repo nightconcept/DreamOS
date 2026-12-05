@@ -82,11 +82,15 @@ pub enum AppArg {
     Value(Expr),
 }
 
-/// `{ |it| <pipeline> }`
+/// `{ |it| <pipeline> }`, or `{ <pipeline> }` with no parameter. In both,
+/// `$in` is the block's input, as in Nushell.
 #[derive(Debug)]
 pub struct Block {
-    pub param: String,
+    pub param: Option<String>,
     pub body: Pipeline,
+    /// `$in` appears in the block (perhaps in an inner block): the input
+    /// must be kept for it.
+    pub uses_in: bool,
 }
 
 /// An expression and its place in the line.
@@ -182,6 +186,7 @@ pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Line, Erro
         p.pos += 1;
         let at = p.here();
         let name = match p.next() {
+            Some(Tok::Word(w)) if w == "in" => return Err(reserved_in(at)),
             Some(Tok::Word(w)) if is_identifier(&w) => w,
             _ => {
                 return Err(
@@ -506,9 +511,7 @@ impl Parser<'_> {
                 set.push(flag);
                 continue;
             }
-            let block_next = matches!(self.peek(), Some(Tok::LBrace))
-                && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Pipe));
-            if spec.block && block_next && block.is_none() {
+            if spec.block && self.block_next() && block.is_none() {
                 let (b, h) = self.block()?;
                 height = height.max(h);
                 block = Some(b);
@@ -649,24 +652,54 @@ impl Parser<'_> {
         Ok((args, set, height))
     }
 
+    /// Is the next `{` a block, where a block or a value may go? It is a
+    /// block if `|` follows it (`{ |it| … }`), or if it does not read as a
+    /// record (`{}`, `{a: 1}`): `{ $in + 1 }` is a block, as in Nushell.
+    fn block_next(&self) -> bool {
+        let tok = |i: usize| self.toks.get(self.pos + i).map(|t| &t.tok);
+        if !matches!(tok(0), Some(Tok::LBrace)) {
+            return false;
+        }
+        match tok(1) {
+            Some(Tok::Pipe) => true,
+            None | Some(Tok::RBrace) => false,
+            Some(Tok::Word(_) | Tok::Str(_)) => !matches!(tok(2), Some(Tok::Colon)),
+            Some(_) => true,
+        }
+    }
+
     /// A block and the height of its body.
     fn block(&mut self) -> Result<(Block, usize), Error> {
         // The caller saw `{`.
         let open = self.here();
         self.pos += 1;
         self.enter()?;
-        let param = match (self.next(), self.next(), self.next()) {
-            (Some(Tok::Pipe), Some(Tok::Word(w)), Some(Tok::Pipe)) if is_identifier(&w) => w,
-            _ => {
-                return Err(Error::new(
-                    name::SYNTAX,
-                    "a block starts with a parameter, like `{ |it| $it }`",
-                )
-                .label("expected `|name|` after this `{`")
-                .at(open));
+        let param = if matches!(self.peek(), Some(Tok::Pipe)) {
+            let at = self.toks.get(self.pos + 1).map_or(self.end, |t| t.span);
+            match (self.next(), self.next(), self.next()) {
+                (Some(Tok::Pipe), Some(Tok::Word(w)), Some(Tok::Pipe)) if w == "in" => {
+                    return Err(reserved_in(at));
+                }
+                (Some(Tok::Pipe), Some(Tok::Word(w)), Some(Tok::Pipe)) if is_identifier(&w) => {
+                    Some(w)
+                }
+                _ => {
+                    return Err(Error::new(
+                        name::SYNTAX,
+                        "a block parameter is one name between bars, like `{ |it| $it }`",
+                    )
+                    .label("expected `|name|` after this `{`")
+                    .at(open));
+                }
             }
+        } else {
+            None
         };
+        let start = self.pos;
         let (body, height) = self.pipeline()?;
+        let uses_in = self.toks[start..self.pos]
+            .iter()
+            .any(|t| matches!(&t.tok, Tok::Var { name, .. } if name == "in"));
         match self.next() {
             Some(Tok::RBrace) => {}
             _ => {
@@ -676,7 +709,14 @@ impl Parser<'_> {
             }
         }
         self.leave(1);
-        Ok((Block { param, body }, height))
+        Ok((
+            Block {
+                param,
+                body,
+                uses_in,
+            },
+            height,
+        ))
     }
 
     /// An expression with operators: `or` binds loosest, then `and`, `not`,
@@ -918,6 +958,17 @@ fn precedence(op: Option<Op>) -> u8 {
         Some(Op::Add | Op::Sub) => 5,
         Some(Op::Mul | Op::Div) => 6,
     }
+}
+
+/// `in` cannot be bound: `$in` is always the input.
+fn reserved_in(at: Span) -> Error {
+    Error::new(
+        name::SYNTAX,
+        "`in` is a reserved name: `$in` is always the input of a block or a pipeline step",
+    )
+    .label("reserved name")
+    .help("choose another name, like `x`")
+    .at(at)
 }
 
 fn too_deep() -> Error {

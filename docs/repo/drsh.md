@@ -43,7 +43,12 @@ The MVP grammar:
   So a column and a variable can never have the same spelling, and no rule
   picks one over the other.
 - **Blocks:** `each { |it| … }` runs the block once for each row, with the row
-  bound to `$it`.
+  bound to `$it`. The parameter is optional: `each { $in * 2 }`.
+- **`$in`:** the input, as in Nushell. In a block, it is the block's input
+  (the row for `each`); in a value step after `|`, it is that step's input
+  (`1 | $in + 1` gives 2); in `where`, it is the row, like `$it`. At the start
+  of a line it is nothing. `in` cannot be bound by `let` or as a block
+  parameter.
 
 The parser has explicit limits on nesting depth and on input size. A line that
 goes past a limit fails with a clear error. A crafted line never crashes the
@@ -75,6 +80,10 @@ Details of the grammar as built (F2-02):
 - In `where`, `$it` is also the current row, for lists of plain values:
   `[1, 2, 3] | where $it > 1`. A subexpression inside a condition is a normal
   pipeline, so it reads the row through `$it`: `where not ($it.age > 30)`.
+- Where a command takes a block or a value (`insert`, `update`), a `{`
+  followed by `|` or by anything that does not read as a record (`{}`,
+  `{a: 1}`) is a block: `update a { $in + 1 }` is a block, and
+  `update a {b: 2}` is a record.
 - `each { |x| … }` gives a list of the block's values (a table if they are
   records with the same columns). A block that gives `null` adds nothing,
   unless `--keep-empty` is set. The row is the block's parameter and also
@@ -334,7 +343,7 @@ rows are records.
 | `group-by [column]` | A record: for each value of the column (by its text, in first-seen order), the table of its rows. With no column, by the values |
 | `flatten` | One level: lists and tables in a list are spliced in. In a record or a row, a record field's fields are lifted (`a_b` if the name is taken), and a list field gives one row per item (every pair, for two list fields) |
 | `columns` | The column names of a record or a table (for a list of records, every name, in first-seen order) |
-| `insert <column> <value \| block>`, `update <column> <value \| block>` | The record or table with the column added (an error if it exists) or changed (an error if it does not). The block gets the row as its parameter; its input is the row for `insert`, and the old value for `update` (Nushell's `$in`) |
+| `insert <column> <value \| block>`, `update <column> <value \| block>` | The record or table with the column added (an error if it exists) or changed (an error if it does not). The block gets the row as its parameter; its input (`$in`) is the row for `insert`, and the old value for `update`: `update n { $in + 1 }` |
 | `lines` | The lines of the text. A last line break does not start an empty line |
 | `split row <sep>`, `split chars`, `split words` | A list of the parts. Words are runs of letters, digits and `'` |
 | `str upcase`, `str downcase`, `str trim` | The changed text |

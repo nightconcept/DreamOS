@@ -554,10 +554,12 @@ fn each_runs_the_block_for_every_row() -> Result<(), Error> {
         "[1] | each",
         "`each` needs a block, like `each { |it| $it }`",
     )?;
+    // A block with no parameter is legal since F3-03a (`$in`, as in
+    // Nushell); a parameter that is not one name between bars is not.
     fails(
         &mut term,
-        "[1] | each { $it }",
-        "a block starts with a parameter, like `{ |it| $it }`",
+        "[1] | each { |it $it }",
+        "a block parameter is one name between bars, like `{ |it| $it }`",
     )?;
     Ok(())
 }

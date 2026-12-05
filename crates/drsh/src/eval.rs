@@ -230,9 +230,17 @@ impl Eval<'_> {
 
     pub(crate) fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, Error> {
         let mut value = input;
-        for element in &pipeline.0 {
+        for (i, element) in pipeline.0.iter().enumerate() {
             self.charge(1)?;
             value = match element {
+                // A value after `|` reads its input as `$in`: `1 | $in + 1`.
+                // The first one keeps the `$in` around it (a block's input).
+                Element::Expr(expr) if i > 0 => {
+                    self.scope.push(("in".to_owned(), value));
+                    let result = self.expr(expr);
+                    self.scope.pop();
+                    result?
+                }
                 Element::Expr(expr) => self.expr(expr)?,
                 Element::Call(call, at) => self.call(call, *at, value)?,
             };
@@ -399,17 +407,31 @@ impl Eval<'_> {
         Ok(Value::list(out))
     }
 
-    /// Run `block` with `param` bound to its parameter and `input` as its
-    /// pipeline input.
+    /// Run `block` with `param` bound to its parameter, if it has one, and
+    /// `input` as its pipeline input and its `$in`.
     pub(crate) fn run_block(
         &mut self,
         block: &Block,
         param: Value,
         input: Value,
     ) -> Result<Value, Error> {
-        self.scope.push((block.param.clone(), param));
-        let result = self.pipeline(&block.body, input);
-        self.scope.pop();
+        let mark = self.scope.len();
+        if let Some(name) = &block.param {
+            self.scope.push((name.clone(), param));
+        }
+        let result = if !block.uses_in {
+            self.pipeline(&block.body, input)
+        } else if matches!(block.body.0.first(), Some(Element::Expr(_))) {
+            // A value first ignores its input: `$in` can keep it.
+            self.scope.push(("in".to_owned(), input));
+            self.pipeline(&block.body, Value::Nothing)
+        } else {
+            // A call first takes the input, and `$in` needs it too.
+            self.charge_copy(&input)?;
+            self.scope.push(("in".to_owned(), input.clone()));
+            self.pipeline(&block.body, input)
+        };
+        self.scope.truncate(mark);
         result
     }
 
@@ -437,6 +459,17 @@ impl Eval<'_> {
     }
 
     fn var(&mut self, var: &str, path: &[Member]) -> Result<Value, Error> {
+        if var == "in" {
+            // The innermost input: a block's, a pipeline step's, or the row
+            // of a `where`. Outside all of them, nothing, as in Nushell.
+            let named = self.scope.iter().rposition(|(n, _)| n == "in");
+            let row = self.rows.last().copied();
+            let input = match named.max(row).and_then(|at| self.scope.get(at)) {
+                Some((_, value)) => value,
+                None => &Value::Nothing,
+            };
+            return follow(&mut self.steps, input, path);
+        }
         let value = self
             .scope
             .iter()
