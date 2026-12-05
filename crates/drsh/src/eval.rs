@@ -31,6 +31,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::lexer::{self, Member};
 use crate::parser::{self, Block, Call, Element, Expr, Line, Op, Pipeline};
+use crate::render;
 use crate::value::Value;
 
 /// The longest line, in bytes.
@@ -60,13 +61,13 @@ pub struct Success {
 
 /// Run one line. `Err` is a one-line message for `Error:`. The session
 /// variables are only read: a line that fails, or panics, changes nothing.
-pub fn run(line: &str, vars: &Vars) -> Result<Success, String> {
-    catch_unwind(AssertUnwindSafe(|| run_line(line, vars))).unwrap_or_else(|_| {
+pub fn run(line: &str, vars: &Vars, cols: u16) -> Result<Success, String> {
+    catch_unwind(AssertUnwindSafe(|| run_line(line, vars, cols))).unwrap_or_else(|_| {
         Err("something went wrong inside the shell; the line was stopped".to_owned())
     })
 }
 
-fn run_line(line: &str, vars: &Vars) -> Result<Success, String> {
+fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, String> {
     if line.len() > MAX_INPUT {
         return Err(format!(
             "the line is too long (the limit is {MAX_INPUT} bytes)"
@@ -90,7 +91,7 @@ fn run_line(line: &str, vars: &Vars) -> Result<Success, String> {
     };
     // Every step of the pipeline was checked, so `value` and `bind` are too.
     Ok(Success {
-        output: terminal_text(&eval.render(&value)?),
+        output: terminal_text(&render::display(&value, cols, &mut eval.steps)?),
         wait_ms: eval.wait_ms,
         bind,
     })
@@ -387,7 +388,7 @@ impl Eval<'_> {
 }
 
 /// Charge for `steps` of work.
-fn charge(total: &mut u64, steps: u64) -> Result<(), String> {
+pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), String> {
     *total = total.saturating_add(steps);
     if *total > MAX_STEPS {
         return Err(format!(

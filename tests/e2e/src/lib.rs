@@ -494,6 +494,37 @@ fn drain(mut pipe: impl Read + Send + 'static, into: Arc<Mutex<String>>) -> mpsc
     finished
 }
 
+/// `text` without escape sequences: CSI (colors, cursor moves), OSC (the
+/// title) and the cursor save and restore (`ESC 7`, `ESC 8`).
+pub fn plain(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                for c in chars.by_ref() {
+                    if c == '\x07' {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// An HTTP response: status and body text.
 pub struct Page {
     pub status: u16,
@@ -540,6 +571,21 @@ impl Terminal {
         let json = format!(r#"{{"resize":{{"cols":{cols},"rows":{rows}}}}}"#);
         self.ws.send(Message::binary(json.into_bytes()))?;
         Ok(())
+    }
+
+    /// Type `line` and Enter, and return what the line printed, escapes
+    /// included: the text after the submitted line, up to the blank line
+    /// before the next prompt. Each line break is `\r\n`, and the text has
+    /// no final break. Use [`plain`] to drop the escapes.
+    pub fn output_of(&mut self, line: &str, timeout: Duration) -> Result<String, Error> {
+        self.send(&format!("{line}\r"))?;
+        // The submitted line is drawn after its `❯` (green or red).
+        self.expect(&format!("❯\x1b[0m {line}"), timeout)?;
+        let start = self.cursor;
+        self.expect("\r\n\r\n", timeout)?;
+        let text = &self.screen[start..self.cursor];
+        let text = text.strip_prefix("\r\n").unwrap_or(text);
+        Ok(text.strip_suffix("\r\n\r\n").unwrap_or("").to_owned())
     }
 
     /// Everything received so far, escapes included.

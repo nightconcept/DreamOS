@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use dream_e2e::{Dream, Error, Terminal};
+use dream_e2e::{Dream, Error, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 const CTRL_C: &str = "\x03";
@@ -18,10 +18,12 @@ fn session(dream: &Dream) -> Result<Terminal, Error> {
     Ok(term)
 }
 
-/// Run a line, and wait for its one line of output.
+/// Run a line, and check all of its output, without colors. Rows of the
+/// output are separated by `\n` in `output`.
 fn run(term: &mut Terminal, line: &str, output: &str) -> Result<(), Error> {
-    term.send(&format!("{line}\r"))?;
-    term.expect(&format!("\r\n{output}\r\n"), WAIT)
+    let got = plain(&term.output_of(line, WAIT)?);
+    assert_eq!(got, output.replace('\n', "\r\n"), "the output of {line:?}");
+    Ok(())
 }
 
 /// Run a line that succeeds with no output.
@@ -62,7 +64,11 @@ fn literals_render_as_values() -> Result<(), Error> {
     run(&mut term, "1.5", "1.5")?;
     run(&mut term, "true", "true")?;
     run(&mut term, "false", "false")?;
-    run(&mut term, "[null]", "[null]")?;
+    run(
+        &mut term,
+        "[null]",
+        concat!("╭───┬──╮\n", "│ 0 │  │\n", "╰───┴──╯",),
+    )?;
     // `null` alone is nothing, and nothing prints no output.
     quiet(&mut term, "null")?;
     Ok(())
@@ -90,10 +96,44 @@ fn unit_literals_are_filesizes_and_durations() -> Result<(), Error> {
 fn lists_take_commas_or_spaces_and_bare_words_are_strings() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    run(&mut term, "[1, 2, 3]", "[1, 2, 3]")?;
-    run(&mut term, "[a b c]", "[\"a\", \"b\", \"c\"]")?;
-    run(&mut term, "[]", "[]")?;
-    run(&mut term, "[[1, 2], [3]]", "[[1, 2], [3]]")?;
+    run(
+        &mut term,
+        "[1, 2, 3]",
+        concat!(
+            "╭───┬───╮\n",
+            "│ 0 │ 1 │\n",
+            "│ 1 │ 2 │\n",
+            "│ 2 │ 3 │\n",
+            "╰───┴───╯",
+        ),
+    )?;
+    run(
+        &mut term,
+        "[a b c]",
+        concat!(
+            "╭───┬───╮\n",
+            "│ 0 │ a │\n",
+            "│ 1 │ b │\n",
+            "│ 2 │ c │\n",
+            "╰───┴───╯",
+        ),
+    )?;
+    run(
+        &mut term,
+        "[]",
+        concat!("╭────────────╮\n", "│ empty list │\n", "╰────────────╯",),
+    )?;
+    run(
+        &mut term,
+        "[[1, 2], [3]]",
+        concat!(
+            "╭───┬────────────────╮\n",
+            "│ 0 │ [list 2 items] │\n",
+            "│ 1 │ [list 1 item]  │\n",
+            "╰───┴────────────────╯",
+        ),
+    )?;
+    run(&mut term, "([[1, 2], [3]]).0.1 + ([[1, 2], [3]]).1.0", "5")?;
     Ok(())
 }
 
@@ -101,16 +141,47 @@ fn lists_take_commas_or_spaces_and_bare_words_are_strings() -> Result<(), Error>
 fn records_and_tables() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    run(&mut term, "{name: \"x\", n: 1}", "{name: \"x\", n: 1}")?;
+    run(
+        &mut term,
+        "{name: \"x\", n: 1}",
+        concat!(
+            "╭──────┬───╮\n",
+            "│ name │ x │\n",
+            "│ n    │ 1 │\n",
+            "╰──────┴───╯",
+        ),
+    )?;
     run(
         &mut term,
         "{a: 1 b: [2kb, true]}",
-        "{a: 1, b: [2.0 kB, true]}",
+        concat!(
+            "╭───┬────────────────╮\n",
+            "│ a │              1 │\n",
+            "│ b │ [list 2 items] │\n",
+            "╰───┴────────────────╯",
+        ),
+    )?;
+    run(
+        &mut term,
+        "({a: 1 b: [2kb, true]}).b",
+        concat!(
+            "╭───┬────────╮\n",
+            "│ 0 │ 2.0 kB │\n",
+            "│ 1 │ true   │\n",
+            "╰───┴────────╯",
+        ),
     )?;
     run(
         &mut term,
         "[{name: ada, age: 36}, {name: bob, age: 20}]",
-        "[{name: \"ada\", age: 36}, {name: \"bob\", age: 20}]",
+        concat!(
+            "╭───┬──────┬─────╮\n",
+            "│ # │ name │ age │\n",
+            "├───┼──────┼─────┤\n",
+            "│ 0 │ ada  │  36 │\n",
+            "│ 1 │ bob  │  20 │\n",
+            "╰───┴──────┴─────╯",
+        ),
     )?;
     fails(
         &mut term,
@@ -129,7 +200,13 @@ fn subexpressions_give_the_value_of_their_pipeline() -> Result<(), Error> {
     run(
         &mut term,
         "([1, 2, 3] | each { |it| $it * 10 })",
-        "[10, 20, 30]",
+        concat!(
+            "╭───┬────╮\n",
+            "│ 0 │ 10 │\n",
+            "│ 1 │ 20 │\n",
+            "│ 2 │ 30 │\n",
+            "╰───┴────╯",
+        ),
     )?;
     run(&mut term, "({name: ada}).name", "ada")?;
     Ok(())
@@ -161,13 +238,21 @@ fn commands_take_positional_args_and_flags() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
     run(&mut term, "echo hello dream", "hello dream")?;
-    run(&mut term, "echo [1, 2]", "[1, 2]")?;
+    run(
+        &mut term,
+        "echo [1, 2]",
+        concat!("╭───┬───╮\n", "│ 0 │ 1 │\n", "│ 1 │ 2 │\n", "╰───┴───╯",),
+    )?;
     // `each` drops empty results, unless `--keep-empty` is set.
-    run(&mut term, "[1, 2] | each { |it| null }", "[]")?;
+    run(
+        &mut term,
+        "[1, 2] | each { |it| null }",
+        concat!("╭────────────╮\n", "│ empty list │\n", "╰────────────╯",),
+    )?;
     run(
         &mut term,
         "[1, 2] | each --keep-empty { |it| null }",
-        "[null, null]",
+        concat!("╭───┬──╮\n", "│ 0 │  │\n", "│ 1 │  │\n", "╰───┴──╯",),
     )?;
     fails(&mut term, "echo --loud hi", "`echo` has no flag `--loud`")?;
     fails(
@@ -185,7 +270,7 @@ fn pipelines_pass_each_value_to_the_next_command() -> Result<(), Error> {
     run(
         &mut term,
         "[1, 2, 3, 4] | where $it > 1 | each { |n| $n * 2 } | where $it != 6",
-        "[4, 8]",
+        concat!("╭───┬───╮\n", "│ 0 │ 4 │\n", "│ 1 │ 8 │\n", "╰───┴───╯",),
     )?;
     fails(&mut term, "echo 1 |", "`|` needs a command after it")?;
     fails(&mut term, "| echo 1", "`|` needs a command before it")?;
@@ -211,7 +296,11 @@ fn let_keeps_a_variable_for_later_lines() -> Result<(), Error> {
         &mut term,
         "let evens = [1, 2, 3, 4] | where $it / 2 == 2 or $it == 2",
     )?;
-    run(&mut term, "$evens", "[2, 4]")?;
+    run(
+        &mut term,
+        "$evens",
+        concat!("╭───┬───╮\n", "│ 0 │ 2 │\n", "│ 1 │ 4 │\n", "╰───┴───╯",),
+    )?;
     fails(&mut term, "$nope", "the variable `$nope` is not defined")?;
     // Each session has its own variables.
     let mut other = session(&dream)?;
@@ -267,8 +356,26 @@ fn column_paths_read_fields_and_rows() -> Result<(), Error> {
         "let x = [{name: ada, langs: [rust, ts]}, {name: bob, langs: [go]}]",
     )?;
     run(&mut term, "$x.name.0", "ada")?;
-    run(&mut term, "$x.name", "[\"ada\", \"bob\"]")?;
-    run(&mut term, "$x.1", "{name: \"bob\", langs: [\"go\"]}")?;
+    run(
+        &mut term,
+        "$x.name",
+        concat!(
+            "╭───┬─────╮\n",
+            "│ 0 │ ada │\n",
+            "│ 1 │ bob │\n",
+            "╰───┴─────╯",
+        ),
+    )?;
+    run(
+        &mut term,
+        "$x.1",
+        concat!(
+            "╭───────┬───────────────╮\n",
+            "│ name  │ bob           │\n",
+            "│ langs │ [list 1 item] │\n",
+            "╰───────┴───────────────╯",
+        ),
+    )?;
     run(&mut term, "$x.0.langs.1", "ts")?;
     fails(&mut term, "$x.5", "there is no row 5: the table has 2 rows")?;
     fails(&mut term, "$x.age", "there is no column `age`")?;
@@ -289,32 +396,54 @@ fn where_keeps_the_rows_whose_condition_is_true() -> Result<(), Error> {
     run(
         &mut term,
         "$people | where age > 30 | each { |p| $p.name }",
-        "[\"ada\", \"cy\"]",
+        concat!(
+            "╭───┬─────╮\n",
+            "│ 0 │ ada │\n",
+            "│ 1 │ cy  │\n",
+            "╰───┴─────╯",
+        ),
     )?;
     run(
         &mut term,
         "$people | where age > 30 and name != \"cy\"",
-        "[{name: \"ada\", age: 36}]",
+        concat!(
+            "╭───┬──────┬─────╮\n",
+            "│ # │ name │ age │\n",
+            "├───┼──────┼─────┤\n",
+            "│ 0 │ ada  │  36 │\n",
+            "╰───┴──────┴─────╯",
+        ),
     )?;
     run(
         &mut term,
         "$people | where age < 25 or age >= 51 | each { |p| $p.name }",
-        "[\"bob\", \"cy\"]",
+        concat!(
+            "╭───┬─────╮\n",
+            "│ 0 │ bob │\n",
+            "│ 1 │ cy  │\n",
+            "╰───┴─────╯",
+        ),
     )?;
     run(
         &mut term,
         "$people | where not ($it.age > 30) | each { |p| $p.name }",
-        "[\"bob\"]",
+        concat!("╭───┬─────╮\n", "│ 0 │ bob │\n", "╰───┴─────╯",),
     )?;
     run(
         &mut term,
         "$people | where age * 2 - 2 == 70 | each { |p| $p.name }",
-        "[\"ada\"]",
+        concat!("╭───┬─────╮\n", "│ 0 │ ada │\n", "╰───┴─────╯",),
     )?;
     run(
         &mut term,
         "[{n: a, size: 2kb}, {n: b, size: 10b}] | where size > 1kb",
-        "[{n: \"a\", size: 2.0 kB}]",
+        concat!(
+            "╭───┬───┬────────╮\n",
+            "│ # │ n │  size  │\n",
+            "├───┼───┼────────┤\n",
+            "│ 0 │ a │ 2.0 kB │\n",
+            "╰───┴───┴────────╯",
+        ),
     )?;
     fails(
         &mut term,
@@ -337,12 +466,12 @@ fn in_a_row_condition_a_bare_name_is_a_column_and_dollar_is_a_variable() -> Resu
     run(
         &mut term,
         "$people | where age > $age | each { |p| $p.name }",
-        "[\"ada\"]",
+        concat!("╭───┬─────╮\n", "│ 0 │ ada │\n", "╰───┴─────╯",),
     )?;
     run(
         &mut term,
         "$people | where $age > age | each { |p| $p.name }",
-        "[\"bob\"]",
+        concat!("╭───┬─────╮\n", "│ 0 │ bob │\n", "╰───┴─────╯",),
     )?;
     fails(
         &mut term,
@@ -358,22 +487,52 @@ fn in_a_row_condition_a_bare_name_is_a_column_and_dollar_is_a_variable() -> Resu
 fn each_runs_the_block_for_every_row() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    run(&mut term, "[1, 2, 3] | each { |it| $it * 2 }", "[2, 4, 6]")?;
+    run(
+        &mut term,
+        "[1, 2, 3] | each { |it| $it * 2 }",
+        concat!(
+            "╭───┬───╮\n",
+            "│ 0 │ 2 │\n",
+            "│ 1 │ 4 │\n",
+            "│ 2 │ 6 │\n",
+            "╰───┴───╯",
+        ),
+    )?;
     run(
         &mut term,
         "[{name: ada}, {name: bob}] | each { |row| $row.name }",
-        "[\"ada\", \"bob\"]",
+        concat!(
+            "╭───┬─────╮\n",
+            "│ 0 │ ada │\n",
+            "│ 1 │ bob │\n",
+            "╰───┴─────╯",
+        ),
     )?;
     // Records out make a table.
     run(
         &mut term,
         "[1, 2] | each { |n| {n: $n, double: ($n * 2)} }",
-        "[{n: 1, double: 2}, {n: 2, double: 4}]",
+        concat!(
+            "╭───┬───┬────────╮\n",
+            "│ # │ n │ double │\n",
+            "├───┼───┼────────┤\n",
+            "│ 0 │ 1 │      2 │\n",
+            "│ 1 │ 2 │      4 │\n",
+            "╰───┴───┴────────╯",
+        ),
     )?;
     // A block sees session variables, and its parameter hides one.
     quiet(&mut term, "let it = 100")?;
-    run(&mut term, "[1] | each { |it| $it }", "[1]")?;
-    run(&mut term, "[1] | each { |n| $n + $it }", "[101]")?;
+    run(
+        &mut term,
+        "[1] | each { |it| $it }",
+        concat!("╭───┬───╮\n", "│ 0 │ 1 │\n", "╰───┴───╯",),
+    )?;
+    run(
+        &mut term,
+        "[1] | each { |n| $n + $it }",
+        concat!("╭───┬─────╮\n", "│ 0 │ 101 │\n", "╰───┴─────╯",),
+    )?;
     fails(
         &mut term,
         "[1] | each",
@@ -441,11 +600,40 @@ fn nesting_up_to_the_limit_works() -> Result<(), Error> {
     run(&mut term, &nested("paren", 128), "1")?;
     run(&mut term, &nested("not", 128), "true")?;
     run(&mut term, &nested("plus", 128), "129")?;
-    let lists = format!("{}1{}", "[".repeat(120), "]".repeat(120));
-    run(&mut term, &nested("list", 120), &lists)?;
-    let records = format!("{}1{}", "{a: ".repeat(120), "}".repeat(120));
-    run(&mut term, &nested("record", 120), &records)?;
-    run(&mut term, &nested("block", 120), &lists)?;
+    // A nested value shows as a summary in its cell; a column path reads
+    // the innermost value.
+    let list_of_list = concat!(
+        "╭───┬───────────────╮\n",
+        "│ 0 │ [list 1 item] │\n",
+        "╰───┴───────────────╯",
+    );
+    let innermost = ".0".repeat(120);
+    run(&mut term, &nested("list", 120), list_of_list)?;
+    run(
+        &mut term,
+        &format!("({}){innermost}", nested("list", 120)),
+        "1",
+    )?;
+    run(
+        &mut term,
+        &nested("record", 120),
+        concat!(
+            "╭───┬──────────────────╮\n",
+            "│ a │ {record 1 field} │\n",
+            "╰───┴──────────────────╯",
+        ),
+    )?;
+    run(
+        &mut term,
+        &format!("({}){}", nested("record", 120), ".a".repeat(120)),
+        "1",
+    )?;
+    run(&mut term, &nested("block", 120), list_of_list)?;
+    run(
+        &mut term,
+        &format!("({}){innermost}", nested("block", 120)),
+        "1",
+    )?;
     fails(&mut term, &nested("paren", 129), TOO_DEEP)?;
     Ok(())
 }
@@ -698,7 +886,11 @@ fn comparisons_of_ints_are_exact() -> Result<(), Error> {
     run(
         &mut term,
         "[9007199254740992, 9007199254740993] | where $it == 9007199254740993",
-        "[9007199254740993]",
+        concat!(
+            "╭───┬──────────────────╮\n",
+            "│ 0 │ 9007199254740993 │\n",
+            "╰───┴──────────────────╯",
+        ),
     )?;
     Ok(())
 }
@@ -749,7 +941,17 @@ fn output_is_capped_per_line() -> Result<(), Error> {
     let too_big = "the output is too big (the limit is 1048576 bytes)";
     fails(&mut term, "$s", too_big)?;
     fails(&mut term, "echo $s", too_big)?;
-    fails(&mut term, "[$s]", too_big)?;
+    // A table cell is cut to the terminal width, so a table stays small.
+    run(
+        &mut term,
+        "[$s]",
+        &format!(
+            "╭───┬{}╮\n│ 0 │ {}… │\n╰───┴{}╯",
+            "─".repeat(394),
+            "x".repeat(391),
+            "─".repeat(394)
+        ),
+    )?;
     fails(&mut term, "echo $s $s", too_big)?;
     still_answers(&dream, &mut term)
 }

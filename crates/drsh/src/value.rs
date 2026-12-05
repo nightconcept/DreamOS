@@ -368,7 +368,7 @@ fn parse_float(text: &str) -> Option<f64> {
 }
 
 /// `1.5`, `2.0`, `NaN`
-fn float_display(f: f64) -> String {
+pub(crate) fn float_display(f: f64) -> String {
     if f.is_finite() {
         format!("{f:?}")
     } else {
@@ -377,7 +377,7 @@ fn float_display(f: f64) -> String {
 }
 
 /// `512 B`, `1.5 kB`, `3.0 MB`: decimal units, one decimal place.
-fn filesize_display(bytes: i64) -> String {
+pub(crate) fn filesize_display(bytes: i64) -> String {
     const UNITS: [&str; 6] = ["kB", "MB", "GB", "TB", "PB", "EB"];
     if bytes.unsigned_abs() < 1000 {
         return format!("{bytes} B");
@@ -393,7 +393,7 @@ fn filesize_display(bytes: i64) -> String {
 }
 
 /// `2sec 500ms`, `1day 3hr`, `0sec`: the non-zero parts, largest first.
-fn duration_display(ns: i64) -> String {
+pub(crate) fn duration_display(ns: i64) -> String {
     const PARTS: [(u64, &str); 7] = [
         (86_400_000_000_000, "day"),
         (3_600_000_000_000, "hr"),

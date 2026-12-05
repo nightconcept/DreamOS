@@ -22,6 +22,7 @@ mod keys;
 mod lexer;
 mod parser;
 mod prompt;
+mod render;
 pub mod theme;
 mod value;
 
@@ -328,7 +329,7 @@ impl State {
         let line = self.editor.text();
         self.editor.end();
         let started = host.now();
-        let outcome = eval::run(&line, &self.vars);
+        let outcome = eval::run(&line, &self.vars, cols);
         let role = match &outcome {
             Ok(done) if done.wait_ms > 0 => Role::PromptRunning,
             Ok(_) => Role::PromptOk,
