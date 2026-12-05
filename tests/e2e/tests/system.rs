@@ -1,0 +1,397 @@
+//! F2-04: the System builtins return structured values, and `help <cmd>`
+//! shows each builtin's help text, which lives in Rust.
+
+use std::time::Duration;
+
+use dream_e2e::{Dream, Error, Terminal, plain};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+/// A session 120 columns wide whose first prompt has arrived.
+fn session(dream: &Dream) -> Result<Terminal, Error> {
+    let mut term = dream.terminal_sized(120, 40)?;
+    term.expect("❯", WAIT)?;
+    Ok(term)
+}
+
+/// The plain output of a line, with rows separated by `\n`.
+fn out(term: &mut Terminal, line: &str) -> Result<String, Error> {
+    Ok(plain(&term.output_of(line, WAIT)?).replace("\r\n", "\n"))
+}
+
+/// Run a line and check its whole plain output.
+fn ok(term: &mut Terminal, line: &str, expected: &str) -> Result<(), Error> {
+    assert_eq!(out(term, line)?, expected, "the output of {line:?}");
+    Ok(())
+}
+
+/// Run a line that fails, and check the error's name and message.
+fn fails(term: &mut Terminal, line: &str, name: &str, message: &str) -> Result<String, Error> {
+    let got = out(term, line)?;
+    assert!(
+        got.starts_with(&format!("Error: {name}\n  × {message}\n")),
+        "the error of {line:?}: {got}"
+    );
+    Ok(got)
+}
+
+/// Every builtin of the Files and System families, with its usage line.
+const BUILTINS: [(&str, &str); 23] = [
+    ("ls", "ls [path]"),
+    ("cd", "cd [path]"),
+    ("pwd", "pwd"),
+    ("mkdir", "mkdir <path>..."),
+    ("touch", "touch <path>..."),
+    ("cp", "cp [--recursive] <from> <to>"),
+    ("mv", "mv <from> <to>"),
+    ("rm", "rm [--recursive] <path>..."),
+    ("open", "open <path>"),
+    ("save", "<value> | save [--force] <path>"),
+    ("cat", "cat <path>..."),
+    ("find", "find [pattern | { |it| condition }]"),
+    ("du", "du [path]..."),
+    ("help", "help [command]"),
+    ("history", "history"),
+    ("clear", "clear"),
+    ("ps", "ps"),
+    ("kill", "kill <id>"),
+    ("which", "which <command>..."),
+    ("date now", "date now"),
+    ("sys", "sys"),
+    ("version", "version"),
+    ("describe", "<value> | describe"),
+];
+
+#[test]
+fn help_lists_the_commands_by_family() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let got = out(&mut term, "help")?;
+    let rows: Vec<&str> = got.lines().collect();
+    assert_eq!(
+        rows[1],
+        "│  # │   name   │ family  │                            description                            │"
+    );
+    for row in [
+        "│  0 │ ls       │ files   │ List the files and folders in a folder, as a table                │",
+        "│ 12 │ du       │ files   │ Give the size of each path, with everything in it                 │",
+        "│ 13 │ where    │ filters │ Keep the rows for which a condition is true                       │",
+        "│ 15 │ echo     │ text    │ Give its argument, or the texts of its arguments joined by spaces │",
+        "│ 16 │ help     │ system  │ List the commands, or show the help of one                        │",
+        "│ 22 │ date now │ system  │ Give the current date and time                                    │",
+    ] {
+        assert!(rows.contains(&row), "{row} in\n{got}");
+    }
+    // A table value: its columns and one row for each builtin.
+    ok(
+        &mut term,
+        "echo got (help).0",
+        "got {name: \"ls\", family: \"files\", description: \"List the files and folders in a folder, as a table\"}",
+    )?;
+    for (name, _) in BUILTINS {
+        let line = format!("(help | where name == \"{name}\").0.name");
+        ok(&mut term, &line, name)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn help_shows_the_help_text_of_each_builtin() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    term.send("help cp\r")?;
+    term.expect(
+        concat!(
+            "cp: Copy a file or a folder (into a folder, if <to> is one)\r\n",
+            "\r\n",
+            "Usage:\r\n",
+            "  cp [--recursive] <from> <to>\r\n",
+            "\r\n",
+            "Flags:\r\n",
+            "  --recursive  copy a folder and everything in it\r\n",
+            "\r\n",
+            "Example:\r\n",
+            "  cp todo.txt notes\r\n",
+            "    copy todo.txt into the folder notes\r\n",
+        ),
+        WAIT,
+    )?;
+    term.expect("❯", WAIT)?;
+    // Every builtin has help text: a description, its usage and an example.
+    for (name, usage) in BUILTINS {
+        term.send(&format!("help {name}\r"))?;
+        term.expect(&format!("\r\n{name}: "), WAIT)?;
+        term.expect(&format!("\r\nUsage:\r\n  {usage}\r\n"), WAIT)?;
+        term.expect("\r\nExample:\r\n  ", WAIT)?;
+        term.expect("❯", WAIT)?;
+    }
+    term.send("help save\r")?;
+    term.expect("\r\nInput:\r\n  the value to save\r\n", WAIT)?;
+    term.expect("❯", WAIT)?;
+    ok(&mut term, "help ls | describe", "string")?;
+    let got = fails(
+        &mut term,
+        "help nope",
+        "drsh::parser::unknown_command",
+        "`nope` is not a command",
+    )?;
+    assert!(got.contains("help: run `help` to see the commands"));
+    let got = fails(
+        &mut term,
+        "help lss",
+        "drsh::parser::unknown_command",
+        "`lss` is not a command",
+    )?;
+    assert!(got.contains("╰── did you mean `ls`?"));
+    Ok(())
+}
+
+#[test]
+fn history_gives_the_sessions_lines_as_a_table() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "echo a", "a")?;
+    ok(&mut term, "echo b", "b")?;
+    ok(
+        &mut term,
+        "history",
+        concat!(
+            "╭───┬─────────╮\n",
+            "│ # │ command │\n",
+            "├───┼─────────┤\n",
+            "│ 0 │ echo a  │\n",
+            "│ 1 │ echo b  │\n",
+            "│ 2 │ history │\n",
+            "╰───┴─────────╯",
+        ),
+    )?;
+    ok(&mut term, "(history).command.1", "echo b")?;
+    // Another session has its own history.
+    let mut other = session(&dream)?;
+    ok(
+        &mut other,
+        "echo got (history).command",
+        "got [\"echo got (history).command\"]",
+    )?;
+    fails(
+        &mut term,
+        "history 3",
+        "drsh::shell::bad_argument",
+        "`history` takes no arguments",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn clear_clears_the_screen() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "echo before", "before")?;
+    term.send("clear\r")?;
+    // Clear the screen and the scrollback, then the prompt at the top.
+    term.expect("\x1b[H\x1b[2J\x1b[3J", WAIT)?;
+    term.expect("❯", WAIT)?;
+    assert!(!plain(term.unmatched()).contains("before"));
+    fails(
+        &mut term,
+        "clear all",
+        "drsh::shell::bad_argument",
+        "`clear` takes no arguments",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn ps_lists_the_open_sessions() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut one = session(&dream)?;
+    let _two = session(&dream)?;
+    let got = out(&mut one, "ps")?;
+    let rows: Vec<&str> = got.lines().collect();
+    assert_eq!(
+        rows[1], "│ # │ id │  kind   │          started          │ idle │",
+        "{got}"
+    );
+    assert_eq!(rows.len(), 6, "a header and two sessions: {got}");
+    ok(
+        &mut one,
+        "echo got (ps).id (ps).kind",
+        "got [1, 2] [\"browser\", \"browser\"]",
+    )?;
+    ok(&mut one, "(ps).0.started | describe", "datetime")?;
+    ok(&mut one, "(ps).0.idle | describe", "duration")?;
+    fails(
+        &mut one,
+        "ps all",
+        "drsh::shell::bad_argument",
+        "`ps` takes no arguments",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn kill_ends_another_session_but_not_your_own() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut one = session(&dream)?;
+    let mut two = session(&dream)?;
+    ok(&mut one, "kill 2", "")?;
+    two.expect("Session ended: killed by session 1.", WAIT)?;
+    // The killed session leaves the list.
+    let mut ids = String::new();
+    for _ in 0..50 {
+        ids = out(&mut one, "echo got (ps).id")?;
+        if ids == "got [1]" {
+            break;
+        }
+    }
+    assert_eq!(ids, "got [1]");
+    let got = fails(
+        &mut one,
+        "kill 1",
+        "drsh::shell::bad_argument",
+        "session 1 is your own session; you cannot kill it",
+    )?;
+    assert!(got.contains("help: close the tab to end this session"));
+    let got = fails(
+        &mut one,
+        "kill 2",
+        "drsh::shell::process_not_found",
+        "there is no process 2",
+    )?;
+    assert!(got.contains("help: run `ps` to see the processes"));
+    fails(
+        &mut one,
+        "kill two",
+        "drsh::shell::type_mismatch",
+        "`kill` needs a process id, like `kill 2`, not string",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn which_tells_where_a_command_comes_from() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "which ls date",
+        concat!(
+            "╭───┬─────────┬─────────╮\n",
+            "│ # │ command │  type   │\n",
+            "├───┼─────────┼─────────┤\n",
+            "│ 0 │ ls      │ builtin │\n",
+            "│ 1 │ date    │ builtin │\n",
+            "╰───┴─────────┴─────────╯",
+        ),
+    )?;
+    fails(
+        &mut term,
+        "which nope",
+        "drsh::parser::unknown_command",
+        "`nope` is not a command",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn date_now_gives_the_recorded_clock() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "date now | describe", "datetime")?;
+    let got = out(&mut term, "date now")?;
+    // Like 2026-12-04T20:14:05-08:00.
+    let shape: String = got
+        .chars()
+        .map(|c| if c.is_ascii_digit() { '0' } else { c })
+        .collect();
+    assert!(
+        ["0000-00-00T00:00:00+00:00", "0000-00-00T00:00:00-00:00"].contains(&shape.as_str()),
+        "{got}"
+    );
+    ok(&mut term, "(date now) > (date now)", "false")?;
+    fails(
+        &mut term,
+        "date",
+        "drsh::parser::missing_value",
+        "`date` needs a subcommand: `date now`",
+    )?;
+    fails(
+        &mut term,
+        "date later",
+        "drsh::parser::unknown_command",
+        "`date` has no subcommand `later`",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn sys_gives_a_record_about_the_computer() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "sys | describe", "record")?;
+    ok(&mut term, "(sys).version", "0.1.0")?;
+    ok(&mut term, "(sys).uptime | describe", "duration")?;
+    ok(&mut term, "(sys).sessions", "1")?;
+    ok(&mut term, "echo got (sys).cols (sys).rows", "got 120 40")?;
+    let _other = session(&dream)?;
+    ok(&mut term, "(sys).sessions", "2")?;
+    term.resize(100, 30)?;
+    ok(&mut term, "echo got (sys).cols (sys).rows", "got 100 30")?;
+    let got = out(&mut term, "sys")?;
+    assert!(got.starts_with("╭──────────┬"), "{got}");
+    assert!(got.contains("│ version  │ 0.1.0 "), "{got}");
+    fails(
+        &mut term,
+        "sys info",
+        "drsh::shell::bad_argument",
+        "`sys` takes no arguments",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn version_matches_the_greeting() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let greeting = plain(term.matched());
+    let version = out(&mut term, "version")?;
+    assert!(version.starts_with("0.1.0"), "{version}");
+    assert!(
+        greeting.contains(&format!("DreamOS {version}\r\n")),
+        "{version} in {greeting}"
+    );
+    fails(
+        &mut term,
+        "version 2",
+        "drsh::shell::bad_argument",
+        "`version` takes no arguments",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn describe_gives_the_type_of_its_input() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    for (value, kind) in [
+        ("1", "int"),
+        ("1.5", "float"),
+        ("\"x\"", "string"),
+        ("true", "bool"),
+        ("1kb", "filesize"),
+        ("5sec", "duration"),
+        ("[1, 2]", "list"),
+        ("{a: 1}", "record"),
+        ("[{a: 1}]", "table"),
+    ] {
+        ok(&mut term, &format!("{value} | describe"), kind)?;
+    }
+    ok(&mut term, "describe", "nothing")?;
+    fails(
+        &mut term,
+        "describe 1",
+        "drsh::shell::bad_argument",
+        "`describe` takes no arguments",
+    )?;
+    Ok(())
+}

@@ -174,7 +174,7 @@ pub const ALL: &[Builtin] = &[
     block(b(
         "find",
         Files,
-        "Find files and folders below the current folder, by name or by a condition",
+        "Find entries below this folder, by a name pattern or a condition",
         "find [pattern | { |it| condition }]",
         (
             "find { |it| $it.size > 1kb }",
