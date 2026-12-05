@@ -242,7 +242,17 @@ impl Eval<'_> {
                     result?
                 }
                 Element::Expr(expr) => self.expr(expr)?,
-                Element::Call(call, at) => self.call(call, *at, value)?,
+                // A call after `|` whose arguments use `$in` reads its input
+                // there too: `1 | echo $in`.
+                Element::Call(call, at, true) if i > 0 => {
+                    let mark = self.scope.len();
+                    self.charge_copy(&value)?;
+                    self.scope.push(("in".to_owned(), value.clone()));
+                    let result = self.call(call, *at, value);
+                    self.scope.truncate(mark);
+                    result?
+                }
+                Element::Call(call, at, _) => self.call(call, *at, value)?,
             };
             self.check(&value)?;
         }

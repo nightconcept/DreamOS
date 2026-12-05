@@ -50,7 +50,7 @@ pub mod name {
     pub const UNEXPECTED: &str = "drsh::parser::unexpected_token";
     pub const MISSING: &str = "drsh::parser::missing_value";
     pub const BAD_FLAG: &str = "drsh::parser::unknown_flag";
-    pub const BAD_NUMBER: &str = "drsh::parser::number_too_big";
+    pub const BAD_NUMBER: &str = "drsh::parser::not_a_number";
     pub const SYNTAX: &str = "drsh::parser::syntax";
     pub const TOO_DEEP: &str = "drsh::parser::nested_too_deep";
     pub const TOO_LONG: &str = "drsh::parser::line_too_long";

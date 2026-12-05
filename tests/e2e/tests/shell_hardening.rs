@@ -71,6 +71,18 @@ fn in_is_the_input_of_a_value_step_and_the_row_of_where() -> Result<(), Error> {
     run(&mut term, "1 | $in + 1", "2")?;
     run(&mut term, "[1, 2, 3] | $in.1", "2")?;
     run(&mut term, "[1, 2, 3] | where $in > 1 | math sum", "5")?;
+    // A call after `|` reads its input as `$in` in its arguments too.
+    run(&mut term, "1 | echo $in", "1")?;
+    run(
+        &mut term,
+        "[1 2] | each { |x| ($x * 10) | echo $in } | math sum",
+        "30",
+    )?;
+    run(
+        &mut term,
+        "{a: 5} | update a { |r| 7 | echo $in } | get a",
+        "7",
+    )?;
     // At the start of a line there is no input: nothing.
     run(&mut term, "$in | describe", "nothing")?;
     Ok(())

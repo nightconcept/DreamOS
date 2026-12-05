@@ -41,8 +41,9 @@ pub struct Pipeline(pub Vec<Element>);
 pub enum Element {
     /// A value, as in `$x | …` or `[1, 2] | …`.
     Expr(Expr),
-    /// A call, and the span of the command's name.
-    Call(Call, Span),
+    /// A call, the span of the command's name, and whether its arguments
+    /// use `$in` (it then reads the step's input).
+    Call(Call, Span, bool),
 }
 
 /// A call to a builtin.
@@ -417,8 +418,12 @@ impl Parser<'_> {
                 let name = word.to_owned();
                 let at = self.here();
                 self.pos += 1;
+                let start = self.pos;
                 let (call, h) = self.call(&name, at)?;
-                return Ok((Element::Call(call, at), h));
+                let uses_in = self.toks[start..self.pos]
+                    .iter()
+                    .any(|t| matches!(&t.tok, Tok::Var { name, .. } if name == "in"));
+                return Ok((Element::Call(call, at, uses_in), h));
             }
         }
         let (expr, height) = self.expr(Mode::Normal)?;

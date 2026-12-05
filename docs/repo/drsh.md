@@ -50,8 +50,8 @@ The MVP grammar:
 - **Blocks:** `each { |it| … }` runs the block once for each row, with the row
   bound to `$it`. The parameter is optional: `each { $in * 2 }`.
 - **`$in`:** the input, as in Nushell. In a block, it is the block's input
-  (the row for `each`); in a value step after `|`, it is that step's input
-  (`1 | $in + 1` gives 2); in `where`, it is the row, like `$it`. At the start
+  (the row for `each`); in any step after `|`, a value or a call, it is
+  that step's input (`1 | $in + 1` and `1 | echo $in` give 2 and 1); in `where`, it is the row, like `$it`. At the start
   of a line it is nothing. `in` cannot be bound by `let` or as a block
   parameter.
 
