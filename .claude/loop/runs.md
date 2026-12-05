@@ -33,3 +33,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 20:19 | F1-04 | reviewer | opus | item/F1-04 | started r2
 - 2026-12-04 20:24 | F1-04 | reviewer | opus | item/F1-04 | CHANGES_REQUESTED r2 (mechanical, Windows probe)
 - 2026-12-04 20:24 | F1-04 | fixer | sonnet | item/F1-04 | started r2
+- 2026-12-04 20:25 | F1-04 | fixer | sonnet | item/F1-04 | done 8a32c45
+- 2026-12-04 20:25 | F1-04 | reviewer | opus | item/F1-04 | started r3
