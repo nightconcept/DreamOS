@@ -251,7 +251,8 @@ fn a_new_computer_gets_a_commented_shell_toml() -> Result<(), Error> {
     // It is Dream's own /config/shell.toml, not a file on the host.
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let text = term.output_of("cat /config/shell.toml", WAIT)?;
+    // As one JSON string, so its blank lines do not end the output.
+    let text = term.output_of("cat /config/shell.toml | to json", WAIT)?;
     for line in [
         "# greeting = true",
         "# [prompt]",

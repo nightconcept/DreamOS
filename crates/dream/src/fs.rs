@@ -131,7 +131,7 @@ impl Node {
     }
 
     /// The names of the folders in this folder.
-    fn clone_entries(&self) -> Vec<String> {
+    fn dir_names(&self) -> Vec<String> {
         match self {
             Node::Dir { entries, .. } => entries
                 .iter()
@@ -440,10 +440,9 @@ impl Fs {
     /// The names of the folders in the folder at `path`, outside any line:
     /// nothing is logged, so no line depends on it. For the app lookup.
     pub fn peek_dirs(&self, path: &str) -> Vec<String> {
-        match stored(path).and_then(|parts| self.get(&parts).map(|n| n.clone_entries())) {
-            Ok(names) => names,
-            Err(_) => Vec::new(),
-        }
+        stored(path)
+            .and_then(|parts| self.get(&parts).map(Node::dir_names))
+            .unwrap_or_default()
     }
 
     /// The text of the file at `path`, outside any line, like

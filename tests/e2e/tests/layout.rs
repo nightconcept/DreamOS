@@ -72,7 +72,11 @@ fn sys_views_are_made_from_live_state() -> Result<(), Error> {
     let mut term = session(&dream)?;
     let _other = session(&dream)?;
     // /sys/procs is the table of `ps`: both sessions.
-    ok(&mut term, "open /sys/procs | get id | to json --raw", "[1,2]")?;
+    ok(
+        &mut term,
+        "open /sys/procs | get id | to json --raw",
+        "[1,2]",
+    )?;
     ok(&mut term, "open /sys/procs | describe", "table")?;
     // /sys/history is this session's lines, this one last.
     ok(&mut term, "echo one", "one")?;
@@ -86,12 +90,24 @@ fn sys_views_are_made_from_live_state() -> Result<(), Error> {
         ),
     )?;
     // /sys/info is the record of `sys`.
-    ok(&mut term, "open /sys/info | columns | to json --raw", "[\"version\",\"build\",\"uptime\",\"sessions\",\"cols\",\"rows\"]")?;
+    ok(
+        &mut term,
+        "open /sys/info | columns | to json --raw",
+        "[\"version\",\"build\",\"uptime\",\"sessions\",\"cols\",\"rows\"]",
+    )?;
     ok(&mut term, "open /sys/info | get sessions", "2")?;
     ok(&mut term, "open /sys/info | get cols", "120")?;
     // `cat` gives the same view as JSON text.
-    ok(&mut term, "cat /sys/info | from json | get version", "0.1.0")?;
-    ok(&mut term, "cat /sys/procs | from json | get kind | to json --raw", "[\"browser\",\"browser\"]")?;
+    ok(
+        &mut term,
+        "cat /sys/info | from json | get version",
+        "0.1.0",
+    )?;
+    ok(
+        &mut term,
+        "cat /sys/procs | from json | get kind | to json --raw",
+        "[\"browser\",\"browser\"]",
+    )?;
     // The views are files of a folder that `ls`, `cd` and `find` see.
     ok(&mut term, "cd /sys", "")?;
     ok(
@@ -114,6 +130,17 @@ fn sys_views_are_made_from_live_state() -> Result<(), Error> {
     // A copy out of /sys is a stored snapshot.
     ok(&mut term, "cp /sys/info ~/info.json", "")?;
     ok(&mut term, "open ~/info.json | get sessions", "2")?;
+    ok(&mut term, "cp --recursive /sys ~/snapshot", "")?;
+    ok(
+        &mut term,
+        "[(ls ~/snapshot).name] | to text",
+        "[\"~/snapshot/history\", \"~/snapshot/info\", \"~/snapshot/procs\"]",
+    )?;
+    ok(
+        &mut term,
+        "open ~/snapshot/info | from json | get sessions",
+        "2",
+    )?;
     Ok(())
 }
 
@@ -137,6 +164,7 @@ fn writes_to_sys_fail_with_a_clear_error() -> Result<(), Error> {
     };
     for (line, path) in [
         ("\"x\" | save /sys/new.txt", "/sys/new.txt"),
+        ("\"x\" | save /sys/info", "/sys/info"),
         ("touch /sys/procs", "/sys/procs"),
         ("touch /sys/new.txt", "/sys/new.txt"),
         ("mkdir /sys/notes", "/sys/notes"),
@@ -213,7 +241,11 @@ fn apps_in_slash_apps_are_on_the_command_path() -> Result<(), Error> {
     )?;
     // Another session finds it too.
     let mut other = session(&dream)?;
-    ok(&mut other, "[1 2] | each { |n| $n | double } | to json --raw", "[2,4]")?;
+    ok(
+        &mut other,
+        "[1 2] | each { |n| $n | double } | to json --raw",
+        "[2,4]",
+    )?;
     // A folder without a main.ts is not an app.
     ok(&mut term, "mkdir /apps/empty", "")?;
     fails(

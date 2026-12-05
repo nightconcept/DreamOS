@@ -354,7 +354,8 @@ impl Eval<'_> {
     /// The entries of the folder `path` (an error names `p`), charged by
     /// their number. The host bounds a folder by its entry limit.
     fn fs_list(&mut self, path: &str, p: &PathArg) -> Result<Vec<FsEntry>, Error> {
-        let entries = self.vfs_list(path)
+        let entries = self
+            .vfs_list(path)
             .map_err(|e| fs_error(e, &p.text).at(p.span))?;
         let mut steps = 1u64;
         for e in &entries {
@@ -529,7 +530,8 @@ impl Eval<'_> {
             Ok(e) if e.kind == FsKind::Dir || source.kind == FsKind::Dir => {
                 return Err(fs_error(FsError::Exists, &to.text).at(to.span));
             }
-            Ok(_) => self.vfs_remove(&to.path)
+            Ok(_) => self
+                .vfs_remove(&to.path)
                 .map_err(|e| fs_error(e, &to.text).at(to.span))?,
             Err(_) => {}
         }
@@ -654,6 +656,9 @@ impl Eval<'_> {
             }
         };
         self.charge_bytes(text.len() as u64)?;
+        if crate::sysfs::in_sys(&target.path) {
+            return Err(fs_error(FsError::ReadOnly, &target.text).at(target.span));
+        }
         match self.vfs_stat(&target.path) {
             Ok(e) if e.kind == FsKind::Dir => {
                 return Err(fs_error(FsError::IsADir, &target.text).at(target.span));
@@ -1028,7 +1033,7 @@ impl Eval<'_> {
         let uptime = self.host.uptime_ms() / 1000 * 1000;
         let sessions = self.host.procs().len();
         let size = self.host.term_size();
-        let record = Value::Record(vec![
+        Value::Record(vec![
             ("version".to_owned(), Value::String(self.version.to_owned())),
             (
                 "build".to_owned(),
@@ -1048,8 +1053,7 @@ impl Eval<'_> {
             ),
             ("cols".to_owned(), Value::Int(i64::from(size.cols))),
             ("rows".to_owned(), Value::Int(i64::from(size.rows))),
-        ]);
-        record
+        ])
     }
 }
 

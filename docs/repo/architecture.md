@@ -120,8 +120,9 @@ target/              every build and test output (gitignored)
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
     the banner. The e2e harness takes the first stdout line that is this JSON.
   - It creates `DREAM_HOME` with `config.toml` (commented defaults, kept if it
-    exists) and `computers/default/` with `config/shell.toml` (commented
-    defaults, kept if it exists).
+    exists) and `computers/default/`. Then it boots the computer
+    (`boot.rs`) before it prints the ready line: Dream's filesystem gets its
+    layout, a commented `/config/shell.toml` and an empty `/tmp`.
   - Ctrl-C (and Ctrl-Break on Windows) shuts down cleanly with exit code 0.
   - Without `--dev`, `GET /<path>` serves the `web/` files embedded in the
     binary (`/` is `index.html`). With `--dev`, it reads them from the source
@@ -151,9 +152,10 @@ target/              every build and test output (gitignored)
     a path it used (drsh.md, "Concurrency"). `kill` wakes the other session, which prints
     `Session ended: killed by session <id>.` and closes its socket.
   - `fs.rs` is Dream's own filesystem (`sys.fs`): an in-memory tree, never
-    the host's files, with no mapping to host paths. It starts with an empty
-    `/home` and is lost when dream stops: F3-01 gives it the full layout and
-    F3-02 replaces it with the SQLite journal. Every change is logged, so a
+    the host's files, with no mapping to host paths. It is lost when dream
+    stops: F3-02 replaces it with the SQLite journal. `boot.rs` makes the
+    layout on it at each boot (see [Dream's filesystem](#dreams-filesystem-inside-the-os)).
+    It stores nothing at `/sys`, and refuses every change there. Every change is logged, so a
     line's changes are kept, undone (the line failed), or set aside while
     the line waits (`sleep`) and applied when it ends (dropped on Ctrl-C).
     Limits are in "Files" in [drsh.md](drsh.md).
@@ -168,11 +170,14 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-  - Apps (F2-06): `Host::app_names` lists the folders of the interim host
-    folder `DREAM_HOME/computers/default/apps/` that hold a `main.ts`,
-    `Host::app_source` reads one (at most 64 KiB, shown with `~`), and
-    `Host::app_engine` gives the QuickJS engine. Only this crate reads
-    them. F5 moves apps into Dream's own `/apps`.
+  - Apps (F2-06, F3-01): `Host::app_names` lists the folders of Dream's
+    own `/apps` and of the interim host folder
+    `DREAM_HOME/computers/default/apps/` that hold a `main.ts`.
+    `Host::app_source` reads one: from `/apps` first (shown as
+    `/apps/<name>/main.ts`), else from the host folder (at most 64 KiB,
+    shown with `~`). `Host::app_engine` gives the QuickJS engine. Only this
+    crate reads them. F5-01 moves every app into `/apps` and drops the host
+    folder.
 - `crates/drsh-quickjs`: the native app engine, `QuickJs`, which
   implements `drsh::Engine`. Dependencies: drsh, serde_json, oxc 0.161
   (pinned; parser, semantic, transformer, codegen with source maps) and
@@ -235,6 +240,9 @@ target/              every build and test output (gitignored)
     `commands.rs` runs the Files and System builtins and sends every call
     to its code, `path.rs` resolves Dream paths (`.`, `..`, `~`,
     relative), and `convert.rs` reads and writes plain JSON and TOML.
+    `sysfs.rs` (F3-01) stands between the Files builtins and `sys.fs`: it
+    makes the live views of `/sys` on demand and fails every change there
+    with `read_only`.
   - **Filters, Text, Formats and Math** (F2-05): `filters.rs` runs the
     Filters builtins (`select` … `update`; `where` and `each` stay in
     `eval.rs`), and `text.rs` runs Text (`lines`, `split`, `str`, `grep`,
@@ -298,9 +306,11 @@ compatibility), but the names are familiar:
 |---|---|
 | `/home` | Your files. The shell starts here. |
 | `/apps` | Userland TypeScript apps, one folder each, on the command path |
-| `/sys` | Live read-only views: procs, history, info, `apps.d.ts` |
-| `/config` | Shell and system config |
+| `/sys` | Live read-only views, made on demand and never stored: `procs`, `history`, `info` (F5-02 adds `apps.d.ts`) |
+| `/config` | Shell and system config: `/config/shell.toml` |
 | `/tmp` | Scratch space, empty at each boot |
+
+`help paths` explains it. The details are in "Layout" in [drsh.md](drsh.md).
 
 ## Runtime locations (on the host)
 
@@ -309,10 +319,10 @@ compatibility), but the names are familiar:
 
 - `config.toml`: settings
 - `computers/default/dream.db`: the journal and state of one computer
-- `computers/default/config/shell.toml`: the shell config. The shell sees it
-  as `/config/shell.toml`. F3 moves it into Dream's own `/config`.
-- `computers/default/apps/<name>/main.ts`: the apps, until F3 moves them
-  into Dream's own `/apps` (F5). Only the `dream` crate reads them.
+- `computers/default/apps/<name>/main.ts`: interim apps, besides those in
+  Dream's own `/apps`, until F5-01 moves them all there. Only the `dream`
+  crate reads them. (The shell config is Dream's own `/config/shell.toml`,
+  not a host file.)
 - `computers/default/last-login.json`: the last session start (time and
   client) for the greeting. Only the `dream` crate writes it, through
   `Host::record_login`. F3 replaces it with the SQLite journal.

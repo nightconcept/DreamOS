@@ -176,7 +176,7 @@ never the host's filesystem, and there is no mapping to host paths at all.
 | `mkdir <path>...` | Nothing. Missing parent folders are made too |
 | `touch <path>...` | Nothing. An empty file, or a file or folder marked as changed now (only its `modified` time changes) |
 | `cp [--recursive] <from> <to>`, `mv <from> <to>` | Nothing. If `<to>` is a folder, the entry goes into it. A file replaces a file. The same path for both (`mv a.txt .`) is an error, as is a folder into itself |
-| `rm [--recursive] <path>...` | Nothing. A folder needs `--recursive`. `/` and `/home` stay |
+| `rm [--recursive] <path>...` | Nothing. A folder needs `--recursive`. `/` and the top folders stay |
 | `open <path>` | `.json` and `.toml` as values (a JSON object or a TOML table is a record), other files as a string |
 | `<value> \| save [--force] <path>` | Nothing. A string as it is; another value as JSON (`.json`) or TOML (`.toml`, a record only); else an error. An existing file needs `--force` |
 | `cat <path>...` | The raw text of the files, joined |
@@ -191,11 +191,11 @@ never the host's filesystem, and there is no mapping to host paths at all.
 - **A line's changes are one unit.** A line that fails changes no file. See
   [Concurrency](#concurrency) for lines that wait.
 - **Interim store.** For now the filesystem is in memory, shared by all
-  sessions of the computer. It starts with an empty `/home` and is lost
-  when dream stops. F3-01 adds the full layout and F3-02 replaces this
-  store with the SQLite journal.
+  sessions of the computer, and lost when dream stops. F3-02 replaces this
+  store with the SQLite journal. See [Layout](#layout-f3-01) for what a
+  computer boots with.
 - **Errors** name the path as typed: `drsh::shell::not_found`,
-  `not_a_folder`, `is_a_folder`, `already_exists`, `protected`,
+  `not_a_folder`, `is_a_folder`, `already_exists`, `protected`, `read_only`,
   `filesystem_limit`, `cannot_parse` and `cannot_save`. A waiting line that
   cannot commit fails with `files_changed`.
 
@@ -219,6 +219,47 @@ What a builtin reads, copies or lists counts as the line's work (one step
 per 16 bytes, and one per entry), so `cat`, `open`, `cp` and `find` stay
 inside the per-line work limit. `du` reads only sizes, so it is charged per
 entry. `touch` and `mv` copy nothing.
+
+#### Layout (F3-01)
+
+Dream's layout is its own, not POSIX. `help paths` explains it in five
+lines.
+
+| Path | Holds |
+|---|---|
+| `/home` | Your files. The shell starts here |
+| `/apps` | Userland TypeScript apps, one folder each (`/apps/<name>/main.ts`), on the command path |
+| `/sys` | Live views that are read-only: `procs`, `history`, `info`. Made on demand, never stored |
+| `/config` | The shell and system config: `/config/shell.toml` |
+| `/tmp` | Scratch space, empty at each boot |
+
+- **Boot.** `crates/dream/src/boot.rs` runs on the filesystem as the store
+  gives it (empty for a new computer; as saved, from F3-02 on). It makes
+  each missing top folder and a commented `/config/shell.toml` if there is
+  none, empties `/tmp`, and commits that as one unit before dream says it
+  is ready. It keeps everything else.
+- **Top folders stay.** `/home`, `/apps`, `/config` and `/tmp` cannot be
+  removed or moved (`protected`). What is in them can.
+- **`/sys` views.** `/sys/procs` is the table of `ps`, `/sys/history` the
+  table of `history` (this session's lines, this one last), and `/sys/info`
+  the record of `sys`. drsh makes each one from live state when a builtin
+  reads it (`sysfs.rs`). `cat` gives it as JSON text, `open` gives the
+  value, and `ls`, `cd`, `find` and `du` see the folder like any other. A
+  copy out of `/sys` (`cp /sys/info ~/info.json`) stores a snapshot.
+- **`/sys` is read-only.** Every change at or below it (`save`, `touch`,
+  `mkdir`, `rm`, `mv` into or out of it, `cp` into it) fails, and the line
+  changes nothing:
+
+  ```text
+  Error: drsh::shell::read_only
+    × `/sys/info` is in /sys, which is read-only: its files are live views of the system
+  ```
+
+  The store has nothing at `/sys` and refuses every change there too, so a
+  view is never stored and takes no part in the concurrency rule below.
+- **`/config/shell.toml`** is a file of Dream's own filesystem, not of the
+  host. A new session reads it. Until F3-02, an edit lasts until dream
+  stops.
 
 #### Concurrency
 
@@ -336,7 +377,7 @@ that.
 
 | Command | Gives |
 |---|---|
-| `help [command]` | The table of builtins by family, or one builtin's or app's help text |
+| `help [command]` | The table of builtins by family, or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
 | `history` | A table with one `command` column: this session's lines, this one last |
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
@@ -390,9 +431,14 @@ export default command({
 
 ### Apps as built (F2-06)
 
-**Where.** Until F3, apps live in the interim host folder
+**Where.** An app is a folder of Dream's own `/apps` with a `main.ts`
+(`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
+moves every app there, the folders of the interim host folder
 `DREAM_HOME/computers/default/apps/<name>/main.ts`, which only the `dream`
-crate reads. F5 moves them into Dream's own `/apps`. The folder's name is
+crate reads, are apps too. An app in `/apps` wins over one of the same name
+in the host folder. Finding the apps of a line takes the filesystem lock
+for a moment (or uses the one the line holds), so a line in one session
+can wait for another session's line that holds the lock. The folder's name is
 the command's name: a letter, then letters, digits, `-` and `_`. The
 `name` in `command({ … })` must be the same, or the app does not load.
 `which <app>` gives `app` and the path of its `main.ts`, and
