@@ -1,6 +1,6 @@
 # Dream OS — Product Requirements Document
 
-**Revision:** 3 (2026-12-05). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
+**Revision:** 4 (2026-12-05). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
 **First distribution:** Apollo
 **Status:** Implementation specification. The MVP is in progress; see `ROADMAP.md`.
 **Primary deployment:** a native `dream` binary that serves a browser UI on localhost (MVP). Docker follows (§16).
@@ -367,6 +367,22 @@ Dream succeeds when a human or unfamiliar AI can operate and evolve a running co
 
 ## 23. v0.1.0 MVP scope (added in revision 2)
 
+**Definition (revision 4, decision 0007).** The MVP is not a shippable
+product. It is the self-hosting threshold: the point where Dream can start to
+be built from inside itself.
+
+- **Claude Code runs outside Dream.** Its session is shown in Dream's chat
+  box, and it works only through Dream's port (decision 0008).
+- **Userspace:** through the port, it can build and install userland apps.
+- **Kernel:** it can change the kernel, which is drsh and session dispatch
+  compiled to WASM and run on Wasmtime under the native supervisor. It builds
+  and tests the kernel on the host, then stages it through the port.
+- **The swap:** the supervisor swaps the kernel live, or refuses it or rolls
+  it back, without losing sessions or state.
+
+This pulls a small part of M1 and M7 into the MVP. Release polish is out of
+it.
+
 The MVP is UX first. It proves that the system can be used and built by agents before the full architecture lands. Its scope:
 
 1. **Walking skeleton.** `dream` prints a banner like vite's (version, ready time, local URL, data path) and opens the browser to a full-window web terminal. `dream up --dev` serves the web assets from disk with live reload.
@@ -405,3 +421,9 @@ The MVP is UX first. It proves that the system can be used and built by agents b
 - Session variables are `Value`s kept in Rust (§12).
 - TypeScript, QuickJS and oxc are for userland apps only. drsh runs an app in a fresh sandbox when a pipeline calls it (§4, §12, §23).
 - `/sys` no longer holds shell source (§12).
+
+### Changes in revision 4
+
+- The MVP is redefined as the self-hosting threshold (§23; decisions 0007, 0008).
+- A small WASM kernel with live swap and rollback is in the MVP.
+- Claude Code works outside Dream, shown in the chat box, through ports only.

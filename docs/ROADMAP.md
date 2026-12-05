@@ -5,9 +5,15 @@ to bottom. **Only the orchestrator edits `status:` lines.** Danny edits
 everything else. An agent that thinks an item is wrong writes to
 `.claude/loop/escalations.md`.
 
-Target: **v0.1.0 MVP.** Run `dream`, and a vite-style banner prints and a
-browser opens a web terminal into drsh, the Dream shell. Files and history survive a
-restart.
+Target: **v0.1.0 MVP, the self-hosting threshold** (decision 0007). It is not a
+shippable product. It is the point where Dream can start to be built from inside
+itself. Claude Code runs outside Dream, its session is shown in Dream's chat
+box, and it works through Dream's port only (decision 0008). Through that port
+it can build and install userland apps, and it can change the WASM kernel. The
+supervisor then swaps the kernel live, or refuses it or rolls it back, without
+losing any state.
+
+Items run in file order. IDs are stable labels, not the order.
 
 ## Item format
 
@@ -300,16 +306,15 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
     - the stdio bridge
     - `dream run` in both modes, and when no instance is running
 
-### F4-03 · Chat box to an external Claude
+### F4-03 · Chat box: a window onto an external Claude Code session
 - status: todo
 - deps: F4-02
 - model: opus
 - done when:
-  - A decision record picks how the chat box reaches Claude outside Dream. It compares at least two options, for example a host bridge on the Claude Agent SDK, or a Claude Code session joined to Dream's MCP port. Danny accepts it before the build starts.
-  - The page has a chat box that is always available. It does not break look A: it is collapsed by default, and a key opens it. Messages go to the external Claude, and its replies stream back into the box.
-  - Claude acts on Dream only through Dream's port (MCP or RPC), with the same token and the same rules as any agent. The chat box itself has no extra authority.
-  - Speech to text and text to speech are not in scope. The box is built so that a voice input and output can be added later.
-  - e2e tests use a scripted stand-in for Claude. A message asks for a change, the stand-in calls `dream_run` over MCP, and the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
+  - A host bridge, `dream chat` (or a `just` recipe), runs one Claude Code session on the host. It streams that session's view, input and output into Dream's chat box through Dream's port, as decision 0008 describes. The bridge gains no authority over Dream: Claude Code acts on Dream only through MCP and RPC, with the agent token.
+  - The page has a chat box that is always available. It does not break look A: it is collapsed by default, and a key opens it. It renders the Claude Code session faithfully enough to work in, and sends typed input back.
+  - Speech to text and text to speech are not in scope. The box is built so that voice input and output can be added later.
+  - e2e tests use a scripted stand-in for Claude Code. A message asks for a change, the stand-in calls `dream_run` over MCP, and both the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
 
 ## F5 · Userland tools, built inside Dream
 
@@ -340,6 +345,49 @@ F2-06, so tools need no separate runtime.
   - `help agents` documents this workflow for agents: discover with `apps` and `help`, write with `dream_write`, run with `dream_run`, then fix and repeat.
   - Dogfood e2e test: an MCP client (scripted, with no LLM) writes `/apps/wordcount/main.ts`, then runs `open /home/notes.txt | wordcount` and gets a table of word counts.
   - From this item on, new userland tools are built inside Dream through MCP, not in Rust. This note is added to `docs/repo/agent-rules.md`.
+
+## F9 · Self-hosting: supervisor, WASM kernel and live swap
+
+This feature defines the MVP (decision 0007). The kernel is drsh, its
+builtins and session dispatch, compiled to `kernel.wasm` and run on
+Wasmtime. The native `dream` binary is the supervisor. The kernel is built
+and tested outside Dream. Only the artifact and its test receipt pass in
+through the port (decision 0008).
+
+### F9-01 · Supervisor and WASM kernel split
+- status: todo
+- deps: F5-02
+- model: opus
+- done when:
+  - drsh and session dispatch build to `kernel.wasm` (`just kernel`). The `dream` supervisor runs it on Wasmtime with fuel metering. Every `Host` primitive is a versioned host function (the kernel ABI, PRD K-07). The kernel has no other imports.
+  - Every existing e2e test passes with the shell running inside the WASM kernel. The native drsh path is gone from the supervisor.
+  - A kernel trap or an out-of-fuel error is caught by the supervisor. That line fails with a clear error, and the session and all state survive.
+  - The supervisor embeds a known-good kernel for rescue. `dream rescue` boots with it, even if the stored active kernel cannot start (A14 in small).
+
+### F9-02 · Stage, check and activate a kernel through the port
+- status: todo
+- deps: F9-01
+- model: opus
+- done when:
+  - The port takes a staged kernel (RPC and MCP `kernel.stage`) as the `.wasm` bytes plus a test receipt. Staging needs an administrator capability, separate from the agent token (PRD S-05), and every attempt is audited.
+  - A host toolchain recipe (`just kernel-release`) builds the kernel, runs the full e2e suite against it, and writes a test receipt bound to the artifact hash. The supervisor refuses a kernel that has no matching receipt.
+  - **Checks before activation:** the ABI version matches, and a shadow replay of recent journal entries on the candidate gives the same results with no real effects (PRD §10).
+  - **Activation:** it happens at an event boundary. The supervisor migrates session state with the candidate's `migrate` and swaps atomically. The old kernel is fenced. Every session and every piece of state survives, and queued inputs are not lost (A27 in small).
+  - **Watch and roll back:** if the new kernel traps or fails its health check within a watch window, the supervisor rolls back to the last known good kernel automatically (A28 in small). `kernel status` and `kernel rollback` exist as builtins and port operations.
+  - e2e tests cover a good swap with live sessions, a swap that changes visible behavior, refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback.
+
+### F9-03 · Self-hosting demo, end to end
+- status: todo
+- deps: F9-02, F4-03
+- model: opus
+- done when:
+  - A scripted run of Claude Code, through the chat box bridge and the port only, does all of the following:
+    1. builds and installs a userland app
+    2. changes the kernel, for example a new builtin, then builds it, tests it and stages it, and the swap happens live
+    3. uses the new builtin in a running session
+    4. stages a deliberately broken kernel, which is refused or rolled back
+  - The run shows that Dream never lost a session or any state, and that no host file was shared.
+  - `docs/repo/self-hosting.md` documents the loop for agents, and the `dream-instance` skill covers it.
 
 ## F6 · Apps and surfaces
 
@@ -419,7 +467,7 @@ anyone can try Dream.
   - The README links to the live page.
   - A Playwright smoke test runs against the deployed URL after each deploy.
 
-## F8 · Polish and release
+## F8 · Polish and release (after the MVP)
 
 ### F8-01 · UX pass from Danny's feedback
 - status: blocked
