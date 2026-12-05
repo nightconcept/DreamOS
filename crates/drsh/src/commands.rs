@@ -833,20 +833,24 @@ impl Eval<'_> {
             words.push(self.text_arg(arg, "a command name")?);
         }
         let wanted = words.join(" ");
-        if let Some(b) = builtins::get(&wanted) {
-            let mut text = builtins::help(b);
+        let text = match builtins::get(&wanted) {
+            Some(b) => Some(builtins::help(b)),
+            None if crate::app::is_keyword(&wanted) => Some(crate::app::keyword_help(&wanted)),
+            None => None,
+        };
+        if let Some(mut text) = text {
             // An app folder with this name does not load: say why.
             if self.host.app_names().contains(&wanted)
                 && let Ok(Some(source)) = self.host.app_source(&wanted)
             {
                 text.push_str(&format!(
                     "\nNote:\n  {}\n",
-                    crate::app::builtin_name_message(&wanted, &source.path)
+                    crate::app::taken_name_message(&wanted, &source.path)
                 ));
             }
             return Ok(Value::String(text));
         }
-        if !builtins::is_first_word(&wanted) && self.host.app_names().contains(&wanted) {
+        if !crate::app::is_taken_name(&wanted) && self.host.app_names().contains(&wanted) {
             let at = c.args[0].span.to(c.args[c.args.len() - 1].span);
             let source = self.load_source(&wanted, at)?;
             let loaded = self.load_app(&source, at)?;
@@ -959,22 +963,25 @@ impl Eval<'_> {
         for arg in c.args {
             let word = self.text_arg(arg, "a command name")?;
             if builtins::get(&word).is_some() || !builtins::subcommands(&word).is_empty() {
-                found.push((word, None));
+                found.push((word, None, "builtin"));
+                continue;
+            }
+            if crate::app::is_keyword(&word) {
+                found.push((word, None, "keyword"));
                 continue;
             }
             if !self.host.app_names().contains(&word) {
                 return Err(not_a_command(&word).at(arg.span));
             }
             let source = self.load_source(&word, arg.span)?;
-            found.push((word, Some(source.path)));
+            found.push((word, Some(source.path), "app"));
         }
         // As in Nushell, a `path` column, empty for a builtin, once an app
         // is in the table.
-        let apps = found.iter().any(|(_, path)| path.is_some());
+        let apps = found.iter().any(|(_, path, _)| path.is_some());
         let rows = found
             .into_iter()
-            .map(|(word, path)| {
-                let kind = if path.is_some() { "app" } else { "builtin" };
+            .map(|(word, path, kind)| {
                 let mut row = vec![("command".to_owned(), Value::String(word))];
                 if apps {
                     row.push(("path".to_owned(), Value::String(path.unwrap_or_default())));

@@ -14,14 +14,27 @@
 //!
 //! A panic on that thread (a bug in the compiler or here) stops the call
 //! with an error; the session goes on.
+//!
+//! QuickJS calls its interrupt handler only between bytecodes, so a long
+//! native built-in (`"a".repeat(8e6).indexOf(…)`) runs past the time
+//! limit. The caller therefore waits at most the time limit and
+//! [`GRACE`]; then the call fails with the time limit, and its thread is
+//! left to end on its own: it holds no lock and nothing shared, and the
+//! interrupt handler stops it at its next bytecode. At most [`MAX_STUCK`]
+//! such threads may run in the process; while that many do, a new call
+//! fails at once with [`AppError::Busy`]. Ctrl-C ([`Interrupt`]) stops a
+//! call the same way.
 
 mod compile;
 mod sandbox;
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use drsh::{AppError, AppInfo, AppSource, Engine, Env, Loaded, Value};
 
@@ -34,21 +47,85 @@ use crate::sandbox::Sandbox;
 /// needs. It is only reserved: the pages are used as needed.
 const STACK: usize = 256 * 1024 * 1024;
 
-/// QuickJS, the native app engine.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct QuickJs;
+/// How long past its time limit the caller waits for a call, which may be
+/// inside a long native built-in, before it fails the call and leaves its
+/// thread.
+pub const GRACE: Duration = Duration::from_millis(500);
+
+/// How long the caller waits for a call that Ctrl-C stopped to end, before
+/// it leaves its thread.
+const STOP_GRACE: Duration = Duration::from_millis(100);
+
+/// The most threads of calls that the caller left ([`GRACE`]) and that
+/// still run, in the process. Each one uses a core and up to its memory
+/// limit until its built-in returns.
+pub const MAX_STUCK: usize = 4;
+
+/// The threads of calls that the caller left and that still run.
+static STUCK: AtomicUsize = AtomicUsize::new(0);
+
+/// How often the caller checks for Ctrl-C while it waits.
+const POLL: Duration = Duration::from_millis(20);
+
+/// Ctrl-C for the app calls of one session. The session raises it when
+/// the user presses Ctrl-C while a line runs; a call that is running, or
+/// that starts while it is raised, stops with [`AppError::Interrupted`].
+#[derive(Clone, Debug, Default)]
+pub struct Interrupt(Arc<InterruptState>);
+
+#[derive(Debug, Default)]
+struct InterruptState {
+    raised: AtomicBool,
+    /// A call stopped because of it.
+    used: AtomicBool,
+}
+
+impl Interrupt {
+    /// Ctrl-C was pressed.
+    pub fn raise(&self) {
+        self.0.raised.store(true, Ordering::SeqCst);
+    }
+
+    /// Lower it, and say whether it stopped a call since the last reset.
+    pub fn reset(&self) -> bool {
+        self.0.raised.store(false, Ordering::SeqCst);
+        self.0.used.swap(false, Ordering::SeqCst)
+    }
+
+    fn is_raised(&self) -> bool {
+        self.0.raised.load(Ordering::SeqCst)
+    }
+
+    fn mark_used(&self) {
+        self.0.used.store(true, Ordering::SeqCst);
+    }
+}
+
+/// QuickJS, the native app engine, for one session.
+#[derive(Clone, Debug, Default)]
+pub struct QuickJs {
+    interrupt: Interrupt,
+}
+
+impl QuickJs {
+    /// The engine of a session whose Ctrl-C is `interrupt`.
+    pub fn new(interrupt: Interrupt) -> QuickJs {
+        QuickJs { interrupt }
+    }
+}
 
 impl Engine for QuickJs {
     fn load(&self, app: &AppSource, env: Env) -> Result<Box<dyn Loaded>, AppError> {
         let text = app.text.clone();
-        let (compiled, info) = on_thread(move || {
+        let (compiled, info) = on_thread(&env, &self.interrupt, move |stop| {
             let compiled = compile::compile(&text)?;
-            let info = Sandbox::new(&env)?.info(&compiled, &env)?;
+            let info = Sandbox::new(&env, stop)?.info(&compiled, &env)?;
             Ok((compiled, info))
         })?;
         Ok(Box::new(App {
             compiled: Arc::new(compiled),
             info,
+            interrupt: self.interrupt.clone(),
         }))
     }
 }
@@ -57,6 +134,7 @@ impl Engine for QuickJs {
 struct App {
     compiled: Arc<Compiled>,
     info: AppInfo,
+    interrupt: Interrupt,
 }
 
 impl Loaded for App {
@@ -67,23 +145,107 @@ impl Loaded for App {
     fn call(&self, args: &Value, input: &Value, env: Env) -> Result<Value, AppError> {
         let compiled = Arc::clone(&self.compiled);
         let (args, input) = (args.clone(), input.clone());
-        on_thread(move || Sandbox::new(&env)?.call(&compiled, &env, args, input))
+        on_thread(&env, &self.interrupt, move |stop| {
+            Sandbox::new(&env, stop)?.call(&compiled, &env, args, input)
+        })
     }
 }
 
+/// Where the thread of a call is: running, left by its caller, or done.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    Running,
+    Left,
+    Done,
+}
+
 /// Run `work` on a new thread with a [`STACK`]-sized stack, and wait for
-/// it. A panic is an [`AppError::Crashed`].
+/// it: at most its time limit and [`GRACE`], and only until Ctrl-C. A
+/// panic is an [`AppError::Crashed`]. `work` gets a flag that stops the
+/// sandbox at its next bytecode.
 fn on_thread<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, AppError> + Send + 'static,
+    env: &Env,
+    interrupt: &Interrupt,
+    work: impl FnOnce(Arc<AtomicBool>) -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
-    let handle = thread::Builder::new()
+    if interrupt.is_raised() {
+        interrupt.mark_used();
+        return Err(AppError::Interrupted);
+    }
+    let stuck = STUCK.load(Ordering::SeqCst);
+    if stuck >= MAX_STUCK {
+        return Err(AppError::Busy { stuck });
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let fate = Arc::new(Mutex::new(Fate::Running));
+    let (send, receive) = mpsc::sync_channel(1);
+    let thread_stop = Arc::clone(&stop);
+    let thread_fate = Arc::clone(&fate);
+    thread::Builder::new()
         .name("drsh-app".to_owned())
         .stack_size(STACK)
-        .spawn(move || catch_unwind(AssertUnwindSafe(work)))
+        .spawn(move || {
+            let result = match catch_unwind(AssertUnwindSafe(|| work(thread_stop))) {
+                Ok(result) => result,
+                Err(panic) => Err(AppError::Crashed(panic_text(&*panic))),
+            };
+            // The caller may be gone; then nobody wants the result.
+            let _ = send.send(result);
+            let mut fate = thread_fate.lock().unwrap_or_else(PoisonError::into_inner);
+            if *fate == Fate::Left {
+                STUCK.fetch_sub(1, Ordering::SeqCst);
+            }
+            *fate = Fate::Done;
+        })
         .map_err(|e| AppError::Crashed(format!("cannot start the app's thread: {e}")))?;
-    match handle.join() {
-        Ok(Ok(result)) => result,
-        Ok(Err(panic)) | Err(panic) => Err(AppError::Crashed(panic_text(&*panic))),
+    let deadline = Instant::now() + env.limits.time + GRACE;
+    loop {
+        let now = Instant::now();
+        if now >= deadline {
+            return leave(&receive, &fate, &stop, AppError::TimeLimit);
+        }
+        if interrupt.is_raised() {
+            interrupt.mark_used();
+            stop.store(true, Ordering::SeqCst);
+            // A call in JS code stops at once; one in a built-in is left.
+            return match receive.recv_timeout(STOP_GRACE) {
+                Ok(_) => Err(AppError::Interrupted),
+                Err(_) => leave(&receive, &fate, &stop, AppError::Interrupted),
+            };
+        }
+        match receive.recv_timeout(POLL.min(deadline - now)) {
+            Ok(result) => return result,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(AppError::Crashed(
+                    "the app's thread ended with no result".to_owned(),
+                ));
+            }
+        }
+    }
+}
+
+/// Fail a call with `error`, and leave its thread to end on its own. It is
+/// counted in [`STUCK`] until it ends.
+fn leave<T>(
+    receive: &mpsc::Receiver<Result<T, AppError>>,
+    fate: &Mutex<Fate>,
+    stop: &AtomicBool,
+    error: AppError,
+) -> Result<T, AppError> {
+    stop.store(true, Ordering::SeqCst);
+    let mut fate = fate.lock().unwrap_or_else(PoisonError::into_inner);
+    match *fate {
+        // It ended just now: its result is there.
+        Fate::Done => match receive.try_recv() {
+            Ok(result) if error != AppError::Interrupted => result,
+            _ => Err(error),
+        },
+        _ => {
+            *fate = Fate::Left;
+            STUCK.fetch_add(1, Ordering::SeqCst);
+            Err(error)
+        }
     }
 }
 

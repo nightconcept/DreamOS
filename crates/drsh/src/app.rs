@@ -18,7 +18,9 @@
 //!    back a copy of its value.
 //!
 //! Each sandbox has a time limit, a memory limit and the recorded clock
-//! ([`Env`]).
+//! ([`Env`]). The load and the call of one app call share [`CALL_TIME`],
+//! and all the app calls of one line share [`LINE_TIME`]: drsh measures
+//! each sandbox with the host clock and gives the next one what is left.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -30,8 +32,10 @@ use crate::eval::{Eval, shown};
 use crate::parser::AppArg;
 use crate::value::Value;
 
-/// The most time one call may run.
+/// The most time one call may run: its load and its run together.
 pub const CALL_TIME: Duration = Duration::from_secs(2);
+/// The most time all the app calls of one line may run together.
+pub const LINE_TIME: Duration = Duration::from_secs(10);
 /// The most memory one sandbox may allocate: 64 MiB.
 pub const MEMORY: usize = 64 * 1024 * 1024;
 /// The largest input (the args and the pipeline input together) of one
@@ -190,6 +194,12 @@ pub enum AppError {
     Thrown { message: String, at: Option<Place> },
     /// It ran past [`Limits::time`].
     TimeLimit,
+    /// Ctrl-C stopped it.
+    Interrupted,
+    /// It did not start: `stuck` earlier calls, stopped past their time
+    /// limit, still run inside a long built-in function, and that is the
+    /// most the engine allows.
+    Busy { stuck: usize },
     /// It needed more than [`Limits::memory`].
     MemoryLimit,
     /// It returned a value that drsh has no form for: `what` says which,
@@ -225,6 +235,8 @@ mod names {
     pub const SYNTAX: &str = "drsh::app::syntax";
     pub const DEFINITION: &str = "drsh::app::bad_definition";
     pub const TIME_LIMIT: &str = "drsh::app::time_limit";
+    pub const INTERRUPTED: &str = "drsh::app::interrupted";
+    pub const BUSY: &str = "drsh::app::busy";
     pub const MEMORY_LIMIT: &str = "drsh::app::memory_limit";
     pub const INPUT_TOO_BIG: &str = "drsh::app::input_too_big";
     pub const BAD_VALUE: &str = "drsh::app::bad_value";
@@ -240,22 +252,55 @@ pub fn is_app_name(name: &str) -> bool {
         && name.len() <= 64
 }
 
+/// The words that the parser reads itself where a command could start, and
+/// that are app names: `let`, the literals `true`, `false` and `null`, and
+/// the word operators `not`, `and` and `or`. A call can never reach an app
+/// with such a name.
+pub const KEYWORDS: [&str; 7] = ["let", "not", "and", "or", "true", "false", "null"];
+
 /// Is `name` taken by a builtin (`ls`, or the `str` of `str upcase`)?
 pub fn is_builtin_name(name: &str) -> bool {
     builtins::is_first_word(name)
 }
 
-/// The name to suggest for an app that took a builtin's name: `my-ls`.
+/// Is `name` one of the shell's [`KEYWORDS`]?
+pub fn is_keyword(name: &str) -> bool {
+    KEYWORDS.contains(&name)
+}
+
+/// Is `name` taken, by a builtin or a keyword? An app folder with such a
+/// name does not load.
+pub fn is_taken_name(name: &str) -> bool {
+    is_builtin_name(name) || is_keyword(name)
+}
+
+/// The name to suggest for an app that took a taken name: `my-ls`.
 pub fn suggest(name: &str) -> String {
     format!("my-{name}")
 }
 
-/// The message for an app folder with a builtin's name.
-pub fn builtin_name_message(name: &str, path: &str) -> String {
+/// The message for an app folder with a taken name ([`is_taken_name`]).
+pub fn taken_name_message(name: &str, path: &str) -> String {
+    let what = if is_keyword(name) {
+        "a keyword of the shell, and no app may take a keyword's name"
+    } else {
+        "a builtin, and no app may take a builtin's name"
+    };
     format!(
-        "the app `{name}` in {path} does not load: `{name}` is a builtin, and no app may take a builtin's name. Rename its folder, such as `{}`",
+        "the app `{name}` in {path} does not load: `{name}` is {what}. Rename its folder, such as `{}`",
         suggest(name)
     )
+}
+
+/// The help text of a keyword: `let: a keyword of the shell, not a command`.
+pub fn keyword_help(name: &str) -> String {
+    let example = match name {
+        "let" => "let x = 1",
+        "not" => "not $x",
+        "and" | "or" => "$a and $b",
+        _ => "[true false null]",
+    };
+    format!("{name}: a keyword of the shell, not a command\n\nExample:\n  {example}\n")
 }
 
 /// The size of `value` in its JSON form, in bytes.
@@ -279,7 +324,9 @@ impl Eval<'_> {
         input: Value,
     ) -> Result<Value, Error> {
         let source = self.load_source(app, at)?;
+        let started = self.host.now();
         let loaded = self.load_app(&source, at)?;
+        let loaded_ms = self.host.now().unix_ms.saturating_sub(started.unix_ms);
         let info = loaded.info();
         let args = self.bind(app, info, args, at)?;
         let size = json_len(&args).saturating_add(json_len(&input));
@@ -299,10 +346,41 @@ impl Eval<'_> {
         // The app gets copies.
         self.charge_copy(&args)?;
         self.charge_copy(&input)?;
-        let env = self.env();
-        loaded
-            .call(&args, &input, env)
-            .map_err(|e| app_error(e, &source, at))
+        // The load and the call share the call's time.
+        let left =
+            CALL_TIME.saturating_sub(Duration::from_millis(u64::try_from(loaded_ms).unwrap_or(0)));
+        let (env, by_line) = self.env(app, left, at)?;
+        let started = self.host.now();
+        let result = loaded.call(&args, &input, env);
+        self.spend(started);
+        result.map_err(|e| app_error(e, &source, at, by_line))
+    }
+
+    /// The time the next sandbox of `app` may run: at most `call` (what is
+    /// left of its call's time), and at most what is left of the line's
+    /// [`LINE_TIME`]. `true` if the line's time is the tighter one. An
+    /// error if the line has no time left.
+    fn app_time(&mut self, app: &str, call: Duration, at: Span) -> Result<(Duration, bool), Error> {
+        let line = LINE_TIME.saturating_sub(self.app_time);
+        if line.is_zero() {
+            return Err(time_limit(app, true, at));
+        }
+        if call.is_zero() {
+            return Err(time_limit(app, false, at));
+        }
+        Ok(if line < call {
+            (line, true)
+        } else {
+            (call, false)
+        })
+    }
+
+    /// Add the time since `started` to the line's app time.
+    fn spend(&mut self, started: crate::Time) {
+        let ms = self.host.now().unix_ms.saturating_sub(started.unix_ms);
+        self.app_time = self
+            .app_time
+            .saturating_add(Duration::from_millis(u64::try_from(ms).unwrap_or(0)));
     }
 
     /// The source of `app`.
@@ -343,7 +421,8 @@ impl Eval<'_> {
             .label("too big a main.ts")
             .at(at));
         }
-        let env = self.env();
+        let (env, by_line) = self.env(&source.name, CALL_TIME, at)?;
+        let started = self.host.now();
         let Some(engine) = self.host.app_engine() else {
             return Err(Error::new(
                 names::NO_ENGINE,
@@ -352,9 +431,9 @@ impl Eval<'_> {
             .label("cannot run")
             .at(at));
         };
-        let loaded = engine
-            .load(source, env)
-            .map_err(|e| app_error(e, source, at))?;
+        let loaded = engine.load(source, env);
+        self.spend(started);
+        let loaded = loaded.map_err(|e| app_error(e, source, at, by_line))?;
         let declared = &loaded.info().name;
         if *declared != source.name {
             return Err(Error::new(
@@ -376,17 +455,21 @@ impl Eval<'_> {
         Ok(loaded)
     }
 
-    /// The sandbox's recorded clock (now), its seed and its limits.
-    fn env(&mut self) -> Env {
+    /// The sandbox's recorded clock (now), its seed and its limits, with
+    /// at most `call` of time (see [`Eval::app_time`]), and whether the
+    /// line's time is the tighter limit.
+    fn env(&mut self, app: &str, call: Duration, at: Span) -> Result<(Env, bool), Error> {
+        let (time, by_line) = self.app_time(app, call, at)?;
         let now = self.host.now();
-        Env {
+        let env = Env {
             now,
             seed: now.unix_ms.unsigned_abs(),
             limits: Limits {
-                time: CALL_TIME,
+                time,
                 memory: MEMORY,
             },
-        }
+        };
+        Ok((env, by_line))
     }
 
     /// The args record of a call: one field per param, in the app's order.
@@ -555,9 +638,32 @@ pub fn help(info: &AppInfo, path: &str) -> String {
     out
 }
 
+/// The time limit error of `app`: its call's limit, or (`by_line`) the
+/// line's.
+fn time_limit(app: &str, by_line: bool, at: Span) -> Error {
+    let message = if by_line {
+        format!(
+            "the app `{app}` was stopped: the apps of this line ran past their time limit of {} s together",
+            LINE_TIME.as_secs()
+        )
+    } else {
+        format!(
+            "the app `{app}` was stopped: it ran past its time limit of {} s",
+            CALL_TIME.as_secs()
+        )
+    };
+    let error = Error::new(names::TIME_LIMIT, message).label("stopped");
+    if by_line {
+        error.help("split the work over more lines, or give the app less input")
+    } else {
+        error
+    }
+    .at(at)
+}
+
 /// An [`AppError`] as a drsh error. An error at a place in `main.ts`
-/// shows that line.
-fn app_error(error: AppError, source: &AppSource, at: Span) -> Error {
+/// shows that line. `by_line`: the line's time limit was the tighter one.
+fn app_error(error: AppError, source: &AppSource, at: Span, by_line: bool) -> Error {
     let app = &source.name;
     // At its place in main.ts with the full message as the label, or at
     // the command's name with a short label.
@@ -588,14 +694,21 @@ fn app_error(error: AppError, source: &AppSource, at: Span) -> Error {
             place,
             &message,
         ),
-        AppError::TimeLimit => Error::new(
-            names::TIME_LIMIT,
-            format!(
-                "the app `{app}` was stopped: it ran past its time limit of {} s",
-                CALL_TIME.as_secs()
-            ),
+        AppError::TimeLimit => time_limit(app, by_line, at),
+        AppError::Interrupted => Error::new(
+            names::INTERRUPTED,
+            format!("the app `{app}` was stopped with Ctrl-C"),
         )
         .label("stopped")
+        .at(at),
+        AppError::Busy { stuck } => Error::new(
+            names::BUSY,
+            format!(
+                "the app `{app}` did not start: {stuck} app calls that ran past their time limit are still stuck in a long built-in function, and no more may run until one ends"
+            ),
+        )
+        .label("not started")
+        .help("try again in a while")
         .at(at),
         AppError::MemoryLimit => Error::new(
             names::MEMORY_LIMIT,

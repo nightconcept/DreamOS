@@ -5,6 +5,8 @@
 use std::cell::Cell;
 use std::ptr;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use drsh::{AppError, AppInfo, Env, Param, ParamType, Value};
@@ -53,7 +55,9 @@ pub enum Got {
 }
 
 impl Sandbox {
-    pub fn new(env: &Env) -> Result<Sandbox, AppError> {
+    /// A new sandbox for `env`. It stops at its time limit, or at its next
+    /// bytecode once `stop` is set (the caller left it, or Ctrl-C).
+    pub fn new(env: &Env, stop: Arc<AtomicBool>) -> Result<Sandbox, AppError> {
         let refused = Rc::new(Cell::new(false));
         let allocator = Limited {
             used: 0,
@@ -70,7 +74,7 @@ impl Sandbox {
         let deadline = Instant::now() + env.limits.time;
         let flag = Rc::clone(&stopped);
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            let over = Instant::now() >= deadline;
+            let over = stop.load(Ordering::SeqCst) || Instant::now() >= deadline;
             if over {
                 flag.set(true);
             }

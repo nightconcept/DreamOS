@@ -110,6 +110,7 @@ variable, and the session keeps working.
 | Value depth | 128 levels | How deep any value nests. It is checked after each step of a pipeline |
 | Output | 1 MiB | The text one line prints |
 | Wait | 1 day | The total `sleep` of one line |
+| App time | 10 s | The total run time of the line's app calls, by the host clock (see [Apps as built](#apps-as-built-f2-06)) |
 
 The parser recurses only for brackets and blocks, and the evaluator recurses
 only along the syntax tree, so the two depth limits bound both. Every walk
@@ -119,12 +120,17 @@ not recursion. Every integer operation is checked: an overflow is the error
 catches it: the line fails with a short error and the session keeps its
 variables.
 
-The work limit bounds the time and memory of a line: data is charged before
-it is copied, by its size, so a line cannot run for long or allocate much:
-`each` over a huge list fails at the limit instead. It also slows a variable
-that grows line after line to at most 16 MB of text or 1,000,000 parts a
-line. The output limit bounds what rendering can make. drsh has no
-wall-clock time budget, because the work limit already bounds a line.
+The work limit bounds the time and memory of the shell's own work in a
+line: data is charged before it is copied, by its size, so the builtins
+cannot run for long or allocate much: `each` over a huge list fails at the
+limit instead. It also slows a variable that grows line after line to at
+most 16 MB of text or 1,000,000 parts a line. The output limit bounds what
+rendering can make. An app call is not charged by its time in steps, so
+the app time limit bounds it instead: the app calls of one line may run 10
+s together (`drsh::app::time_limit`), and Ctrl-C stops a running app call
+at once (`drsh::app::interrupted`). So a line ends within about 10.5 s
+(the last call may run 0.5 s past its limit, see below), plus its shell
+work.
 
 ## Builtins
 
@@ -420,7 +426,9 @@ is a float where a float is wanted, as in Nushell. `run(args, input)` gets
 | record | plain object, keys in order |
 
 The value `run` returns comes back the same way: `undefined` and `null`
-are nothing, a whole number is an int, any other number is a float, and
+are nothing, a whole number up to 2^53 (a safe integer) is an int, any
+other number is a float (so `2 ** 53` comes back a float; return a
+`BigInt` for an exact int past it), and
 a `Date` is a datetime. A function, a symbol, a `Map`, a class instance, a
 cycle, a value nested past 128 levels or an integer past 64 bits is
 `drsh::app::bad_value`. A float that is Infinity or NaN (from float
@@ -433,7 +441,9 @@ the boundary it still has no JSON form (`to json` fails).
 
 | Limit | Value | Error |
 |---|---|---|
-| Time | 2 s per call (QuickJS's interrupt handler) | `drsh::app::time_limit` |
+| Time | 2 s per call: the load of `main.ts` and the run together, so top-level code that runs in both sandboxes counts twice (QuickJS's interrupt handler) | `drsh::app::time_limit` |
+| Line time | 10 s for all the app calls of one line together; a call gets what is left | `drsh::app::time_limit` |
+| Stuck calls | 4 per Dream process (see below) | `drsh::app::busy` |
 | Memory | 64 MiB per call (QuickJS's allocator) | `drsh::app::memory_limit` |
 | Input | 4 MiB of JSON form, the args and the input together | `drsh::app::input_too_big` |
 | Value | 4 MiB of JSON form, what `run` returns | `drsh::app::bad_value` |
@@ -448,12 +458,31 @@ glue that reads the definition and the value takes the built-ins it uses
 before the app's code runs, so an app that patches `Object.is`,
 `JSON.stringify` or a prototype changes only its own code. Local-time
 `Date` methods use the host's time zone (a hardening item). A panic in the
-engine fails the call with `drsh::app::failed`.
+engine fails the call with `drsh::app::failed`. Every object the glue gives
+to QuickJS and reads later (the `Date` proxy's handler, property
+descriptors) has no prototype and is frozen, so a field that an app puts
+on `Object.prototype` (`getPrototypeOf`, `get`, `value`) cannot become a
+proxy trap or a descriptor field.
+
+**Long built-ins and Ctrl-C.** QuickJS checks the time limit only between
+bytecodes, so one long native built-in, such as
+`"a".repeat(8e6).indexOf("a".repeat(2e5) + "b")`, runs past it. drsh waits
+for a call at most its time limit and 0.5 s; then the call fails with
+`drsh::app::time_limit`, the line ends and lets go of the filesystem, and
+the call's thread is left to end on its own (it holds nothing shared). At
+most 4 such threads may run in one Dream process: while 4 do, every app
+call fails at once with `drsh::app::busy`, until one ends. Ctrl-C while an
+app call runs stops it the same way, with `drsh::app::interrupted`, and the
+line changes nothing.
 
 **An app may not take a builtin's name.** A folder `apps/ls/` does not
 load. The session start shows a warning, and `help ls` a note:
 ``the app `ls` in … does not load: `ls` is a builtin, and no app may take
-a builtin's name. Rename its folder, such as `my-ls` ``.
+a builtin's name. Rename its folder, such as `my-ls` ``. The shell's
+keywords are taken the same way: `let`, `not`, `and`, `or`, `true`,
+`false` and `null` (the message says ``is a keyword of the shell``).
+`which let` gives the type `keyword`, and `help let` says it is a keyword
+and shows the note.
 
 ## Host primitives
 

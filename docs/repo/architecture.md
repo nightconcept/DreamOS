@@ -137,11 +137,14 @@ target/              every build and test output (gitignored)
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
-    Each update runs in `tokio::task::block_in_place`, so an app call (up
-    to its 2 s limit) does not hold up the worker's other tasks.
-  - All sessions share one `Computer` (`session.rs`): Dream's filesystem,
-    the list of open sessions (`ps`, `kill`, session ids from 1) and the
-    app engine (`drsh_quickjs::QuickJs`). A session takes the filesystem
+    Each update runs on a blocking thread (`spawn_blocking`), so an app
+    call does not hold up a tokio worker, and the session reads its socket
+    meanwhile: a Ctrl-C then raises the session's
+    `drsh_quickjs::Interrupt`, which stops the running app call, and the
+    other messages are handled in order after the update. Each session has
+    its own app engine (`drsh_quickjs::QuickJs`) with its interrupt.
+  - All sessions share one `Computer` (`session.rs`): Dream's filesystem
+    and the list of open sessions (`ps`, `kill`, session ids from 1). A session takes the filesystem
     lock when an update first uses the filesystem, and holds it to the end
     of the update, so a line that only runs an app holds no lock. A line that
     waits commits at the end of its wait, only if no other commit changed
@@ -180,7 +183,10 @@ target/              every build and test output (gitignored)
   context per load or call: an allocator with the memory limit, an
   interrupt handler with the time limit, the glue (`glue.js`) run first,
   and values built in Rust. Each load and call runs on its own thread with
-  a 256 MiB stack, behind `catch_unwind`. See "Apps" in [drsh.md](drsh.md).
+  a 256 MiB stack, behind `catch_unwind`. The caller waits for it at most
+  its time limit and 0.5 s, or until Ctrl-C, then leaves a thread stuck in
+  a native built-in to end on its own (at most 4 in the process). See
+  "Apps" in [drsh.md](drsh.md).
 - `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`,
   `open` and `save`), unicode-width (cell widths) and serde_json (the JSON
   form of `Value`, `open` and `save`), both with `preserve_order`. No

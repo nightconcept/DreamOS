@@ -13,15 +13,18 @@
 //! A session takes the filesystem lock only when its update first uses the
 //! filesystem, and holds it to the end of the update. So a line that only
 //! runs an app (which can take up to its time limit) does not hold up the
-//! other sessions. Each update runs in `block_in_place`, so a long one does
-//! not hold up the other tasks of its tokio worker either.
+//! other sessions. Each update runs on a blocking thread
+//! (`spawn_blocking`), so a long one holds up no tokio worker, and the
+//! session reads its socket meanwhile: Ctrl-C while a line runs raises the
+//! session's [`Interrupt`], which stops the line's app call at once. The
+//! other messages wait and are handled in order when the update ends.
 //!
 //! Apps (until F3 moves them into Dream's own `/apps`) are the folders of
 //! the interim host folder `DREAM_HOME/computers/default/apps/<name>/`,
 //! each with a `main.ts`. Only this crate reads them; drsh runs them on the
 //! QuickJS engine (`drsh-quickjs`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{ErrorKind, Read as _};
 use std::path::PathBuf;
@@ -35,7 +38,7 @@ use drsh::{
     AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Host, Input, LineEnd, Login, Proc,
     Size, State, Time,
 };
-use drsh_quickjs::QuickJs;
+use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
@@ -80,8 +83,6 @@ struct Sessions {
 pub struct Computer {
     dir: PathBuf,
     booted: Instant,
-    /// Runs the apps.
-    engine: QuickJs,
     fs: Mutex<Fs>,
     sessions: Mutex<Sessions>,
 }
@@ -91,7 +92,6 @@ impl Computer {
         Arc::new(Computer {
             dir,
             booted: Instant::now(),
-            engine: QuickJs,
             fs: Mutex::new(Fs::new(clock_now())),
             sessions: Mutex::new(Sessions::default()),
         })
@@ -106,6 +106,10 @@ pub struct DreamHost {
     size: Size,
     /// The filesystem changes of a line that waits.
     parked: Option<Parked>,
+    /// Ctrl-C for this session's app calls.
+    interrupt: Interrupt,
+    /// Runs the apps, and stops them on Ctrl-C.
+    engine: QuickJs,
 }
 
 impl DreamHost {
@@ -128,12 +132,15 @@ impl DreamHost {
             );
             id
         };
+        let interrupt = Interrupt::default();
         DreamHost {
             computer,
             id,
             kill,
             size,
             parked: None,
+            engine: QuickJs::new(interrupt.clone()),
+            interrupt,
         }
     }
 
@@ -141,8 +148,8 @@ impl DreamHost {
         self.computer.dir.join("last-login.json")
     }
 
-    /// Run one drsh update. The filesystem is locked from its first use to
-    /// the end of the update.
+    /// Run one drsh update, on this thread. The filesystem is locked from
+    /// its first use to the end of the update.
     fn update(&mut self, state: State, input: Input) -> (State, Vec<Effect>) {
         let computer = self.computer.clone();
         let mut line = Line {
@@ -150,7 +157,7 @@ impl DreamHost {
             fs: None,
             mutex: &computer.fs,
         };
-        let result = tokio::task::block_in_place(|| Drsh::update(state, input, &mut line));
+        let result = Drsh::update(state, input, &mut line);
         if let Some(mut fs) = line.fs.take() {
             fs.settle();
         }
@@ -400,7 +407,7 @@ impl Host for Line<'_> {
     }
 
     fn app_engine(&self) -> Option<&dyn Engine> {
-        Some(&self.host.computer.engine)
+        Some(&self.host.engine)
     }
 }
 
@@ -439,8 +446,18 @@ fn resize(bytes: &[u8]) -> Option<Size> {
     })
 }
 
+/// A socket message, as `socket.recv()` gives it.
+type Received = Option<Result<Message, axum::Error>>;
+
+/// What a socket message means to the session.
+enum Next {
+    Input(Input),
+    Skip,
+    Closed,
+}
+
 /// Run one session until the socket closes.
-pub async fn run(mut socket: WebSocket, mut host: DreamHost) {
+pub async fn run(mut socket: WebSocket, host: DreamHost) {
     let mut timer: Option<(u64, Pin<Box<Sleep>>)> = None;
     let stamp = env!("DREAM_BUILD_STAMP");
     let start = Input::Start {
@@ -448,51 +465,139 @@ pub async fn run(mut socket: WebSocket, mut host: DreamHost) {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         stamp: (!stamp.is_empty()).then(|| stamp.to_owned()),
     };
-    let (mut state, effects) = host.update(Drsh::init(), start);
+    // Messages that came while an update ran, in order.
+    let mut queue: VecDeque<Received> = VecDeque::new();
+    // A Ctrl-C stopped an app call: the Ctrl-C key that did it is dropped,
+    // with the keys typed before it, as a running line drops them.
+    let mut drop_ctrl_c = false;
+    let Some((mut host, mut state, effects)) =
+        update(&mut socket, host, Drsh::init(), start, &mut queue).await
+    else {
+        return;
+    };
     if apply(&mut socket, &mut timer, effects).await.is_err() {
         return;
     }
     let kill = host.kill.clone();
     loop {
-        let input = tokio::select! {
-            () = kill.notified() => {
-                let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
-                let note = Role::Muted.paint(&format!("Session ended: killed{by}."));
-                let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
-                let _ = socket.send(Message::Close(None)).await;
-                return;
+        let input = if let Some(message) = queue.pop_front() {
+            match next(message, &mut host, &mut drop_ctrl_c) {
+                Next::Input(input) => input,
+                Next::Skip => continue,
+                Next::Closed => return,
             }
-            message = socket.recv() => match message {
-                Some(Ok(Message::Text(text))) => Input::Keys(text.as_str().to_owned()),
-                Some(Ok(Message::Binary(bytes))) => {
-                    if let Some(size) = resize(&bytes) {
-                        host.size = size;
-                    }
-                    continue;
+        } else {
+            tokio::select! {
+                () = kill.notified() => {
+                    let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
+                    let note = Role::Muted.paint(&format!("Session ended: killed{by}."));
+                    let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
+                    let _ = socket.send(Message::Close(None)).await;
+                    return;
                 }
-                Some(Ok(_)) => continue,
-                Some(Err(_)) | None => return,
-            },
-            id = async {
-                match timer.as_mut() {
-                    Some((id, sleep)) => {
-                        sleep.as_mut().await;
-                        *id
+                message = socket.recv() => match next(message, &mut host, &mut drop_ctrl_c) {
+                    Next::Input(input) => input,
+                    Next::Skip => continue,
+                    Next::Closed => return,
+                },
+                id = async {
+                    match timer.as_mut() {
+                        Some((id, sleep)) => {
+                            sleep.as_mut().await;
+                            *id
+                        }
+                        None => std::future::pending().await,
                     }
-                    None => std::future::pending().await,
+                } => {
+                    timer = None;
+                    Input::Timer(id)
                 }
-            } => {
-                timer = None;
-                Input::Timer(id)
             }
         };
         if matches!(input, Input::Keys(_)) {
             host.touched();
         }
+        // A Ctrl-C in the update's own keys is the editor's, not a stop.
+        let own_ctrl_c = matches!(&input, Input::Keys(keys) if keys.contains('\x03'));
+        let interrupt = host.interrupt.clone();
         let effects;
-        (state, effects) = host.update(state, input);
+        (host, state, effects) = match update(&mut socket, host, state, input, &mut queue).await {
+            Some(done) => done,
+            None => return,
+        };
+        if interrupt.reset() && !own_ctrl_c {
+            drop_ctrl_c = true;
+        }
         if apply(&mut socket, &mut timer, effects).await.is_err() {
             return;
+        }
+    }
+}
+
+/// The meaning of a socket message. After a Ctrl-C that stopped an app
+/// call (`drop_ctrl_c`), the keys up to and including the next Ctrl-C are
+/// dropped.
+fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next {
+    match message {
+        Some(Ok(Message::Text(text))) => {
+            let mut keys = text.as_str();
+            if *drop_ctrl_c {
+                match keys.split_once('\x03') {
+                    Some((_, rest)) => {
+                        *drop_ctrl_c = false;
+                        keys = rest;
+                    }
+                    None => return Next::Skip,
+                }
+            }
+            if keys.is_empty() {
+                Next::Skip
+            } else {
+                Next::Input(Input::Keys(keys.to_owned()))
+            }
+        }
+        Some(Ok(Message::Binary(bytes))) => {
+            if let Some(size) = resize(&bytes) {
+                host.size = size;
+            }
+            Next::Skip
+        }
+        Some(Ok(_)) => Next::Skip,
+        Some(Err(_)) | None => Next::Closed,
+    }
+}
+
+/// Run one update on a blocking thread, and read the socket while it runs:
+/// a Ctrl-C (or the socket closing) raises the session's interrupt, and
+/// every message is queued for after the update. `None` if the update
+/// panicked (a bug): the session ends.
+async fn update(
+    socket: &mut WebSocket,
+    mut host: DreamHost,
+    state: State,
+    input: Input,
+    queue: &mut VecDeque<Received>,
+) -> Option<(DreamHost, State, Vec<Effect>)> {
+    let interrupt = host.interrupt.clone();
+    let mut task = tokio::task::spawn_blocking(move || {
+        let (state, effects) = host.update(state, input);
+        (host, state, effects)
+    });
+    let mut open = true;
+    loop {
+        tokio::select! {
+            done = &mut task => return done.ok(),
+            message = socket.recv(), if open => {
+                match &message {
+                    Some(Ok(Message::Text(text))) if text.as_str().contains('\x03') => interrupt.raise(),
+                    Some(Err(_)) | None => {
+                        interrupt.raise();
+                        open = false;
+                    }
+                    _ => {}
+                }
+                queue.push_back(message);
+            }
         }
     }
 }

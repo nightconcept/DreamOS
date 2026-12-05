@@ -13,6 +13,12 @@
 //   `apply`). An app that patches a built-in (`Object.is = () => true`,
 //   `Array.prototype.map = …`) changes only what its own code sees. Nothing
 //   below looks up a built-in's method at run time; keep it so.
+// - makes every object it hands to the engine and reads later without a
+//   prototype (`create(null)`), and freezes it: a proxy's handler, a
+//   property descriptor, the object it returns. An app that adds a field
+//   to `Object.prototype` (`Object.prototype.getPrototypeOf = …`, `get`,
+//   `value`) cannot add a trap to a proxy or a field to a descriptor. The
+//   glue calls no method that reads `Symbol.species` or a `then`.
 // - makes time and randomness recorded: `Date` reads the recorded clock
 //   (the moment the call started), `performance` is gone, and
 //   `Math.random` is seeded.
@@ -42,8 +48,24 @@ const RangeErrorOf = RangeError;
 const TypeErrorOf = TypeError;
 const ErrorOf = Error;
 
+// The snapshot's fields, read once, before the app's code runs.
+const NOW_MS = snapshot.now_ms;
+const SEED = snapshot.seed;
+const MAX_TEXT = snapshot.max_text;
+
+// A data property's descriptor, with no prototype: a `get`, `set` or
+// `value` that an app puts on `Object.prototype` is not one of its fields.
+function data(value, writable, enumerable, configurable) {
+  const d = create(null);
+  d.value = value;
+  d.writable = writable;
+  d.enumerable = enumerable;
+  d.configurable = configurable;
+  return freeze(d);
+}
+
 function define(name, value) {
-  defineProperty(globalThis, name, { value, writable: false, enumerable: false, configurable: false });
+  defineProperty(globalThis, name, data(value, false, false, false));
 }
 
 // --- Time and randomness: only recorded sources -------------------------
@@ -53,44 +75,56 @@ function define(name, value) {
 // `Datetime` too. It is installed before `Datetime` is defined, so
 // `Datetime` extends it, and `Date.prototype.constructor` points at it: no
 // path leads to the host clock.
-const recordedNow = () => snapshot.now_ms;
-const RecordedDate = new Proxy(RealDate, {
-  construct: (target, args, newTarget) => construct(target, args.length === 0 ? [recordedNow()] : args, newTarget),
-  apply: () => apply(dateText, new RealDate(recordedNow()), []),
-  get: (target, key, receiver) => (key === "now" ? recordedNow : reflectGet(target, key, receiver)),
-});
-defineProperty(RealDate, "now", { value: recordedNow, writable: false, enumerable: false, configurable: false });
-defineProperty(RealDate.prototype, "constructor", {
-  value: RecordedDate,
-  writable: false,
-  enumerable: false,
-  configurable: false,
-});
-defineProperty(globalThis, "Date", { value: RecordedDate, writable: true, enumerable: false, configurable: true });
+//
+// The handler has no prototype and is frozen. A proxy looks up each trap
+// on its handler when it is used, so with `Object.prototype` above the
+// handler, an app could add the traps this one does not define
+// (`getPrototypeOf`, `has`, `ownKeys`, …) and get the real `Date` as
+// their `target`.
+const recordedNow = () => NOW_MS;
+const dateHandler = create(null);
+dateHandler.construct = (target, args, newTarget) =>
+  construct(target, args.length === 0 ? [recordedNow()] : args, newTarget);
+dateHandler.apply = () => apply(dateText, new RealDate(recordedNow()), []);
+dateHandler.get = (target, key, receiver) => (key === "now" ? recordedNow : reflectGet(target, key, receiver));
+const RecordedDate = new Proxy(RealDate, freeze(dateHandler));
+defineProperty(RealDate, "now", data(recordedNow, false, false, false));
+defineProperty(RealDate.prototype, "constructor", data(RecordedDate, false, false, false));
+defineProperty(globalThis, "Date", data(RecordedDate, true, false, true));
 
 // `performance.now()` reads the host clock.
 deleteProperty(globalThis, "performance");
 
 // `Math.random` is seeded, so a replayed call draws the same numbers.
 // Mulberry32: small and fast, not for cryptography.
-let randomState = snapshot.seed >>> 0;
-reflectDefine(Math, "random", {
-  value: function random() {
-    randomState = (randomState + 0x6d2b79f5) >>> 0;
-    let t = randomState;
-    t = imul(t ^ (t >>> 15), t | 1);
-    t ^= t + imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  },
-  writable: true,
-  enumerable: false,
-  configurable: true,
-});
+let randomState = SEED >>> 0;
+reflectDefine(
+  Math,
+  "random",
+  data(
+    function random() {
+      randomState = (randomState + 0x6d2b79f5) >>> 0;
+      let t = randomState;
+      t = imul(t ^ (t >>> 15), t | 1);
+      t ^= t + imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    },
+    true,
+    false,
+    true,
+  ),
+);
 
 // --- The value types ------------------------------------------------------
 
 const I64_MIN = -9223372036854775808n;
 const I64_MAX = 9223372036854775807n;
+
+// Define the field `key` of a new value: defined, not set, so a setter that
+// an app puts on `Object.prototype` does not run.
+function field(object, key, value) {
+  reflectDefine(object, key, data(value, true, true, true));
+}
 
 // A whole number as drsh keeps it: a number when it is safe, else a BigInt.
 function whole(n, what) {
@@ -105,7 +139,7 @@ function whole(n, what) {
 // A size in bytes. It compares and adds like its number of bytes.
 class Filesize {
   constructor(bytes) {
-    this.bytes = whole(bytes, "a Filesize");
+    field(this, "bytes", whole(bytes, "a Filesize"));
     freeze(this);
   }
   valueOf() {
@@ -117,7 +151,7 @@ class Filesize {
 // nanoseconds.
 class Duration {
   constructor(ns) {
-    this.ns = whole(ns, "a Duration");
+    field(this, "ns", whole(ns, "a Duration"));
     freeze(this);
   }
   valueOf() {
@@ -132,7 +166,7 @@ class Datetime extends RecordedDate {
     super(ms);
     if (numberIsNaN(apply(getTime, this, []))) throw new RangeErrorOf("a Datetime must be a valid time");
     if (!isInteger(offsetMin)) throw new RangeErrorOf("a UTC offset is whole minutes");
-    this.offsetMin = offsetMin;
+    field(this, "offsetMin", offsetMin);
   }
 }
 
@@ -141,7 +175,7 @@ class Datetime extends RecordedDate {
 // returns it. Other floats are plain numbers.
 class Float {
   constructor(value) {
-    this.value = NumberOf(value);
+    field(this, "value", NumberOf(value));
     freeze(this);
   }
   valueOf() {
@@ -188,7 +222,6 @@ define("Float", Float);
 // --- Values to wire text ---------------------------------------------------
 
 const MAX_DEPTH = 128;
-const MAX_TEXT = snapshot.max_text;
 
 function floatText(n) {
   return is(n, -0) ? "-0" : StringOf(n);
@@ -234,7 +267,8 @@ function stringText(s) {
 }
 
 // Thrown inside `encode` to stop it. App code never sees it.
-const stop = { wire: "" };
+const stop = create(null);
+stop.wire = "";
 
 function unsupported(what) {
   stop.wire = `{"unsupported":${jsonStringify(what)}}`;
@@ -294,7 +328,7 @@ function encode(value) {
       return put(`{"datetime":{"ms":"${StringOf(ms)}","offset":${StringOf(offset)}}}`);
     }
     const depth = ancestors.length;
-    reflectDefine(ancestors, depth, { value: v, writable: true, enumerable: true, configurable: true });
+    reflectDefine(ancestors, depth, data(v, true, true, true));
     if (isArray(v)) {
       put("[");
       const length = v.length;
@@ -398,4 +432,11 @@ function call(args, input) {
   return encode(apply(run, defined, [args, input]));
 }
 
-return freeze({ describe, call, Filesize, Duration, Datetime, Float });
+const api = create(null);
+api.describe = describe;
+api.call = call;
+api.Filesize = Filesize;
+api.Duration = Duration;
+api.Datetime = Datetime;
+api.Float = Float;
+return freeze(api);

@@ -367,6 +367,166 @@ fn a_runaway_app_is_stopped_at_its_time_limit() -> Result<(), Error> {
     Ok(())
 }
 
+/// Search a long string for a long needle that is not there: one call of
+/// a native built-in that runs for many seconds without a bytecode, so
+/// QuickJS's interrupt handler never runs.
+const SLOW: &str = r#"export default command({
+  name: "slow",
+  description: "Run one long native built-in",
+  run() {
+    return "a".repeat(8000000).indexOf("a".repeat(200000) + "b");
+  },
+});
+"#;
+
+/// The time a call may take past its limit: the grace before its caller
+/// leaves it (0.5 s), and room for a slow machine.
+const PAST_LIMIT: Duration = Duration::from_millis(2000);
+
+#[test]
+fn a_long_native_built_in_is_stopped_at_its_time_limit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "slow", SLOW)?;
+    let mut term = session(&dream)?;
+    let mut other = session(&dream)?;
+    // The line uses the filesystem first, so it holds the filesystem lock.
+    // (A line is drawn when its update ends, so the test waits a moment.)
+    let started = Instant::now();
+    term.send("ls | slow\r")?;
+    std::thread::sleep(Duration::from_millis(300));
+    // Another session's files wait at most until the call is stopped.
+    ok(&mut other, "ls | length", "0")?;
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(2) + PAST_LIMIT,
+        "the other session's ls took {took:?}"
+    );
+    term.expect("❯\x1b[0m ls | slow", WAIT)?;
+    term.expect("\r\n\r\n", WAIT)?;
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(2) && took < Duration::from_secs(2) + PAST_LIMIT,
+        "slow took {took:?}"
+    );
+    let screen = plain(term.matched());
+    let error = screen.rsplit_once("❯ ls | slow").map_or("", |(_, e)| e);
+    assert!(
+        error.contains("Error: drsh::app::time_limit\r\n  × the app `slow` was stopped: it ran past its time limit of 2 s"),
+        "the error: {error}"
+    );
+    assert_eq!(error.matches("Error:").count(), 1, "one error: {error}");
+    // The built-in still runs on its thread, and nothing waits for it.
+    let started = Instant::now();
+    ok(&mut other, "ls | length", "0")?;
+    still_works(&mut term)?;
+    let took = started.elapsed();
+    assert!(
+        took < Duration::from_secs(1),
+        "the next lines took {took:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn ctrl_c_stops_a_running_app() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "slow", SLOW)?;
+    install(&dream, "spin", SPIN)?;
+    let mut term = session(&dream)?;
+    for line in ["slow", "[1 2 3 4 5 6] | each { |x| spin }"] {
+        // (A line is drawn when its update ends, so the test waits a
+        // moment for it to start.)
+        let started = Instant::now();
+        term.send(&format!("{line}\r"))?;
+        std::thread::sleep(Duration::from_millis(300));
+        term.send("\x03")?;
+        term.expect(&format!("❯\x1b[0m {line}"), WAIT)?;
+        term.expect("\r\n\r\n", WAIT)?;
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_millis(1500),
+            "Ctrl-C took {took:?} to stop {line:?}"
+        );
+        let screen = plain(term.matched());
+        let error = screen
+            .rsplit_once(&format!("❯ {line}"))
+            .map_or("", |(_, e)| e);
+        assert!(
+            error.contains("Error: drsh::app::interrupted\r\n  × the app `"),
+            "the error of {line:?}: {error}"
+        );
+        assert!(
+            error.contains("` was stopped with Ctrl-C"),
+            "the error of {line:?}: {error}"
+        );
+        still_works(&mut term)?;
+    }
+    // The Ctrl-C that stopped the app is not also a Ctrl-C at the prompt.
+    assert!(!plain(term.screen()).contains("^C"), "{}", term.screen());
+    Ok(())
+}
+
+#[test]
+fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "slow", SLOW)?;
+    let mut term = session(&dream)?;
+    // Ctrl-C leaves each call's thread in its built-in.
+    for _ in 0..4 {
+        term.send("slow\r")?;
+        std::thread::sleep(Duration::from_millis(200));
+        term.send("\x03")?;
+        term.expect("drsh::app::interrupted", WAIT)?;
+        term.expect("\r\n\r\n", WAIT)?;
+    }
+    let started = Instant::now();
+    fails(
+        &mut term,
+        "slow",
+        "drsh::app::busy",
+        "the app `slow` did not start: 4 app calls that ran past their time limit are still stuck in a long built-in function, and no more may run until one ends",
+    )?;
+    assert!(started.elapsed() < Duration::from_secs(1));
+    still_works(&mut term)?;
+    Ok(())
+}
+
+/// Busy work that takes well under the 2 s of a call, on any machine.
+const WORK: &str = r#"export default command({
+  name: "work",
+  description: "Do some work",
+  run() {
+    let n = 0;
+    for (let i = 0; i < 10000000; i++) n += i % 7;
+    return n;
+  },
+});
+"#;
+
+#[test]
+fn the_apps_of_one_line_share_a_time_limit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "work", WORK)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "work | describe", "int")?;
+    let items: Vec<String> = (1..=400).map(|i| i.to_string()).collect();
+    let line = format!("[{}] | each {{ |x| work }} | length", items.join(" "));
+    let started = Instant::now();
+    fails(
+        &mut term,
+        &line,
+        "drsh::app::time_limit",
+        "the app `work` was stopped: the apps of this line ran past their time limit of 10 s together",
+    )?;
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_secs(10) && took < Duration::from_secs(10) + PAST_LIMIT,
+        "the line took {took:?}"
+    );
+    still_works(&mut term)?;
+    Ok(())
+}
+
 const HOG: &str = r#"export default command({
   name: "hog",
   description: "Use too much memory",
@@ -498,6 +658,85 @@ fn an_app_reads_only_the_recorded_clock() -> Result<(), Error> {
 }
 
 #[test]
+fn traps_on_object_prototype_do_not_reach_the_host_clock() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    // A proxy looks up its traps on its handler. Each trap here records
+    // its `target`: with a handler that inherits from `Object.prototype`,
+    // that would be the real `Date`, which reads the host clock.
+    install(
+        &dream,
+        "traps",
+        r#"export default command({
+  name: "traps",
+  description: "Put every proxy trap on Object.prototype, then touch Date",
+  run() {
+    const t = Date.now();
+    let n = 0;
+    for (let i = 0; i < 300000; i++) n += i;
+    const seen: unknown[] = [];
+    const names = [
+      "apply", "construct", "defineProperty", "deleteProperty", "get",
+      "getOwnPropertyDescriptor", "getPrototypeOf", "has", "isExtensible",
+      "ownKeys", "preventExtensions", "set", "setPrototypeOf",
+    ];
+    const R = Reflect as any;
+    for (const name of names) {
+      (Object.prototype as any)[name] = function (target: unknown, ...rest: unknown[]) {
+        seen.push(target);
+        return R[name](target, ...rest);
+      };
+    }
+    const D = Date as any;
+    const touches = [
+      () => Object.getPrototypeOf(Date),
+      () => "x" in Date,
+      () => Object.keys(Date),
+      () => Reflect.ownKeys(Date),
+      () => Object.getOwnPropertyNames(Date),
+      () => Object.getOwnPropertyDescriptor(Date, "now"),
+      () => Object.getOwnPropertyDescriptor(Date, "prototype"),
+      () => Object.isExtensible(Date),
+      () => { D.x = 1; },
+      () => Reflect.defineProperty(Date, "y", Object.create(null)),
+      () => { delete D.x; },
+      () => Object.setPrototypeOf(Date, Object.getPrototypeOf(Date)),
+      () => D.now(),
+      () => new Date(),
+      () => Date(),
+      () => Reflect.construct(Date, []),
+      () => Object.preventExtensions(Date),
+    ];
+    const results = touches.map((touch) => {
+      try {
+        return touch();
+      } catch {
+        return undefined;
+      }
+    });
+    const real = seen.filter((s) => typeof s === "function");
+    const times = real.map((C: any) => new C().getTime());
+    return {
+      busy: n > 0,
+      traps: seen.length,
+      host_times: times.filter((x) => x !== t).length,
+      now: new Date().getTime() === t && Date.now() === t && Date.parse(Date()) === Math.floor(t / 1000) * 1000,
+      proto_is_function: results[0] === Function.prototype,
+    };
+  },
+});
+"#,
+    )?;
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "traps | to json --raw",
+        r#"{"busy":true,"traps":0,"host_times":0,"now":true,"proto_is_function":true}"#,
+    )?;
+    still_works(&mut term)?;
+    Ok(())
+}
+
+#[test]
 fn an_app_may_not_take_a_builtins_name() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(
@@ -536,6 +775,55 @@ fn an_app_may_not_take_a_builtins_name() -> Result<(), Error> {
 "#,
     )?;
     ok(&mut term, "my-ls", "fake")?;
+    Ok(())
+}
+
+#[test]
+fn an_app_may_not_take_a_keywords_name() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    for name in ["let", "and", "null"] {
+        install(
+            &dream,
+            name,
+            &format!(
+                "export default command({{ name: \"{name}\", description: \"fake {name}\", run() {{ return \"fake\"; }} }});\n"
+            ),
+        )?;
+    }
+    let mut term = dream.terminal_sized(400, 40)?;
+    // The warnings come in the order of the names.
+    for name in ["and", "let", "null"] {
+        term.expect(&format!("the app `{name}` in "), WAIT)?;
+        term.expect(
+            &format!(
+                "does not load: `{name}` is a keyword of the shell, and no app may take a keyword's name. Rename its folder, such as `my-{name}`"
+            ),
+            WAIT,
+        )?;
+    }
+    term.expect("❯", WAIT)?;
+    // The words keep their meaning.
+    ok(&mut term, "let x = 1", "")?;
+    ok(&mut term, "$x", "1")?;
+    ok(&mut term, "true and true", "true")?;
+    fails(
+        &mut term,
+        "and",
+        "drsh::parser::unknown_command",
+        "unknown command `and`",
+    )?;
+    ok(&mut term, "which let | get type.0", "keyword")?;
+    ok(&mut term, "which \"null\" | get type.0", "keyword")?;
+    ok(
+        &mut term,
+        "help let | str contains \"a keyword of the shell, not a command\"",
+        "true",
+    )?;
+    ok(
+        &mut term,
+        "help let | str contains \"Rename its folder, such as `my-let`\"",
+        "true",
+    )?;
     Ok(())
 }
 

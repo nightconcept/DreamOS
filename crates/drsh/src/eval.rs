@@ -100,7 +100,9 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         ));
     }
     let toks = lexer::lex(line)?;
-    let apps = ctx.host.app_names();
+    let mut apps = ctx.host.app_names();
+    // A builtin or a keyword wins over an app of the same name.
+    apps.retain(|a| !crate::app::is_taken_name(a));
     let parsed = parser::parse(toks, line.len(), &apps)?;
     let cols = ctx.cols;
     let mut eval = Eval {
@@ -117,6 +119,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         version: ctx.version,
         stamp: ctx.stamp,
         host: ctx.host,
+        app_time: std::time::Duration::ZERO,
     };
     let (value, bind) = match parsed {
         Line::Empty => (Value::Nothing, None),
@@ -182,6 +185,9 @@ pub(crate) struct Eval<'v> {
     pub(crate) version: &'v str,
     pub(crate) stamp: Option<&'v str>,
     pub(crate) host: &'v mut dyn Host,
+    /// The time the line's app calls ran, as the host clock measured it
+    /// (see `app.rs`).
+    pub(crate) app_time: std::time::Duration,
 }
 
 impl Eval<'_> {
