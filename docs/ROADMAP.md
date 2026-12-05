@@ -284,7 +284,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - At least: a cap on concurrent sessions with a clear message when full; a documented, bounded stack and memory cost per session; journal and history retention under an explicit policy (PRD D-05).
 
 ### F3-03c · Hardening: app runtime
-- status: fixing
+- status: reviewing
 - deps: F3-02
 - model: opus
 - area: every F2-06 and F2-06-pre row (stuck calls, counters, Ctrl-C paste, key handling, `eval`/`Function`, the deterministic time budget, host time zone, raw app output, error kinds, flags)

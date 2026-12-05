@@ -175,3 +175,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 14:55 | F3-03d | implementer | sonnet | item/F3-03d | started
 - 2026-12-05 14:57 | F3-03c | reviewer | opus | item/F3-03c | CHANGES_REQUESTED r1 (4 P1: flag=$var, switch=bool, Ctrl-C case, merge conflict)
 - 2026-12-05 14:57 | F3-03c | fixer | opus | item/F3-03c | started r1 (+ SGR reset, monotonic 10 s budget)
+- 2026-12-05 15:16 | F3-03c | fixer | opus | item/F3-03c | done 5cccb67 (rebased; 4 P1 + SGR reset + monotonic budget), CI green 47580734211
+- 2026-12-05 15:16 | F3-03c | reviewer | opus | item/F3-03c | started r2
