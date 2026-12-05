@@ -68,3 +68,6 @@ be edited in place.
 | No. | Title | Status |
 |---|---|---|
 | [0001](0001-storage.md) | Storage and versions: journal plus a Merkle state tree in SQLite | Accepted |
+| [0002](0002-drsh-native-pipeline-language.md) | drsh is a native pipeline language; TypeScript is for apps only | Accepted |
+| [0003](0003-mvp-threat-model.md) | An MVP threat model sets the review bar | Accepted |
+| [0004](0004-terminal-look-a.md) | Terminal look A, "Ghostty clean": a flat terminal | Accepted |
