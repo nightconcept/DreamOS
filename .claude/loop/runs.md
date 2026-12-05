@@ -114,3 +114,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 08:56 | F2-04 | fixer | opus | item/F2-04 | done 923d723
 - 2026-12-05 08:56 | F2-04 | reviewer | opus | item/F2-04 | started r2
 - 2026-12-05 08:59 | F2-07 | implementer | sonnet | item/F2-07 | started
+- 2026-12-05 09:02 | F2-07 | implementer | sonnet | item/F2-07 | done f5a2bb1 (msvc check ok, run by orchestrator)
+- 2026-12-05 09:02 | F2-07 | reviewer | opus | item/F2-07 | started r1
