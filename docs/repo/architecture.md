@@ -58,16 +58,22 @@ target/              every build and test output (gitignored)
 
 - `crates/dream`: the binary. Dependencies: tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
-  (browser).
+  (browser), socket2 (listening sockets), toml (`config.toml`), and
+  windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE`).
   - `dream --version` prints `dream 0.1.0`.
   - `dream` with no command is `dream up`, and takes the same flags.
   - `dream up [--port <n>] [--no-open] [--ready-json] [--dev]` serves on
-    `127.0.0.1:7777`. If the port is taken, it uses the next free port.
+    `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
+    either address is in use, or a wildcard address holds the port, it uses
+    the next free port. If the host has no IPv6 loopback, it serves IPv4 only.
     `--port 0` lets the OS pick a port. It prints a vite-style banner
     (`DREAM v0.1.0  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
     `NO_COLOR` turns them off. It opens the default browser unless
-    `--no-open` is set.
+    `--no-open` is set or `open_browser = false` is in `config.toml`.
+  - It reads `config.toml` in `DREAM_HOME` for `port` and `open_browser`.
+    Precedence is flag, then file, then default. A bad file stops `dream up`
+    with a one-line error that names the file.
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
     the banner. The e2e harness takes the first stdout line that is this JSON.
   - It creates `DREAM_HOME` with `config.toml` (commented defaults, kept if it
