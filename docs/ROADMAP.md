@@ -87,7 +87,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests: the banner in a pseudo-TTY uses the role colors, and the generated palette matches the JSON.
 
 ### F1-06 · Alpine container image and container e2e
-- status: reviewing
+- status: done
 - deps: F1-05
 - model: opus
 - done when:
@@ -110,7 +110,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
 ### F1-08 · Fix: Windows port fallback with a wildcard listener
-- status: todo
+- status: implementing
 - deps: F1-04
 - model: opus
 - done when:
