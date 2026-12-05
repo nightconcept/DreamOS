@@ -254,16 +254,20 @@ fn plain_cell(text: &str, role: Role, align: Align) -> Cell {
 /// `table` draws them); every other control character (any other escape
 /// sequence, BEL, a lone `\r`, C1 codes) shows as `?`, as in table cells
 /// and errors. So text from an app or a file cannot move the cursor, clear
-/// the screen, set the title or make a link in the terminal.
+/// the screen, set the title or make a link in the terminal. Text with
+/// colors ends with a reset (`ESC [ 0 m`), so its colors (or hidden or
+/// inverse text) never reach the prompt after it.
 fn terminal_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    let mut colored = false;
     while let Some(c) = rest.chars().next() {
         if c == '\x1b'
             && let Some(sgr) = sgr_len(rest)
         {
             out.push_str(&rest[..sgr]);
             rest = &rest[sgr..];
+            colored = true;
             continue;
         }
         rest = &rest[c.len_utf8()..];
@@ -273,6 +277,9 @@ fn terminal_safe(text: &str) -> String {
             c if c.is_control() => '?',
             c => c,
         });
+    }
+    if colored {
+        out.push_str("\x1b[0m");
     }
     out
 }

@@ -60,10 +60,17 @@ fn is_name_char(c: char) -> bool {
 }
 
 pub fn lex(line: &str) -> Result<Vec<Token>, Error> {
+    lex_at(line, 0)
+}
+
+/// The tokens of `text`, which starts at byte `offset` of its line: every
+/// span, an error's too, is a place in that line.
+pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
+    let line = text;
     let indices: Vec<(usize, char)> = line.char_indices().collect();
     let chars: Vec<char> = indices.iter().map(|&(_, c)| c).collect();
-    // The byte offset of character `i`, or the line's end.
-    let byte = |i: usize| indices.get(i).map_or(line.len(), |&(b, _)| b);
+    // The byte offset in the line of character `i`, or of the text's end.
+    let byte = |i: usize| offset + indices.get(i).map_or(line.len(), |&(b, _)| b);
     let span = |from: usize, to: usize| Span::new(byte(from), byte(to));
     let mut toks = Vec::new();
     let mut push = |tok: Tok, from: usize, to: usize| {

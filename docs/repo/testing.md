@@ -58,7 +58,9 @@ the process kills itself at `accept`, `before-commit`, `mid-commit` or
 (`wait-mid-commit`) it kills at that point of the commit a waiting line
 makes when its timer fires. The points
 `panic-in-line`, `panic-in-change` and `panic-in-commit` panic there instead, as a bug
-would: the panic path must save nothing of the line. A new backend joins
+would: the panic path must save nothing of the line.
+`DREAM_FAULT=clock-jump:<minutes>` makes each reading of the wall clock
+that much later than the one before (the app time test). A new backend joins
 `BACKENDS` and must pass all of it.
 
 ## Flake check for start-error tests

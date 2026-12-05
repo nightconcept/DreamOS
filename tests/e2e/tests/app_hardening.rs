@@ -191,7 +191,7 @@ fn escape_sequences_in_app_text_do_not_reach_the_terminal() -> Result<(), Error>
     let raw = term.output_of("spoof", WAIT)?;
     assert_eq!(
         raw,
-        "a?]0;evil-title?b?[2Jc?d?31me\tf\r\ng\r\nh\x1b[1;31mred\x1b[0m?[5A"
+        "a?]0;evil-title?b?[2Jc?d?31me\tf\r\ng\r\nh\x1b[1;31mred\x1b[0m?[5A\x1b[0m"
     );
     // (The help text has blank lines: `out` reads up to the first one.)
     let help = out(&mut term, "help spoof")?;
@@ -209,6 +209,43 @@ fn escape_sequences_in_app_text_do_not_reach_the_terminal() -> Result<(), Error>
     for raw in ["\x1b]0;evil", "\x1b[2J", "\x1b]8;;", "\u{9b}", "\x1b[5A"] {
         assert!(!screen.contains(raw), "{raw:?} reached the terminal");
     }
+    still_works(&mut term)?;
+    Ok(())
+}
+
+#[test]
+fn colors_in_app_text_end_before_the_next_prompt() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(
+        &dream,
+        "hide",
+        r#"export default command({
+  name: "hide",
+  description: "Leave text hidden, inverse or red",
+  params: {
+    how: { type: "string" },
+  },
+  run(args: { how: string }) {
+    const codes: Record<string, string> = { hidden: "8", inverse: "7", red: "1;31" };
+    const code = codes[args.how];
+    return code === undefined ? args.how : "x\u001b[" + code + "m";
+  },
+});
+"#,
+    )?;
+    let mut term = session(&dream)?;
+    // Text that sets a color, hidden or inverse text and does not reset
+    // it gets a reset at its end, so the next prompt looks as always.
+    for (how, code) in [("hidden", "8"), ("inverse", "7"), ("red", "1;31")] {
+        let raw = term.output_of(&format!("hide {how}"), WAIT)?;
+        assert_eq!(
+            raw,
+            format!("x\x1b[{code}m\x1b[0m"),
+            "the output of hide {how}"
+        );
+    }
+    // Text with no colors is left as it is.
+    assert_eq!(term.output_of("hide plain", WAIT)?, "plain");
     still_works(&mut term)?;
     Ok(())
 }
@@ -342,6 +379,89 @@ fn an_app_takes_a_flag_with_an_equals_sign() -> Result<(), Error> {
         "drsh::parser::unknown_flag",
         "`flags` has no flag `--size`",
     )?;
+    // The value after `=` is read as with `--top 3`: a variable, a number
+    // or a string, never as raw text.
+    ok(&mut term, "let x = 3", "")?;
+    ok(&mut term, "let s = \"from var\"", "")?;
+    ok(
+        &mut term,
+        "flags --top=$x --name=$s | to json --raw",
+        r#"{"top":3,"name":"from var"}"#,
+    )?;
+    ok(
+        &mut term,
+        "flags --top=-2 | to json --raw",
+        r#"{"top":-2,"name":"x"}"#,
+    )?;
+    // As with `--name $x`: the variable's value, an int, is no string.
+    fails(
+        &mut term,
+        "flags --name=$x",
+        "drsh::shell::type_mismatch",
+        "`name` of `flags` needs a string, not int",
+    )?;
+    ok(
+        &mut term,
+        "flags --name='q' --top=($x + 1) | to json --raw",
+        r#"{"top":4,"name":"q"}"#,
+    )?;
+    fails(
+        &mut term,
+        "flags --top=$nope",
+        "drsh::shell::variable_not_found",
+        "",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_app_switch_takes_true_or_false_after_an_equals_sign() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(
+        &dream,
+        "fl",
+        r#"export default command({
+  name: "fl",
+  description: "Show a switch and a flag",
+  params: {
+    verbose: { type: "bool" },
+    top: { type: "int", default: 10 },
+  },
+  run(args: { verbose: boolean; top: number }) {
+    return args;
+  },
+});
+"#,
+    )?;
+    let mut term = session(&dream)?;
+    for (line, json) in [
+        ("fl --verbose=true", r#"{"verbose":true,"top":10}"#),
+        ("fl --verbose=false", r#"{"verbose":false,"top":10}"#),
+        ("fl --verbose=false 3", r#"{"verbose":false,"top":3}"#),
+        ("fl --verbose=true --top=4", r#"{"verbose":true,"top":4}"#),
+        ("fl --verbose", r#"{"verbose":true,"top":10}"#),
+    ] {
+        ok(&mut term, &format!("{line} | to json --raw"), json)?;
+    }
+    ok(&mut term, "let v = false", "")?;
+    ok(
+        &mut term,
+        "fl --verbose=$v | to json --raw",
+        r#"{"verbose":false,"top":10}"#,
+    )?;
+    fails(
+        &mut term,
+        "fl --verbose=yes",
+        "drsh::shell::type_mismatch",
+        "`verbose` of `fl` needs a bool, not string",
+    )?;
+    fails(
+        &mut term,
+        "fl --verbose=1",
+        "drsh::shell::type_mismatch",
+        "`verbose` of `fl` needs a bool, not int",
+    )?;
+    still_works(&mut term)?;
     Ok(())
 }
 
@@ -391,6 +511,33 @@ export default command({ name: "boom", description: "x", run() { return 1; } });
     )?;
     still_works(&mut term)?;
     assert_eq!(dream.get("/")?.status, 200);
+    Ok(())
+}
+
+#[test]
+fn a_jump_of_the_wall_clock_does_not_use_up_the_time_of_app_calls() -> Result<(), Error> {
+    // Debug builds only: each reading of the wall clock is an hour later
+    // than the one before, as after an NTP step or a resume from sleep.
+    let dream = Dream::launch()?
+        .env("DREAM_FAULT", "clock-jump:60")
+        .start()?;
+    install(
+        &dream,
+        "quick",
+        r#"export default command({ name: "quick", description: "x", run() { return 1; } });
+"#,
+    )?;
+    let mut term = session(&dream)?;
+    // App time is measured on a monotonic clock: the calls take
+    // milliseconds, not hours, so none reaches its time limit or the
+    // line's.
+    ok(&mut term, "quick", "1")?;
+    ok(
+        &mut term,
+        "[1 2 3 4 5 6] | each { |x| quick } | math sum",
+        "6",
+    )?;
+    still_works(&mut term)?;
     Ok(())
 }
 

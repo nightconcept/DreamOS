@@ -31,6 +31,10 @@
 //! - `panic-in-commit`: after the line's changes are staged, before the
 //!   store commit, with the computer locked. Nothing catches it: the
 //!   session's update thread ends.
+//!
+//! `DREAM_FAULT=clock-jump:<minutes>` is not a point: each reading of the
+//! wall clock is `<minutes>` later than the one before, as if the clock
+//! jumped forward (NTP, a resume from sleep) between any two readings.
 
 /// A durability boundary of a transition, or a place to panic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +127,31 @@ mod imp {
 
 #[cfg(debug_assertions)]
 pub use imp::{arm, disarm, hit};
+
+/// How far `DREAM_FAULT=clock-jump:<minutes>` moves this reading of the
+/// wall clock, in milliseconds: one jump more than the reading before.
+#[cfg(debug_assertions)]
+pub fn clock_jump_ms() -> i64 {
+    use std::sync::OnceLock;
+    use std::sync::atomic::{AtomicI64, Ordering};
+    static JUMP: OnceLock<i64> = OnceLock::new();
+    static JUMPS: AtomicI64 = AtomicI64::new(0);
+    let jump = *JUMP.get_or_init(|| {
+        std::env::var("DREAM_FAULT")
+            .ok()
+            .and_then(|v| v.strip_prefix("clock-jump:")?.parse::<i64>().ok())
+            .map_or(0, |minutes| minutes.saturating_mul(60_000))
+    });
+    if jump == 0 {
+        return 0;
+    }
+    jump.saturating_mul(JUMPS.fetch_add(1, Ordering::SeqCst))
+}
+
+#[cfg(not(debug_assertions))]
+pub fn clock_jump_ms() -> i64 {
+    0
+}
 
 /// Release builds have no fault injection.
 #[cfg(not(debug_assertions))]

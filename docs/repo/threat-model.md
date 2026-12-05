@@ -78,7 +78,7 @@ Rules:
 | F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) | F3-03c · keys_typed_while_sleep_waits_run_after_it_as_during_an_app_call |
 | F2-06 r2 | A session does not see `kill` until its queued keys have run |
 | F2-06 r2 | `which and` says `keyword`; Nushell finds nothing | F3-03c · which_always_has_a_path_column_and_finds_no_word_operator |
-| F2-06 r2 | The 10 s per-line app budget reads the wall clock, not a monotonic clock |
+| F2-06 r2 | The 10 s per-line app budget reads the wall clock, not a monotonic clock | F3-03c · a_jump_of_the_wall_clock_does_not_use_up_the_time_of_app_calls |
 | F2-06 r1 | The engine panic guard has no test | F3-03c · a_panic_in_the_app_engine_fails_the_call_and_the_session_goes_on |
 | F2-06 r1 | App text goes to the terminal raw (escape sequences pass through) | F3-03c · escape_sequences_in_app_text_do_not_reach_the_terminal |
 | F2-06 r1 | TypeScript that oxc accepts but QuickJS rejects reports `failed`, not `syntax` | F3-03c · typescript_that_quickjs_cannot_parse_is_a_syntax_error |

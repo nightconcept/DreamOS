@@ -20,7 +20,9 @@
 //! Each sandbox has a time limit, a memory limit and the recorded clock
 //! ([`Env`]). The load and the call of one app call share [`CALL_TIME`],
 //! and all the app calls of one line share [`LINE_TIME`]: drsh measures
-//! each sandbox with the host clock and gives the next one what is left.
+//! each sandbox with the host's monotonic clock ([`crate::Host::monotonic_ms`]),
+//! which a change of the wall clock does not move, and gives the next one
+//! what is left.
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -355,9 +357,9 @@ impl Eval<'_> {
         if self.interrupted {
             return Err(app_error(AppError::Interrupted, &source, at, false));
         }
-        let started = self.host.now();
+        let started = self.host.monotonic_ms();
         let loaded = self.load_app(&source, at)?;
-        let loaded_ms = self.host.now().unix_ms.saturating_sub(started.unix_ms);
+        let loaded_ms = self.host.monotonic_ms().saturating_sub(started);
         let info = loaded.info();
         let args = self.bind(app, info, args, at)?;
         let size = json_len(&args).saturating_add(json_len(&input));
@@ -378,10 +380,9 @@ impl Eval<'_> {
         self.charge_copy(&args)?;
         self.charge_copy(&input)?;
         // The load and the call share the call's time.
-        let left =
-            CALL_TIME.saturating_sub(Duration::from_millis(u64::try_from(loaded_ms).unwrap_or(0)));
+        let left = CALL_TIME.saturating_sub(Duration::from_millis(loaded_ms));
         let (env, by_line) = self.env(app, left, at)?;
-        let started = self.host.now();
+        let started = self.host.monotonic_ms();
         let result = loaded.call(&args, &input, env);
         self.spend(started);
         result.map_err(|e| app_error(e, &source, at, by_line))
@@ -406,12 +407,11 @@ impl Eval<'_> {
         })
     }
 
-    /// Add the time since `started` to the line's app time.
-    fn spend(&mut self, started: crate::Time) {
-        let ms = self.host.now().unix_ms.saturating_sub(started.unix_ms);
-        self.app_time = self
-            .app_time
-            .saturating_add(Duration::from_millis(u64::try_from(ms).unwrap_or(0)));
+    /// Add the time since `started` ([`crate::Host::monotonic_ms`]) to the line's
+    /// app time.
+    fn spend(&mut self, started: u64) {
+        let ms = self.host.monotonic_ms().saturating_sub(started);
+        self.app_time = self.app_time.saturating_add(Duration::from_millis(ms));
     }
 
     /// The source of `app`.
@@ -453,7 +453,7 @@ impl Eval<'_> {
             .at(at));
         }
         let (env, by_line) = self.env(&source.name, CALL_TIME, at)?;
-        let started = self.host.now();
+        let started = self.host.monotonic_ms();
         let Some(engine) = self.host.app_engine() else {
             return Err(Error::new(
                 names::NO_ENGINE,
@@ -504,8 +504,9 @@ impl Eval<'_> {
     }
 
     /// The args record of a call: one field per param, in the app's order.
-    /// A param is given by position, or as a flag (`--top 5`). A bool
-    /// param is a switch: `--verbose` alone is true.
+    /// A param is given by position, or as a flag (`--top 5`, `--top=5`).
+    /// A bool param is a switch: `--verbose` alone is true, and
+    /// `--verbose=false` sets it.
     fn bind(
         &mut self,
         app: &str,
@@ -523,7 +524,11 @@ impl Eval<'_> {
         let mut i = 0;
         while i < args.len() {
             match &args[i] {
-                AppArg::Flag { name: flag, span } => {
+                AppArg::Flag {
+                    name: flag,
+                    span,
+                    attached,
+                } => {
                     let Some(index) = info.params.iter().position(|p| p.name == *flag) else {
                         return Err(Error::new(
                             name::BAD_FLAG,
@@ -533,7 +538,9 @@ impl Eval<'_> {
                         .help(usage)
                         .at(*span));
                     };
-                    if info.params[index].kind == ParamType::Bool {
+                    // A switch alone is true; `--verbose=false` gives its
+                    // value, as in Nushell (checked to be a bool below).
+                    if info.params[index].kind == ParamType::Bool && !attached {
                         given[index] = Some((Value::Bool(true), *span));
                         i += 1;
                         continue;

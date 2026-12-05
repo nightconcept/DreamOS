@@ -482,20 +482,49 @@ const STUCK: &str = r#"export default command({
 fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(&dream, "stuck", STUCK)?;
-    // Four sessions at once: each call reaches its time limit inside the
+    // Three sessions at once: each call reaches its time limit inside the
     // built-in, so its thread is left, stuck for days. Waiting for the
     // time limit (not a Ctrl-C after a pause) makes it certain that each
     // call got stuck, on any machine.
     let mut terms = Vec::new();
     for _ in 0..4 {
-        let mut term = session(&dream)?;
-        term.send("stuck\r")?;
-        terms.push(term);
+        terms.push(session(&dream)?);
     }
-    for term in &mut terms {
+    for term in &mut terms[..3] {
+        term.send("stuck\r")?;
+    }
+    for term in &mut terms[..3] {
         term.expect("drsh::app::time_limit", WAIT)?;
         term.expect("\r\n\r\n", WAIT)?;
     }
+    // The fourth is stopped with Ctrl-C. An app shows nothing while it
+    // runs, so the test cannot see when the call is inside the built-in;
+    // a Ctrl-C that comes before stops the call at once, and it is not
+    // stuck. So try again: a call that starts while 4 are stuck fails at
+    // once with `busy`, and one that does not fail at once is running.
+    // Each try stops before the call's 2 s time limit, so the fourth
+    // stuck call can only be one stopped with Ctrl-C.
+    let term = &mut terms[3];
+    let mut pause = Duration::from_millis(100);
+    let mut stopped = 0;
+    loop {
+        term.send("stuck\r")?;
+        if term.expect("drsh::app::busy", pause).is_ok() {
+            term.expect("\r\n\r\n", WAIT)?;
+            break;
+        }
+        assert!(
+            stopped < 5,
+            "no Ctrl-C left a stuck call: {}",
+            term.screen()
+        );
+        term.send("\x03")?;
+        term.expect("drsh::app::interrupted", WAIT)?;
+        term.expect("\r\n\r\n", WAIT)?;
+        stopped += 1;
+        pause = (pause * 2).min(Duration::from_millis(1200));
+    }
+    assert!(stopped >= 1);
     let term = &mut terms[0];
     let started = Instant::now();
     fails(

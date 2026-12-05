@@ -105,7 +105,8 @@ use crate::store::{
 fn clock_now() -> Time {
     let unix_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .saturating_add(fault::clock_jump_ms());
     let offset_secs = chrono::Local::now().offset().local_minus_utc();
     Time {
         unix_ms,
@@ -862,6 +863,11 @@ impl Host for Line<'_> {
     }
 
     fn uptime_ms(&mut self) -> u64 {
+        u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    fn monotonic_ms(&mut self) -> u64 {
+        // `booted` is an `Instant`: a monotonic clock.
         u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 

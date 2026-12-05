@@ -167,6 +167,10 @@ pub trait Host {
     fn kill(&mut self, id: u64) -> bool;
     /// How long this computer has run, in milliseconds.
     fn uptime_ms(&mut self) -> u64;
+    /// Milliseconds since some fixed moment, on a monotonic clock: it never
+    /// goes back, and a change of the wall clock (NTP, a time zone, the
+    /// user) does not move it. drsh measures app time with it.
+    fn monotonic_ms(&mut self) -> u64;
 
     // Apps (see `app.rs`).
 

@@ -232,7 +232,9 @@ target/              every build and test output (gitignored)
     `before-commit`, `mid-commit` or `after-commit` of the first transition
     whose input holds `<text>`; `wait-<point>` does it in the commit of a
     waiting line, and `panic-in-line`, `panic-in-change` or `panic-in-commit` panic
-    as a bug would. A panic never commits half a line: the computer reloads its
+    as a bug would. `DREAM_FAULT=clock-jump:<minutes>` moves the wall clock
+    forward at each reading instead, to test that app time is monotonic.
+    A panic never commits half a line: the computer reloads its
     filesystem from the store and the session ends (`session.rs`, "Panics").
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
@@ -283,7 +285,8 @@ target/              every build and test output (gitignored)
     filesystem (`fs_stat`, `fs_list`, `fs_read`, `fs_write`, `fs_touch`,
     `fs_mkdir`, `fs_remove`, `fs_move`, `fs_copy`, and `fs_end` and
     `fs_resume` to end a line), the processes (`procs`, `session_id`,
-    `kill`), `uptime_ms`, and the apps (`app_names`, `app_source`,
+    `kill`), `uptime_ms`, `monotonic_ms` (the clock that app time is
+    measured with), and the apps (`app_names`, `app_source`,
     `app_engine`).
   - **Apps** (F2-06): `app.rs` is the app boundary: the `Engine` and
     `Loaded` traits (drsh runs no JS itself, so it still builds for

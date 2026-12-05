@@ -15,7 +15,7 @@
 use crate::builtins;
 use crate::error::{Error, Span, name};
 use crate::eval::shown;
-use crate::lexer::{Member, Tok, Token};
+use crate::lexer::{self, Member, Tok, Token};
 use crate::value::Value;
 
 /// The deepest nesting a line may have.
@@ -75,10 +75,12 @@ pub enum Call {
 /// takes the next value, is known only when the app is loaded.
 #[derive(Debug)]
 pub enum AppArg {
-    /// `--name`
+    /// `--name`, or `--name=` (`attached`): then the next argument is its
+    /// value, even for a switch (`--verbose=false`).
     Flag {
         name: String,
         span: Span,
+        attached: bool,
     },
     Value(Expr),
 }
@@ -581,9 +583,9 @@ impl Parser<'_> {
             {
                 let span = self.here();
                 // `--top=5`, as in Nushell: the flag, then its value. The
-                // value's text stays in place as the next token, so it is
-                // read like any argument; `--name="a b"` has it in the
-                // quoted string after `=`.
+                // text after `=` is read as tokens of its own, so the value
+                // is any argument: `--top=$x`, `--name="a b"` (the quoted
+                // string is the next token) or `--verbose=false`.
                 if let Some((name, value)) = flag.split_once('=')
                     && !name.is_empty()
                 {
@@ -592,20 +594,16 @@ impl Parser<'_> {
                     args.push(AppArg::Flag {
                         name,
                         span: Span::new(span.start, cut - 1),
+                        attached: true,
                     });
-                    if value.is_empty() {
-                        self.pos += 1;
-                    } else {
-                        self.toks[self.pos] = Token {
-                            tok: Tok::Word(value),
-                            span: Span::new(cut, span.end),
-                        };
-                    }
+                    let value = lexer::lex_at(&value, cut)?;
+                    self.toks.splice(self.pos..=self.pos, value);
                     continue;
                 }
                 args.push(AppArg::Flag {
                     name: flag.to_owned(),
                     span,
+                    attached: false,
                 });
                 self.pos += 1;
                 continue;

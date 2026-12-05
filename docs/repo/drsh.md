@@ -131,7 +131,7 @@ variable, and the session keeps working.
 | Value depth | 128 levels | How deep any value nests. It is checked after each step of a pipeline |
 | Output | 1 MiB | The text one line prints |
 | Wait | 1 day | The total `sleep` of one line |
-| App time | 10 s | The total run time of the line's app calls, by the host clock (see [Apps as built](#apps-as-built-f2-06)) |
+| App time | 10 s | The total run time of the line's app calls, by the host's monotonic clock, so a jump of the wall clock does not use it up (see [Apps as built](#apps-as-built-f2-06)) |
 
 The parser recurses only for brackets and blocks, and the evaluator recurses
 only along the syntax tree, so the two depth limits bound both. Every walk
@@ -545,7 +545,10 @@ not checked. A name of the app's own may not be `command`.
 A type is `any`, `string`, `int`, `float`, `number` (an int or a float),
 `bool`, `filesize`, `duration`, `datetime`, `list`, `record` or `table`.
 A call gives a param by position (in the order of `params`) or as a flag,
-`--top 5` or `--top=5` (as in Nushell). A `bool` param is a switch: `--verbose` alone is true, and its
+`--top 5` or `--top=5` (as in Nushell). The text after `=` is read as any
+argument, so `--top=$x`, `--name="a b"` and `--top=($x + 1)` work as with a
+space. A `bool` param is a switch: `--verbose` alone is true,
+`--verbose=true` or `--verbose=false` (or `--verbose=$v`) sets it, and its
 default is false. Any other param with no `default` must be given. An int
 is a float where a float is wanted, as in Nushell. `run(args, input)` gets
 `args` as an object with one field per param.
@@ -750,7 +753,9 @@ The value at the end of a pipeline renders in Nushell's style
   empty cell in a table.
 - **Text from apps and files cannot drive the terminal.** A string printed
   at the top keeps its tabs, its line breaks and its colors (SGR,
-  `ESC [ … m`, as `table` draws them). Every other control character shows
+  `ESC [ … m`, as `table` draws them), and text with colors ends with a
+  reset (`ESC [ 0 m`), so hidden, inverse or colored text cannot reach the
+  next prompt. Every other control character shows
   as `?`: any other escape sequence (cursor moves, clear screen, OSC title,
   hyperlink or clipboard), BEL, a lone `\r` and the C1 codes. `help <app>`
   follows the same rule. Table cells and errors already show them as `?`.
