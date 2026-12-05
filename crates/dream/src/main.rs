@@ -117,8 +117,16 @@ async fn serve(
         eprintln!("dream: cannot open a browser: {e}");
     }
 
+    // The page reads its settings here (F1-04: the theme).
+    let page_config = serde_json::json!({
+        "theme": config.theme.unwrap_or_default().name(),
+    });
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
+        .route(
+            "/api/config",
+            get(move || std::future::ready(axum::Json(page_config.clone()))),
+        )
         .merge(assets.router());
     let (stop, stopped) = watch::channel(false);
     tokio::spawn(async move {
@@ -175,13 +183,19 @@ async fn terminal(upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(echo)
 }
 
-/// Echo each text message back. F2 replaces this with the shell.
+/// Echo each text message back, like a terminal line discipline: Enter
+/// (`\r`) starts a new line and Backspace (DEL) erases one cell. F2 replaces
+/// this with the shell.
 async fn echo(mut socket: WebSocket) {
     while let Some(Ok(message)) = socket.recv().await {
-        if let Message::Text(text) = message
-            && socket.send(Message::Text(text)).await.is_err()
-        {
-            break;
+        if let Message::Text(text) = message {
+            let echoed = text
+                .as_str()
+                .replace('\r', "\r\n")
+                .replace('\u{7f}', "\u{8} \u{8}");
+            if socket.send(Message::Text(echoed.into())).await.is_err() {
+                break;
+            }
         }
     }
 }

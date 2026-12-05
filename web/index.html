@@ -2,8 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dream</title>
+<link rel="preload" href="/fonts/JetBrainsMono/JetBrainsMono-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/theme/tokyo-night.css">
+<link rel="stylesheet" href="/vendor/xterm/xterm.css">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<main id="screen"><div id="terminal" aria-label="Dream terminal"></div></main>
+<div id="status" role="status" hidden></div>
+<script type="module" src="/terminal.js"></script>
 </body>
 </html>

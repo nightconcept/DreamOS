@@ -14,6 +14,10 @@ const CONFIG_TOML: &str = "\
 
 # Open the default browser when `dream up` starts.
 # open_browser = true
+
+# Terminal colors: \"auto\" follows the OS light or dark setting.
+# The others are \"tokyo-night-dark\" and \"tokyo-night-light\".
+# theme = \"auto\"
 ";
 
 /// `DREAM_HOME` if it is set, else the platform default.
@@ -75,6 +79,42 @@ pub fn prepare(home: &Path) -> Result<(), String> {
 pub struct Config {
     pub port: Option<u16>,
     pub open_browser: Option<bool>,
+    pub theme: Option<Theme>,
+}
+
+/// The page colors (`theme` in `config.toml`). See docs/repo/design.md.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Theme {
+    /// Follow the OS (`prefers-color-scheme`).
+    #[default]
+    Auto,
+    TokyoNightDark,
+    TokyoNightLight,
+}
+
+impl Theme {
+    const ALL: [Theme; 3] = [Theme::Auto, Theme::TokyoNightDark, Theme::TokyoNightLight];
+    const EXPECTED: &str =
+        "`theme` must be \"auto\", \"tokyo-night-dark\" or \"tokyo-night-light\"";
+
+    /// The name in `config.toml`, which is also the name the page uses.
+    pub fn name(self) -> &'static str {
+        match self {
+            Theme::Auto => "auto",
+            Theme::TokyoNightDark => "tokyo-night-dark",
+            Theme::TokyoNightLight => "tokyo-night-light",
+        }
+    }
+
+    fn parse(value: &toml::Value) -> Result<Theme, String> {
+        match value {
+            toml::Value::String(name) => Theme::ALL
+                .into_iter()
+                .find(|theme| theme.name() == name)
+                .ok_or_else(|| format!("{}, not {value}", Theme::EXPECTED)),
+            other => Err(format!("{}, not {}", Theme::EXPECTED, other.type_str())),
+        }
+    }
 }
 
 impl Config {
@@ -113,7 +153,12 @@ impl Config {
                 ));
             }
         };
-        Ok(Config { port, open_browser })
+        let theme = table.get("theme").map(Theme::parse).transpose()?;
+        Ok(Config {
+            port,
+            open_browser,
+            theme,
+        })
     }
 }
 

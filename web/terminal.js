@@ -1,0 +1,105 @@
+// The terminal page: xterm.js on /ws/terminal, with Tokyo Night colors.
+// No bundler: the vendored ES modules load as they are.
+
+import { Terminal } from "/vendor/xterm/xterm.mjs";
+import { FitAddon } from "/vendor/xterm/addon-fit.mjs";
+import { Unicode11Addon } from "/vendor/xterm/addon-unicode11.mjs";
+import { WebLinksAddon } from "/vendor/xterm/addon-web-links.mjs";
+
+// JetBrains Mono, then Nerd Font symbols, then the system emoji font.
+const FONT_FAMILY = [
+  '"JetBrains Mono"',
+  '"Symbols Nerd Font Mono"',
+  '"Apple Color Emoji"',
+  '"Segoe UI Emoji"',
+  '"Noto Color Emoji"',
+  "monospace",
+].join(", ");
+const FONT_SIZE = 15;
+// Reconnect delays after the socket closes, in ms. The last one repeats.
+const RETRY_MS = [250, 500, 1000, 2000, 4000];
+
+async function loadJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`GET ${url}: HTTP ${response.status}`);
+  return response.json();
+}
+
+const [palette, config] = await Promise.all([
+  loadJson("/theme/tokyo-night.json"),
+  loadJson("/api/config"),
+]);
+
+// The CSS picks the page colors from data-theme. "auto" follows the OS.
+const configured = config.theme;
+document.documentElement.dataset.theme = configured;
+const lightQuery = matchMedia("(prefers-color-scheme: light)");
+
+function xtermTheme() {
+  const name =
+    configured === "auto"
+      ? lightQuery.matches ? "tokyo-night-light" : "tokyo-night-dark"
+      : configured;
+  return palette.themes[name].xterm;
+}
+
+// xterm measures the cell size when it opens, so load the fonts first.
+await Promise.all([
+  document.fonts.load(`${FONT_SIZE}px "JetBrains Mono"`),
+  document.fonts.load(`italic ${FONT_SIZE}px "JetBrains Mono"`),
+  document.fonts.load(`${FONT_SIZE}px "Symbols Nerd Font Mono"`, ""),
+]).catch(() => {});
+
+const term = new Terminal({
+  allowProposedApi: true, // term.unicode (the unicode11 addon)
+  cursorBlink: true,
+  fontFamily: FONT_FAMILY,
+  fontSize: FONT_SIZE,
+  scrollback: 5000,
+  theme: xtermTheme(),
+});
+const fit = new FitAddon();
+term.loadAddon(fit);
+term.loadAddon(new Unicode11Addon());
+term.unicode.activeVersion = "11";
+term.loadAddon(new WebLinksAddon());
+term.open(document.getElementById("terminal"));
+fit.fit();
+term.focus();
+new ResizeObserver(() => fit.fit()).observe(document.getElementById("screen"));
+lightQuery.addEventListener("change", () => {
+  term.options.theme = xtermTheme();
+});
+
+// The socket: keystrokes go up, output comes down. Reconnect on close.
+const status = document.getElementById("status");
+let socket = null;
+let failures = 0;
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    socket = ws;
+    failures = 0;
+    status.hidden = true;
+  };
+  ws.onmessage = (event) => {
+    term.write(typeof event.data === "string" ? event.data : new Uint8Array(event.data));
+  };
+  ws.onclose = () => {
+    if (socket === ws) socket = null;
+    status.textContent = "Disconnected. Reconnecting…";
+    status.hidden = false;
+    setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
+  };
+}
+
+term.onData((data) => {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(data);
+});
+connect();
+
+// For the browser tests: the xterm buffer API.
+window.dreamTerminal = term;

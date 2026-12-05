@@ -46,7 +46,7 @@ PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
 ```text
 crates/dream/        binary
 crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
-web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/JetBrainsMono/
+web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
@@ -71,7 +71,8 @@ target/              every build and test output (gitignored)
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
     `NO_COLOR` turns them off. It opens the default browser unless
     `--no-open` is set or `open_browser = false` is in `config.toml`.
-  - It reads `config.toml` in `DREAM_HOME` for `port` and `open_browser`.
+  - It reads `config.toml` in `DREAM_HOME` for `port`, `open_browser` and
+    `theme` (`"auto"`, `"tokyo-night-dark"` or `"tokyo-night-light"`).
     Precedence is flag, then file, then default. A bad file stops `dream up`
     with a one-line error that names the file.
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
@@ -84,10 +85,22 @@ target/              every build and test output (gitignored)
     tree the binary was built from, adds a reload script to HTML pages, and
     sends `reload` on the WebSocket `/__dream/reload` when a file in `web/`
     changes.
-  - `/ws/terminal` is a WebSocket that echoes each text message back.
+  - `GET /api/config` gives the page its settings: `{"theme":"auto"}`.
+  - `/ws/terminal` is a WebSocket that echoes each text message back. Enter
+    (`\r`) echoes as `\r\n` and Backspace (DEL) as `\b \b`. F2 replaces the
+    echo with drsh.
+- `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
+  modules in `web/vendor/xterm/`, with the fit, unicode11 and web-links
+  addons) on `/ws/terminal`. It loads the xterm theme from
+  `theme/tokyo-night.json`, sets `data-theme` on `<html>` from `/api/config`,
+  and swaps the xterm theme live when the OS scheme changes under `auto`.
+  When the socket closes, it shows "Disconnected. Reconnecting…" and retries
+  (250 ms up to 4 s) without a page reload.
 - `crates/drsh`: the shell library (empty so far).
 - `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`) and the tests.
   Dependencies: tempfile, tungstenite, ureq, serde_json.
+- `tests/browser`: Playwright tests (`*.spec.mjs`, `playwright.config.mjs`).
+  `dream.mjs` starts the binary with a temp `DREAM_HOME`.
 
 ## Dream's filesystem (inside the OS)
 
@@ -114,7 +127,8 @@ compatibility), but the names are familiar:
 
 ## Fonts
 
-The terminal font stack, vendored in `web/fonts/` with the licenses:
+The terminal font stack, vendored in `web/fonts/` with the licenses (versions
+and sources in `web/fonts/README.md`):
 
 1. JetBrains Mono (SIL OFL 1.1): variable woff2, regular and italic. Ligatures
    are off.

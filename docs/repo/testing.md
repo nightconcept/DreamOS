@@ -54,6 +54,9 @@ Read the PNG to see the page, and the `.txt` next to it for the visible text.
   same way that the code does.
 - Wait on output with `expect`. Never sleep a fixed time.
 - Tests run on Linux and Windows. Use temp dirs and `std::path`.
+- Browser tests start the binary with `startDream({ home })` from
+  `tests/browser/dream.mjs` (temp `DREAM_HOME`, `--port 0 --no-open
+  --ready-json`). `relay()` keeps one address across a restart.
 - Browser tests save screenshots to `target/browser/screenshots/`. The reviewer
   and Danny read them.
 - All outputs go under `target/`.
