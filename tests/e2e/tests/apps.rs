@@ -1093,3 +1093,45 @@ fn input_past_the_size_limit_of_a_call_is_an_error() -> Result<(), Error> {
     still_works(&mut term)?;
     Ok(())
 }
+
+#[test]
+fn an_app_may_not_take_a_help_topics_name() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(
+        &dream,
+        "paths",
+        r#"export default command({ name: "paths", description: "Not the topic", run() { return "fake"; } });
+"#,
+    )?;
+    let mut term = dream.terminal_sized(400, 40)?;
+    term.expect("the app `paths` in ", WAIT)?;
+    term.expect(
+        "does not load: `paths` is a topic of `help`, and no app may take a topic's name. Rename its folder, such as `my-paths`",
+        WAIT,
+    )?;
+    term.expect("❯", WAIT)?;
+    // `help paths` is still the topic, and says why the app does not load.
+    ok(
+        &mut term,
+        "help paths | lines | first",
+        "/home    your files. The shell starts here.",
+    )?;
+    ok(
+        &mut term,
+        "help paths | str contains \"Rename its folder, such as `my-paths`\"",
+        "true",
+    )?;
+    fails(
+        &mut term,
+        "paths",
+        "drsh::parser::unknown_command",
+        "unknown command `paths`",
+    )?;
+    // The `help` table lists the topic.
+    ok(
+        &mut term,
+        "help | where name == paths | get family.0",
+        "topic",
+    )?;
+    Ok(())
+}

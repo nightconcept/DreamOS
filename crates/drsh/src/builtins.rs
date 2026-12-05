@@ -756,7 +756,6 @@ pub fn subcommands(word: &str) -> Vec<&'static Builtin> {
         .collect()
 }
 
-/// The help text of a builtin, without colors. Lines end with `\n`.
 /// `help paths`: Dream's filesystem layout, in five lines.
 pub const PATHS: &str = "\
 /home    your files. The shell starts here.
@@ -765,6 +764,15 @@ pub const PATHS: &str = "\
 /config  the shell and system config: /config/shell.toml
 /tmp     scratch space, empty at each boot.";
 
+/// The line that the `help` table shows for a topic.
+pub fn topic_description(topic: &str) -> &'static str {
+    match topic {
+        "paths" => "Dream's filesystem layout: /home, /apps, /sys, /config and /tmp",
+        _ => "",
+    }
+}
+
+/// The help text of a builtin, without colors. Lines end with `\n`.
 pub fn help(b: &Builtin) -> String {
     let mut out = format!("{}: {}\n\nUsage:\n  {}\n", b.name, b.description, b.usage);
     if let Some(input) = b.input {

@@ -55,7 +55,7 @@ const BUILTINS: [(&str, &str); 65] = [
     ("select", "<table> | select <column>..."),
     ("reject", "<table> | reject <column>..."),
     ("get", "<value> | get <path>"),
-    ("sort-by", "<table> | sort-by [--reverse] <column>..."),
+    ("sort-by", "<table> | sort-by [--reverse] [column]..."),
     ("first", "<list> | first [n]"),
     ("last", "<list> | last [n]"),
     ("skip", "<list> | skip [n]"),

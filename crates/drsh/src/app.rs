@@ -268,10 +268,18 @@ pub fn is_keyword(name: &str) -> bool {
     KEYWORDS.contains(&name)
 }
 
-/// Is `name` taken, by a builtin or a keyword? An app folder with such a
-/// name does not load.
+/// The topics of `help` that are not commands: `help paths`.
+pub const TOPICS: [&str; 1] = ["paths"];
+
+/// Is `name` one of the [`TOPICS`] of `help`?
+pub fn is_topic(name: &str) -> bool {
+    TOPICS.contains(&name)
+}
+
+/// Is `name` taken, by a builtin, a keyword or a help topic? An app folder
+/// with such a name does not load.
 pub fn is_taken_name(name: &str) -> bool {
-    is_builtin_name(name) || is_keyword(name)
+    is_builtin_name(name) || is_keyword(name) || is_topic(name)
 }
 
 /// The name to suggest for an app that took a taken name: `my-ls`.
@@ -283,6 +291,8 @@ pub fn suggest(name: &str) -> String {
 pub fn taken_name_message(name: &str, path: &str) -> String {
     let what = if is_keyword(name) {
         "a keyword of the shell, and no app may take a keyword's name"
+    } else if is_topic(name) {
+        "a topic of `help`, and no app may take a topic's name"
     } else {
         "a builtin, and no app may take a builtin's name"
     };

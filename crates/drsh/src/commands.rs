@@ -830,6 +830,16 @@ impl Eval<'_> {
                         ),
                     ])
                 })
+                .chain(crate::app::TOPICS.iter().map(|topic| {
+                    Value::Record(vec![
+                        ("name".to_owned(), Value::String((*topic).to_owned())),
+                        ("family".to_owned(), Value::String("topic".to_owned())),
+                        (
+                            "description".to_owned(),
+                            Value::String(builtins::topic_description(topic).to_owned()),
+                        ),
+                    ])
+                }))
                 .collect();
             let table = Value::list(rows);
             self.charge_copy(&table)?;
@@ -843,6 +853,8 @@ impl Eval<'_> {
         let text = match builtins::get(&wanted) {
             Some(b) => Some(builtins::help(b)),
             None if crate::app::is_keyword(&wanted) => Some(crate::app::keyword_help(&wanted)),
+            // A topic, not a command.
+            None if wanted == "paths" => Some(builtins::PATHS.to_owned()),
             None => None,
         };
         if let Some(mut text) = text {
@@ -850,16 +862,15 @@ impl Eval<'_> {
             if self.host.app_names().contains(&wanted)
                 && let Ok(Some(source)) = self.host.app_source(&wanted)
             {
+                if !text.ends_with('\n') {
+                    text.push('\n');
+                }
                 text.push_str(&format!(
                     "\nNote:\n  {}\n",
                     crate::app::taken_name_message(&wanted, &source.path)
                 ));
             }
             return Ok(Value::String(text));
-        }
-        // A topic, not a command.
-        if wanted == "paths" {
-            return Ok(Value::String(builtins::PATHS.to_owned()));
         }
         if !crate::app::is_taken_name(&wanted) && self.host.app_names().contains(&wanted) {
             let at = c.args[0].span.to(c.args[c.args.len() - 1].span);

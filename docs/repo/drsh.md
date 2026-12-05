@@ -397,7 +397,7 @@ that.
 
 | Command | Gives |
 |---|---|
-| `help [command]` | The table of builtins by family, or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
+| `help [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
 | `history` | A table with one `command` column: this session's lines, this one last |
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
@@ -553,7 +553,8 @@ a builtin's name. Rename its folder, such as `my-ls` ``. The shell's
 keywords are taken the same way: `let`, `not`, `and`, `or`, `true`,
 `false` and `null` (the message says ``is a keyword of the shell``).
 `which let` gives the type `keyword`, and `help let` says it is a keyword
-and shows the note.
+and shows the note. The topics of `help` are taken too: `paths` (the
+message says ``is a topic of `help` ``), and `help paths` shows the note.
 
 ## Host primitives
 
