@@ -166,7 +166,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Build info follows "Build info" in `docs/repo/drsh.md`. The greeting, the `dream up` banner and `dream --version` all show the same string: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build, or `0.1.0` for a build from a release tag. e2e tests cover each place. The `dream --version` test changes because Danny changed the spec.
 
 ### F2-02 · Pipeline language: parser and evaluator
-- status: reviewing
+- status: done
 - deps: F2-01
 - model: opus
 - done when:
@@ -178,7 +178,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - e2e tests cover each grammar form, `let` and `$x` across lines, column paths, row conditions, `each` blocks and unit literals. Hostile tests send deep nesting of every bracket kind and huge inputs: a crafted line never crashes the process, and another session still answers.
 
 ### F2-03 · Rendering and errors
-- status: todo
+- status: implementing
 - deps: F2-02
 - model: opus
 - done when:
@@ -209,6 +209,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - model: opus
 - note: Reuses the QuickJS sandbox work on branch app-runtime/base (reviews F2-06-pre-r1.md and F2-06-pre-r2.md list the hardening it must keep); the per-line TypeScript evaluation on that branch is removed.
 - done when:
+  - Values with no JSON form (`Infinity`, `NaN` from float arithmetic) are handled at the app boundary: they are rejected with a clear error, or given a documented encoding, and never break the round trip.
   - An app is `main.ts` that exports `default command({ name, description, params, run(args, input) })`, as "Apps" in `docs/repo/drsh.md` describes. Until F3, the app directory is the interim host folder `DREAM_HOME/computers/default/apps/<name>/main.ts`. F5 moves it into the logical `/apps`.
   - An app works in a pipeline like a builtin: `ls | where size > 1kb | wordcount`.
   - drsh runs an app only when a pipeline calls it: on QuickJS through the `Engine` trait, in a fresh sandboxed context for each call, with types stripped by oxc. drsh's own code has no dependency that blocks `wasm32` (only the QuickJS implementation may).

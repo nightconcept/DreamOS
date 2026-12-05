@@ -46,3 +46,10 @@ Rules:
 | F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
 | F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
 | F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |
+| F2-02 r2 | No cap on total session variable memory: a session can add about 16 MB per line without bound |
+| F2-02 r2 | Float arithmetic still yields `Infinity`/`NaN` (only literals are rejected); these have no JSON form and must be handled before the F2-06 app boundary |
+| F2-02 r2 | `[1] == [1.0]` is false while `1 == 1.0` is true |
+| F2-02 r2 | The per-line panic guard has no test (no input reaches it); it cannot catch a stack overflow |
+| F2-02 r1 | `[1, , 2]` and `{a: 1,,}` are accepted (repeated commas skipped) |
+| F2-02 r1 | Evaluation runs synchronously on a tokio worker thread (bounded by the work limit: 13 ms release, 64 ms debug) |
+| F2-02 r1 | `1.`, `.5` and `1e3` give `unknown command`; a "not a number" hint would be clearer |

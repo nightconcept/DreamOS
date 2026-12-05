@@ -100,3 +100,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 23:39 | F2-02 | fixer | sonnet | item/F2-02 | started r1
 - 2026-12-05 23:47 | F2-02 | fixer | sonnet | item/F2-02 | done 13e0e02
 - 2026-12-05 23:47 | F2-02 | reviewer | opus | item/F2-02 | started r2
+- 2026-12-05 00:00 | F2-02 | reviewer | opus | item/F2-02 | PASS r2, merged; P2s to backlog
+- 2026-12-05 00:00 | F2-03 | implementer | opus | item/F2-03 | started
