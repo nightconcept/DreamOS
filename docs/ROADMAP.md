@@ -178,7 +178,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - e2e tests cover each grammar form, `let` and `$x` across lines, column paths, row conditions, `each` blocks and unit literals. Hostile tests send deep nesting of every bracket kind and huge inputs: a crafted line never crashes the process, and another session still answers.
 
 ### F2-03 · Rendering and errors
-- status: implementing
+- status: reviewing
 - deps: F2-02
 - model: opus
 - done when:

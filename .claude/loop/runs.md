@@ -103,3 +103,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 00:00 | F2-02 | reviewer | opus | item/F2-02 | PASS r2, merged; P2s to backlog
 - 2026-12-05 00:00 | F2-03 | implementer | opus | item/F2-03 | started
 - 2026-12-05 05:54 | F2-03 | implementer | opus | item/F2-03 | hung 2h with no edits; stopped; retry 1
+- 2026-12-05 08:07 | F2-03 | implementer | opus | item/F2-03 | done 4273b22 (retry)
+- 2026-12-05 08:07 | F2-03 | reviewer | opus | item/F2-03 | started r1
