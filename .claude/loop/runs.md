@@ -56,3 +56,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 20:43 | F2-01 | implementer | opus | item/F2-01 | started
 - 2026-12-04 20:45 | CI | windows | - | dev/0.1.0 | FAIL run 47479793943: wildcard 0.0.0.0 fallback; opened F1-08
 - 2026-12-04 20:49 | design | terminal-look | opus | design/terminal-look | merged (recommends B)
+- 2026-12-04 21:02 | F1-06 | implementer | opus | item/F1-06 | done 4c4e5b6 (image 7.07 MB)
+- 2026-12-04 21:02 | F1-06 | reviewer | opus | item/F1-06 | started r1
