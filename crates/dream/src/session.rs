@@ -3,52 +3,181 @@
 //! Text messages are keystrokes. A binary message is a JSON control message;
 //! the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
 //! from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
+//!
+//! All sessions share one [`Computer`]: its filesystem and its list of
+//! processes. A session holds the filesystem lock for each whole update, so
+//! the lines of two sessions never mix.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::pin::Pin;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{Message, WebSocket};
-use drsh::{Client, Drsh, Effect, Host, Input, Login, Size, Time};
+use drsh::theme::Role;
+use drsh::{
+    Client, Drsh, Effect, FsEntry, FsError, Host, Input, LineEnd, Login, Proc, Size, State, Time,
+};
+use tokio::sync::Notify;
 use tokio::time::Sleep;
 
-/// The `sys` primitives for one session, backed by `DREAM_HOME`.
+use crate::fs::{Fs, Parked};
+
+/// The time now, from the host clock, with the local UTC offset.
+fn clock_now() -> Time {
+    let unix_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
+    let offset_secs = chrono::Local::now().offset().local_minus_utc();
+    Time {
+        unix_ms,
+        offset_min: offset_secs / 60,
+    }
+}
+
+/// Lock a mutex. A panic while it was held (a bug) leaves the data as the
+/// last complete change made it, so the lock is still used.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// One open session, as `ps` lists it.
+struct Open {
+    kind: Client,
+    started: Time,
+    last_input: Instant,
+    /// Wakes the session when another one kills it.
+    kill: Arc<Notify>,
+    /// The session that killed it.
+    killed_by: Option<u64>,
+}
+
+#[derive(Default)]
+struct Sessions {
+    next: u64,
+    open: BTreeMap<u64, Open>,
+}
+
+/// The computer that all sessions share: `DREAM_HOME/computers/default`.
+pub struct Computer {
+    dir: PathBuf,
+    booted: Instant,
+    fs: Mutex<Fs>,
+    sessions: Mutex<Sessions>,
+}
+
+impl Computer {
+    pub fn new(dir: PathBuf) -> Arc<Computer> {
+        Arc::new(Computer {
+            dir,
+            booted: Instant::now(),
+            fs: Mutex::new(Fs::new(clock_now())),
+            sessions: Mutex::new(Sessions::default()),
+        })
+    }
+}
+
+/// The `sys` primitives for one session.
 pub struct DreamHost {
-    /// `DREAM_HOME/computers/default`.
-    computer: PathBuf,
+    computer: Arc<Computer>,
+    id: u64,
+    kill: Arc<Notify>,
     size: Size,
+    /// The filesystem changes of a line that waits.
+    parked: Option<Parked>,
 }
 
 impl DreamHost {
-    pub fn new(computer: PathBuf, size: Size) -> Self {
-        DreamHost { computer, size }
-    }
-
-    fn last_login_path(&self) -> PathBuf {
-        self.computer.join("last-login.json")
-    }
-}
-
-impl Host for DreamHost {
-    fn now(&mut self) -> Time {
-        let unix_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-        let offset_secs = chrono::Local::now().offset().local_minus_utc();
-        Time {
-            unix_ms,
-            offset_min: offset_secs / 60,
+    /// Open a session on `computer`, with a terminal of `size`.
+    pub fn new(computer: Arc<Computer>, size: Size) -> Self {
+        let kill = Arc::new(Notify::new());
+        let id = {
+            let mut sessions = lock(&computer.sessions);
+            sessions.next += 1;
+            let id = sessions.next;
+            sessions.open.insert(
+                id,
+                Open {
+                    kind: Client::Browser,
+                    started: clock_now(),
+                    last_input: Instant::now(),
+                    kill: kill.clone(),
+                    killed_by: None,
+                },
+            );
+            id
+        };
+        DreamHost {
+            computer,
+            id,
+            kill,
+            size,
+            parked: None,
         }
     }
 
+    fn last_login_path(&self) -> PathBuf {
+        self.computer.dir.join("last-login.json")
+    }
+
+    /// Run one drsh update, with the filesystem locked for all of it.
+    fn update(&mut self, state: State, input: Input) -> (State, Vec<Effect>) {
+        let computer = self.computer.clone();
+        let mut fs = lock(&computer.fs);
+        let result = Drsh::update(
+            state,
+            input,
+            &mut Line {
+                host: self,
+                fs: &mut fs,
+            },
+        );
+        fs.settle();
+        result
+    }
+
+    /// Note input now, for the idle time in `ps`.
+    fn touched(&self) {
+        if let Some(open) = lock(&self.computer.sessions).open.get_mut(&self.id) {
+            open.last_input = Instant::now();
+        }
+    }
+
+    /// The session that killed this one, if one did.
+    fn killed_by(&self) -> Option<u64> {
+        lock(&self.computer.sessions)
+            .open
+            .get(&self.id)
+            .and_then(|o| o.killed_by)
+    }
+}
+
+impl Drop for DreamHost {
+    fn drop(&mut self) {
+        lock(&self.computer.sessions).open.remove(&self.id);
+    }
+}
+
+/// The host for one update: the session, and the locked filesystem.
+struct Line<'a> {
+    host: &'a mut DreamHost,
+    fs: &'a mut Fs,
+}
+
+impl Host for Line<'_> {
+    fn now(&mut self) -> Time {
+        clock_now()
+    }
+
     fn term_size(&mut self) -> Size {
-        self.size
+        self.host.size
     }
 
     fn shell_config(&mut self) -> Result<Option<String>, String> {
-        let path = self.computer.join("config").join("shell.toml");
+        let path = self.host.computer.dir.join("config").join("shell.toml");
         match fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
@@ -57,7 +186,7 @@ impl Host for DreamHost {
     }
 
     fn last_login(&mut self) -> Result<Option<Login>, String> {
-        let path = self.last_login_path();
+        let path = self.host.last_login_path();
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
@@ -89,13 +218,98 @@ impl Host for DreamHost {
             "offset_min": login.at.offset_min,
             "client": login.client.name(),
         });
-        let path = self.last_login_path();
+        let path = self.host.last_login_path();
         fs::write(&path, format!("{json}\n")).map_err(|e| e.to_string())
     }
 
     fn running_apps(&mut self) -> usize {
         // Apps arrive with the app runtime (F5, F6). Until then none can run.
         0
+    }
+
+    fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
+        self.fs.stat(path)
+    }
+
+    fn fs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
+        self.fs.list(path)
+    }
+
+    fn fs_read(&mut self, path: &str) -> Result<String, FsError> {
+        self.fs.read(path)
+    }
+
+    fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {
+        self.fs.write(path, text, clock_now())
+    }
+
+    fn fs_touch(&mut self, path: &str) -> Result<(), FsError> {
+        self.fs.touch(path, clock_now())
+    }
+
+    fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError> {
+        self.fs.mkdir(path, clock_now())
+    }
+
+    fn fs_remove(&mut self, path: &str) -> Result<(), FsError> {
+        self.fs.remove(path)
+    }
+
+    fn fs_move(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        self.fs.rename(from, to)
+    }
+
+    fn fs_copy(&mut self, from: &str, to: &str) -> Result<(), FsError> {
+        self.fs.copy(from, to)
+    }
+
+    fn fs_end(&mut self, end: LineEnd) {
+        if let Some(parked) = self.fs.end(end) {
+            self.host.parked = Some(parked);
+        }
+    }
+
+    fn fs_resume(&mut self, keep: bool) {
+        if let Some(parked) = self.host.parked.take()
+            && keep
+        {
+            self.fs.apply(parked, clock_now());
+        }
+    }
+
+    fn procs(&mut self) -> Vec<Proc> {
+        let now = Instant::now();
+        lock(&self.host.computer.sessions)
+            .open
+            .iter()
+            .map(|(&id, open)| Proc {
+                id,
+                kind: open.kind,
+                started: open.started,
+                idle_ms: u64::try_from(now.duration_since(open.last_input).as_millis())
+                    .unwrap_or(u64::MAX),
+            })
+            .collect()
+    }
+
+    fn session_id(&mut self) -> u64 {
+        self.host.id
+    }
+
+    fn kill(&mut self, id: u64) -> bool {
+        let mut sessions = lock(&self.host.computer.sessions);
+        match sessions.open.get_mut(&id) {
+            Some(open) => {
+                open.killed_by = Some(self.host.id);
+                open.kill.notify_one();
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn uptime_ms(&mut self) -> u64 {
+        u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
     }
 }
 
@@ -143,12 +357,20 @@ pub async fn run(mut socket: WebSocket, mut host: DreamHost) {
         version: env!("CARGO_PKG_VERSION").to_owned(),
         stamp: (!stamp.is_empty()).then(|| stamp.to_owned()),
     };
-    let (mut state, effects) = Drsh::update(Drsh::init(), start, &mut host);
+    let (mut state, effects) = host.update(Drsh::init(), start);
     if apply(&mut socket, &mut timer, effects).await.is_err() {
         return;
     }
+    let kill = host.kill.clone();
     loop {
         let input = tokio::select! {
+            () = kill.notified() => {
+                let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
+                let note = Role::Muted.paint(&format!("Session ended: killed{by}."));
+                let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
             message = socket.recv() => match message {
                 Some(Ok(Message::Text(text))) => Input::Keys(text.as_str().to_owned()),
                 Some(Ok(Message::Binary(bytes))) => {
@@ -173,8 +395,11 @@ pub async fn run(mut socket: WebSocket, mut host: DreamHost) {
                 Input::Timer(id)
             }
         };
+        if matches!(input, Input::Keys(_)) {
+            host.touched();
+        }
         let effects;
-        (state, effects) = Drsh::update(state, input, &mut host);
+        (state, effects) = host.update(state, input);
         if apply(&mut socket, &mut timer, effects).await.is_err() {
             return;
         }

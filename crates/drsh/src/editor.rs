@@ -190,6 +190,11 @@ pub struct History {
 }
 
 impl History {
+    /// The run lines, oldest first.
+    pub fn lines(&self) -> &[String] {
+        &self.lines
+    }
+
     /// Add a run line. Blank lines and repeats of the last line are skipped.
     pub fn push(&mut self, line: &str) {
         if !line.trim().is_empty() && self.lines.last().map(String::as_str) != Some(line) {

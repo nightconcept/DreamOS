@@ -14,14 +14,18 @@
 //! The `dream` crate feeds it [`Input`]s (session start, keystrokes, timers)
 //! and carries out the [`Effect`]s (terminal output, timers).
 
+mod builtins;
 mod clock;
+mod commands;
 mod config;
+mod convert;
 mod editor;
 mod error;
 mod eval;
 mod keys;
 mod lexer;
 mod parser;
+mod path;
 mod prompt;
 mod render;
 pub mod theme;
@@ -108,6 +112,116 @@ pub trait Host {
     fn record_login(&mut self, login: &Login) -> Result<(), String>;
     /// How many apps are running.
     fn running_apps(&mut self) -> usize;
+
+    // `sys.fs`: Dream's own filesystem, never the host's. Every path is
+    // absolute and normal (`/home/notes`): drsh resolves `.`, `..`, `~` and
+    // relative paths first (see `path.rs`).
+
+    /// The entry at `path` (`sys.fs.stat`).
+    fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError>;
+    /// The entries of the folder at `path`, by name (`sys.fs.list`).
+    fn fs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError>;
+    /// The text of the file at `path` (`sys.fs.read`).
+    fn fs_read(&mut self, path: &str) -> Result<String, FsError>;
+    /// Make or replace the file at `path` (`sys.fs.write`). Its folder must
+    /// exist.
+    fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError>;
+    /// Make an empty file at `path`, or mark the entry there as changed now.
+    fn fs_touch(&mut self, path: &str) -> Result<(), FsError>;
+    /// Make one folder at `path` (`sys.fs.mkdir`). Its parent must exist.
+    fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError>;
+    /// Remove the file or the folder (and all in it) at `path`
+    /// (`sys.fs.remove`).
+    fn fs_remove(&mut self, path: &str) -> Result<(), FsError>;
+    /// Move the entry at `from` to `to`, which must not exist
+    /// (`sys.fs.move`).
+    fn fs_move(&mut self, from: &str, to: &str) -> Result<(), FsError>;
+    /// Copy the entry at `from` (a folder with all in it) to `to`, which must
+    /// not exist (`sys.fs.copy`).
+    fn fs_copy(&mut self, from: &str, to: &str) -> Result<(), FsError>;
+    /// The line that made the filesystem changes since the last call ended.
+    /// See [`LineEnd`].
+    fn fs_end(&mut self, end: LineEnd);
+    /// A parked line ([`LineEnd::Park`]) ended: `keep` applies its changes,
+    /// else they are dropped.
+    fn fs_resume(&mut self, keep: bool);
+
+    /// The Dream processes (`sys.proc.list`). For now these are the open
+    /// sessions.
+    fn procs(&mut self) -> Vec<Proc>;
+    /// The process id of this session.
+    fn session_id(&mut self) -> u64;
+    /// End the process `id` (`sys.proc.kill`). `false` if there is none.
+    fn kill(&mut self, id: u64) -> bool;
+    /// How long this computer has run, in milliseconds.
+    fn uptime_ms(&mut self) -> u64;
+}
+
+/// What a filesystem entry is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsKind {
+    File,
+    Dir,
+}
+
+/// One entry of Dream's filesystem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FsEntry {
+    /// The last part of the path (`/` for the root).
+    pub name: String,
+    pub kind: FsKind,
+    /// The bytes of a file's text. A folder is 0.
+    pub size: u64,
+    pub modified: Time,
+}
+
+/// Why a filesystem primitive failed. drsh turns it into a message that
+/// names the path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FsError {
+    /// The path, or its folder, does not exist.
+    NotFound,
+    /// A part of the path is a file, not a folder.
+    NotADir,
+    /// The path is a folder, and the primitive needs a file.
+    IsADir,
+    /// The target already exists.
+    Exists,
+    /// A file would pass the size limit for one file, in bytes.
+    FileTooBig(u64),
+    /// The filesystem would pass its total size limit, in bytes.
+    Full(u64),
+    /// The filesystem would pass its limit on entries.
+    TooManyEntries(usize),
+    /// A path would nest deeper than this many folders.
+    TooDeep(usize),
+    /// The root and `/home` cannot be removed or moved.
+    Protected,
+    /// A folder cannot move into itself.
+    IntoItself,
+}
+
+/// How a line that may have changed the filesystem ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineEnd {
+    /// It ran: keep its changes.
+    Commit,
+    /// It failed: undo its changes, so it changes nothing.
+    Rollback,
+    /// It waits (`sleep`): undo its changes now, and keep them aside until
+    /// [`Host::fs_resume`] says whether the line ended or was stopped.
+    Park,
+}
+
+/// One Dream process.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proc {
+    pub id: u64,
+    /// The kind of process. A session is its client: `browser`.
+    pub kind: Client,
+    pub started: Time,
+    /// Time since its last input, in milliseconds.
+    pub idle_ms: u64,
 }
 
 /// What the shell reacts to.
@@ -154,6 +268,9 @@ pub struct State {
     title: String,
     /// The session variables, from `let`.
     vars: eval::Vars,
+    /// The version, like `0.1.0`, and the dev build's stamp, from the start.
+    version: String,
+    stamp: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -172,6 +289,9 @@ struct Running {
     done: eval::Success,
 }
 
+/// Clear the screen and the scrollback, and put the cursor at the top.
+const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
+
 /// The shell.
 pub struct Drsh;
 
@@ -179,7 +299,7 @@ impl Drsh {
     /// A session before it starts.
     pub fn init() -> State {
         State {
-            cwd: "/home".to_owned(),
+            cwd: path::HOME.to_owned(),
             ..State::default()
         }
     }
@@ -229,6 +349,8 @@ impl State {
         host: &mut dyn Host,
         out: &mut Out,
     ) {
+        self.version = version.to_owned();
+        self.stamp = stamp.map(str::to_owned);
         let now = host.now();
         let mut warnings = Vec::new();
         match host.shell_config() {
@@ -307,7 +429,7 @@ impl State {
                 self.prompt(host, out, true);
             }
             Key::CtrlL => {
-                out.text.push_str("\x1b[H\x1b[2J\x1b[3J");
+                out.text.push_str(CLEAR);
                 self.editor.forget_position();
                 self.info_line(host, out);
                 out.text
@@ -330,7 +452,26 @@ impl State {
         let line = self.editor.text();
         self.editor.end();
         let started = host.now();
-        let outcome = eval::run(&line, &self.vars, cols);
+        self.history.push(&line);
+        let outcome = eval::run(
+            &line,
+            eval::Ctx {
+                vars: &self.vars,
+                cols,
+                cwd: &self.cwd,
+                history: self.history.lines(),
+                version: &self.version,
+                stamp: self.stamp.as_deref(),
+                host,
+            },
+        );
+        // The line's filesystem changes: kept, undone, or (while the line
+        // waits) set aside until it ends.
+        host.fs_end(match &outcome {
+            Ok(done) if done.wait_ms > 0 => LineEnd::Park,
+            Ok(_) => LineEnd::Commit,
+            Err(_) => LineEnd::Rollback,
+        });
         let role = match &outcome {
             Ok(done) if done.wait_ms > 0 => Role::PromptRunning,
             Ok(_) => Role::PromptOk,
@@ -341,7 +482,6 @@ impl State {
         let up = self.editor.row() + 1;
         out.text.push_str("\r\n");
         self.editor = Editor::default();
-        self.history.push(&line);
         match outcome {
             Ok(done) if done.wait_ms > 0 => {
                 self.next_timer += 1;
@@ -354,22 +494,31 @@ impl State {
                 });
             }
             Ok(done) => {
-                self.complete(done, out);
-                self.finish(false, started, host, out);
+                let cleared = self.complete(done, out);
+                self.finish(false, started, host, out, !cleared);
             }
             Err(error) => {
                 out.text.push_str(&error.render(&line, cols));
-                self.finish(true, started, host, out);
+                self.finish(true, started, host, out, true);
             }
         }
     }
 
-    /// A line ran to its end: print its output and keep its binding.
-    fn complete(&mut self, done: eval::Success, out: &mut Out) {
+    /// A line ran to its end: print its output, and keep its binding and
+    /// its folder. `true` if it cleared the screen.
+    fn complete(&mut self, done: eval::Success, out: &mut Out) -> bool {
+        if done.clear {
+            out.text.push_str(CLEAR);
+            self.editor.forget_position();
+        }
         out.text.push_str(&done.output);
         if let Some((name, value)) = done.bind {
             self.vars.insert(name, value);
         }
+        if let Some(cwd) = done.cwd {
+            self.cwd = cwd;
+        }
+        done.clear
     }
 
     /// Repaint the `❯` of a line that was running, now that it has ended.
@@ -392,29 +541,39 @@ impl State {
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
         // A timer for a line that Ctrl-C already ended does nothing.
         if let Some(running) = self.running.take_if(|r| r.timer == id) {
+            host.fs_resume(true);
             Self::restore_symbol(&running, false, out);
-            self.complete(running.done, out);
-            self.finish(false, running.started, host, out);
+            let cleared = self.complete(running.done, out);
+            self.finish(false, running.started, host, out, !cleared);
         }
     }
 
     fn interrupt(&mut self, host: &mut dyn Host, out: &mut Out) {
         // The line's output and binding are dropped: it changes nothing.
         if let Some(running) = self.running.take() {
+            host.fs_resume(false);
             Self::restore_symbol(&running, true, out);
             let _ = write!(out.text, "{}\r\n", Role::Muted.paint("^C"));
-            self.finish(true, running.started, host, out);
+            self.finish(true, running.started, host, out, true);
         }
     }
 
-    /// A line ended: record how, and show the next prompt.
-    fn finish(&mut self, failed: bool, started: Time, host: &mut dyn Host, out: &mut Out) {
+    /// A line ended: record how, and show the next prompt, after a blank
+    /// line if `blank`.
+    fn finish(
+        &mut self,
+        failed: bool,
+        started: Time,
+        host: &mut dyn Host,
+        out: &mut Out,
+        blank: bool,
+    ) {
         let took = host.now().unix_ms.saturating_sub(started.unix_ms);
         self.last = Outcome {
             failed,
             took_ms: Some(u64::try_from(took).unwrap_or(0)),
         };
-        self.prompt(host, out, true);
+        self.prompt(host, out, blank);
     }
 
     /// The color of `❯`.
@@ -431,10 +590,11 @@ impl State {
     /// Print the two-line prompt on a new line. `blank` puts an empty line
     /// before it, to set it apart from the output above.
     fn prompt(&mut self, host: &mut dyn Host, out: &mut Out, blank: bool) {
-        self.set_title(out);
         if blank {
             out.text.push_str("\r\n");
         }
+        // After the blank line, so a line's output and its gap stay whole.
+        self.set_title(out);
         self.info_line(host, out);
         self.editor.forget_position();
         let cols = host.term_size().cols;

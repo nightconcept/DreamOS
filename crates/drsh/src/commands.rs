@@ -1,0 +1,875 @@
+//! The builtins of the Files and System families (`docs/repo/drsh.md`,
+//! "Builtins for the MVP"). Their names and help text are in `builtins.rs`.
+//!
+//! Every builtin returns a `Value`. All I/O goes through the [`Host`]
+//! primitives: the files are Dream's own filesystem, never the host's.
+//! What a builtin reads or copies is charged as work, by its size, before
+//! the copy is made where the size is known, so a line stays inside its
+//! limits.
+
+use crate::builtins;
+use crate::convert;
+use crate::error::{Error, Span, name};
+use crate::eval::{Eval, shown};
+use crate::parser::{Block, Expr, closest};
+use crate::path::{self, HOME};
+use crate::value::Value;
+use crate::{FsEntry, FsError, FsKind};
+
+/// A call to a builtin, as the evaluator gives it.
+pub struct Args<'c> {
+    /// The full name: `ls`, `date now`.
+    pub name: &'static str,
+    /// Where the command's name is.
+    pub at: Span,
+    pub args: &'c [Expr],
+    pub flags: &'c [String],
+    pub block: Option<&'c Block>,
+}
+
+impl Args<'_> {
+    fn has(&self, flag: &str) -> bool {
+        self.flags.iter().any(|f| f == flag)
+    }
+
+    fn usage(&self) -> String {
+        builtins::get(self.name).map_or_else(String::new, |b| format!("usage: {}", b.usage))
+    }
+
+    /// Check the number of positional arguments.
+    fn arity(&self, min: usize, max: Option<usize>) -> Result<(), Error> {
+        let n = self.args.len();
+        let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
+        if let Some(max) = max
+            && n > max
+        {
+            let message = match max {
+                0 => format!("`{}` takes no arguments", self.name),
+                _ => format!("`{}` takes at most {max} {}", self.name, plural(max)),
+            };
+            return Err(Error::new(name::BAD_ARGUMENT, message)
+                .label("unexpected argument")
+                .help(self.usage())
+                .at(self.args[max].span));
+        }
+        if n < min {
+            let message = if max == Some(min) {
+                format!("`{}` needs {min} {}", self.name, plural(min))
+            } else {
+                format!("`{}` needs at least {min} {}", self.name, plural(min))
+            };
+            return Err(Error::new(name::BAD_ARGUMENT, message)
+                .label("missing argument")
+                .help(self.usage())
+                .at(self.at));
+        }
+        Ok(())
+    }
+}
+
+/// A path argument: the text as typed, the absolute path, and its place.
+struct PathArg {
+    text: String,
+    path: String,
+    span: Span,
+}
+
+/// The error for a failed filesystem primitive on the path `text`.
+fn fs_error(error: FsError, text: &str) -> Error {
+    let p = shown(text);
+    let (kind, message, help) = match error {
+        FsError::NotFound => (name::NOT_FOUND, format!("`{p}` does not exist"), None),
+        FsError::NotADir => (
+            name::NOT_A_FOLDER,
+            format!("`{p}` is not a folder, or a part of it is a file"),
+            None,
+        ),
+        FsError::IsADir => (name::IS_A_FOLDER, format!("`{p}` is a folder"), None),
+        FsError::Exists => (name::ALREADY_EXISTS, format!("`{p}` already exists"), None),
+        FsError::FileTooBig(limit) => (
+            name::FS_LIMIT,
+            format!(
+                "the file is too big (the limit is {} for one file)",
+                size_text(limit)
+            ),
+            None,
+        ),
+        FsError::Full(limit) => (
+            name::FS_LIMIT,
+            format!(
+                "Dream's filesystem is full (the limit is {})",
+                size_text(limit)
+            ),
+            Some("remove files you do not need, with `rm`"),
+        ),
+        FsError::TooManyEntries(limit) => (
+            name::FS_LIMIT,
+            format!("Dream's filesystem is full (the limit is {limit} files and folders)"),
+            Some("remove files you do not need, with `rm`"),
+        ),
+        FsError::TooDeep(limit) => (
+            name::FS_LIMIT,
+            format!("the path would nest too deep (the limit is {limit} folders)"),
+            None,
+        ),
+        FsError::Protected => (
+            name::PROTECTED,
+            format!("`{p}` is a system folder: it cannot be removed or moved"),
+            None,
+        ),
+        FsError::IntoItself => (
+            name::BAD_ARGUMENT,
+            format!("cannot move `{p}` into itself"),
+            None,
+        ),
+    };
+    let error = Error::new(kind, message).label(match error {
+        FsError::NotFound => "not found",
+        FsError::NotADir => "not a folder",
+        FsError::IsADir => "a folder",
+        FsError::Exists => "already exists",
+        _ => "here",
+    });
+    match help {
+        Some(help) => error.help(help),
+        None => error,
+    }
+}
+
+/// `1 MiB`, `16 MiB`, or bytes.
+fn size_text(bytes: u64) -> String {
+    if bytes >= 1 << 20 && bytes.is_multiple_of(1 << 20) {
+        format!("{} MiB", bytes >> 20)
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+/// The lowercase extension of the last part of `path`, like `json`.
+fn extension(path: &str) -> Option<String> {
+    let name = path::name(path);
+    let (stem, ext) = name.rsplit_once('.')?;
+    (!stem.is_empty()).then(|| ext.to_ascii_lowercase())
+}
+
+/// `name` shown below the typed folder `dir`: `notes/a.txt`.
+fn below(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn kind_name(kind: FsKind) -> &'static str {
+    match kind {
+        FsKind::File => "file",
+        FsKind::Dir => "dir",
+    }
+}
+
+/// The size of a file or a byte count, as a filesize value.
+fn filesize(bytes: u64) -> Value {
+    Value::Filesize(i64::try_from(bytes).unwrap_or(i64::MAX))
+}
+
+impl Eval<'_> {
+    /// Run the builtin `call` with the pipeline `input`.
+    pub(crate) fn builtin(&mut self, call: &Args<'_>, input: Value) -> Result<Value, Error> {
+        match call.name {
+            "ls" => self.ls(call),
+            "cd" => self.cd(call),
+            "pwd" => {
+                call.arity(0, Some(0))?;
+                Ok(Value::String(self.cwd.clone()))
+            }
+            "mkdir" => self.mkdir(call),
+            "touch" => self.touch(call),
+            "cp" => self.copy_or_move(call, true),
+            "mv" => self.copy_or_move(call, false),
+            "rm" => self.rm(call),
+            "open" => self.open(call),
+            "save" => self.save(call, input),
+            "cat" => self.cat(call),
+            "find" => self.find(call),
+            "du" => self.du(call),
+            "help" => self.help(call),
+            "history" => self.history(call),
+            "clear" => {
+                call.arity(0, Some(0))?;
+                self.clear = true;
+                Ok(Value::Nothing)
+            }
+            "ps" => self.ps(call),
+            "kill" => self.kill(call),
+            "which" => self.which(call),
+            "date now" => {
+                call.arity(0, Some(0))?;
+                Ok(Value::Datetime(self.host.now()))
+            }
+            "sys" => self.sys(call),
+            "version" => {
+                call.arity(0, Some(0))?;
+                Ok(Value::String(self.build()))
+            }
+            "describe" => {
+                call.arity(0, Some(0))?;
+                Ok(Value::String(input.type_name().to_owned()))
+            }
+            // The parser makes calls only for names in `builtins::ALL`, and
+            // `echo`, `sleep`, `where` and `each` have their own calls.
+            other => Err(
+                Error::new(name::INTERNAL, format!("the builtin `{other}` has no code"))
+                    .at(call.at),
+            ),
+        }
+    }
+
+    /// `0.1.0 (2026-12-04 a1b2c3d)`, or `0.1.0` for a release.
+    fn build(&self) -> String {
+        match self.stamp {
+            Some(stamp) => format!("{} ({stamp})", self.version),
+            None => self.version.to_owned(),
+        }
+    }
+
+    /// The text of an argument: a string, or a number as it is written.
+    fn text_arg(&mut self, expr: &Expr, what: &str) -> Result<String, Error> {
+        match self.expr(expr)? {
+            Value::String(s) => Ok(s),
+            Value::Int(n) => Ok(n.to_string()),
+            other => Err(Error::new(
+                name::TYPE_MISMATCH,
+                format!("{what} must be a string, not {}", other.type_name()),
+            )
+            .label(format!("this is {}", other.type_name()))
+            .at(expr.span)),
+        }
+    }
+
+    fn path_arg(&mut self, expr: &Expr) -> Result<PathArg, Error> {
+        let text = self.text_arg(expr, "a path")?;
+        let path = path::resolve(&self.cwd, &text).map_err(|message| {
+            Error::new(name::BAD_PATH, message)
+                .label("not a Dream path")
+                .at(expr.span)
+        })?;
+        Ok(PathArg {
+            text,
+            path,
+            span: expr.span,
+        })
+    }
+
+    fn stat(&mut self, p: &PathArg) -> Result<FsEntry, Error> {
+        self.charge(1)?;
+        self.host
+            .fs_stat(&p.path)
+            .map_err(|e| fs_error(e, &p.text).at(p.span))
+    }
+
+    /// The entries of the folder `path` (an error names `p`), charged by
+    /// their number. The host bounds a folder by its entry limit.
+    fn fs_list(&mut self, path: &str, p: &PathArg) -> Result<Vec<FsEntry>, Error> {
+        let entries = self
+            .host
+            .fs_list(path)
+            .map_err(|e| fs_error(e, &p.text).at(p.span))?;
+        let mut steps = 1u64;
+        for e in &entries {
+            steps = steps.saturating_add(1 + e.name.len() as u64 / 16);
+        }
+        self.charge(steps)?;
+        Ok(entries)
+    }
+
+    /// A row of `ls` and `find`.
+    fn entry_row(&mut self, name: String, e: &FsEntry) -> Result<Value, Error> {
+        let row = Value::Record(vec![
+            ("name".to_owned(), Value::String(name)),
+            (
+                "type".to_owned(),
+                Value::String(kind_name(e.kind).to_owned()),
+            ),
+            ("size".to_owned(), filesize(e.size)),
+            ("modified".to_owned(), Value::Datetime(e.modified)),
+        ]);
+        self.charge_copy(&row)?;
+        Ok(row)
+    }
+
+    /// The entries of the folder `p`.
+    fn list_at(&mut self, p: &PathArg) -> Result<Vec<FsEntry>, Error> {
+        self.fs_list(&p.path, p)
+    }
+
+    /// The path of the current folder, as an argument.
+    fn here(&self, at: Span) -> PathArg {
+        PathArg {
+            text: self.cwd.clone(),
+            path: self.cwd.clone(),
+            span: at,
+        }
+    }
+
+    /// `ls [path]`
+    fn ls(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(1))?;
+        let (target, typed) = match c.args.first() {
+            Some(arg) => (self.path_arg(arg)?, true),
+            None => (self.here(c.at), false),
+        };
+        let entry = self.stat(&target)?;
+        let mut rows = Vec::new();
+        match entry.kind {
+            FsKind::Dir => {
+                for e in self.list_at(&target)? {
+                    let name = if typed {
+                        below(&target.text, &e.name)
+                    } else {
+                        e.name.clone()
+                    };
+                    rows.push(self.entry_row(name, &e)?);
+                }
+            }
+            FsKind::File => rows.push(self.entry_row(target.text.clone(), &entry)?),
+        }
+        Ok(Value::list(rows))
+    }
+
+    /// `cd [path]`: the new folder takes effect for the rest of the line,
+    /// and for the session when the line ends.
+    fn cd(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(1))?;
+        let target = match c.args.first() {
+            Some(arg) => self.path_arg(arg)?,
+            None => PathArg {
+                text: "~".to_owned(),
+                path: HOME.to_owned(),
+                span: c.at,
+            },
+        };
+        let entry = self.stat(&target)?;
+        if entry.kind != FsKind::Dir {
+            return Err(fs_error(FsError::NotADir, &target.text).at(target.span));
+        }
+        self.cwd = target.path.clone();
+        self.cd = Some(target.path);
+        Ok(Value::Nothing)
+    }
+
+    /// `mkdir <path>...`: each folder, and the folders above it.
+    fn mkdir(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        for arg in c.args {
+            let target = self.path_arg(arg)?;
+            let mut at = String::new();
+            for part in target.path.split('/').filter(|p| !p.is_empty()) {
+                at.push('/');
+                at.push_str(part);
+                self.charge(1)?;
+                let error = |e| fs_error(e, &target.text).at(target.span);
+                match self.host.fs_stat(&at) {
+                    Ok(e) if e.kind == FsKind::Dir => {}
+                    Ok(_) if at == target.path => return Err(error(FsError::Exists)),
+                    Ok(_) => return Err(error(FsError::NotADir)),
+                    Err(FsError::NotFound) => self.host.fs_mkdir(&at).map_err(error)?,
+                    Err(e) => return Err(error(e)),
+                }
+            }
+        }
+        Ok(Value::Nothing)
+    }
+
+    /// `touch <path>...`
+    fn touch(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        for arg in c.args {
+            let target = self.path_arg(arg)?;
+            self.charge(1)?;
+            self.host
+                .fs_touch(&target.path)
+                .map_err(|e| fs_error(e, &target.text).at(target.span))?;
+        }
+        Ok(Value::Nothing)
+    }
+
+    /// `cp [--recursive] <from> <to>` and `mv <from> <to>`. If `<to>` is a
+    /// folder, the entry goes into it. A file replaces a file.
+    fn copy_or_move(&mut self, c: &Args<'_>, copy: bool) -> Result<Value, Error> {
+        c.arity(2, Some(2))?;
+        let from = self.path_arg(&c.args[0])?;
+        let mut to = self.path_arg(&c.args[1])?;
+        let source = self.stat(&from)?;
+        if copy && source.kind == FsKind::Dir && !c.has("recursive") {
+            return Err(fs_error(FsError::IsADir, &from.text)
+                .help("use `cp --recursive` to copy a folder and everything in it")
+                .at(from.span));
+        }
+        let into = match self.host.fs_stat(&to.path) {
+            Ok(e) if e.kind == FsKind::Dir => true,
+            Ok(_) if source.kind == FsKind::File => {
+                // A file replaces a file, as in other shells.
+                self.host
+                    .fs_remove(&to.path)
+                    .map_err(|e| fs_error(e, &to.text).at(to.span))?;
+                false
+            }
+            Ok(_) => return Err(fs_error(FsError::Exists, &to.text).at(to.span)),
+            Err(_) => false,
+        };
+        if into {
+            let name = path::name(&from.path).to_owned();
+            to.path = path::join(&to.path, &name);
+            to.text = below(&to.text, &name);
+            if let Ok(e) = self.host.fs_stat(&to.path) {
+                if source.kind == FsKind::Dir || e.kind == FsKind::Dir {
+                    return Err(fs_error(FsError::Exists, &to.text).at(to.span));
+                }
+                self.host
+                    .fs_remove(&to.path)
+                    .map_err(|e| fs_error(e, &to.text).at(to.span))?;
+            }
+        }
+        let result = if copy {
+            // The copy is made of every byte below `from`: charge them first.
+            self.walk_size(&from)?;
+            self.host.fs_copy(&from.path, &to.path)
+        } else {
+            self.charge(1)?;
+            self.host.fs_move(&from.path, &to.path)
+        };
+        result.map_err(|e| match e {
+            FsError::Protected | FsError::IntoItself => fs_error(e, &from.text).at(from.span),
+            e => fs_error(e, &to.text).at(to.span),
+        })?;
+        Ok(Value::Nothing)
+    }
+
+    /// `rm [--recursive] <path>...`
+    fn rm(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        for arg in c.args {
+            let target = self.path_arg(arg)?;
+            let entry = self.stat(&target)?;
+            if entry.kind == FsKind::Dir && !c.has("recursive") {
+                return Err(fs_error(FsError::IsADir, &target.text)
+                    .help("use `rm --recursive` to remove a folder and everything in it")
+                    .at(target.span));
+            }
+            self.host
+                .fs_remove(&target.path)
+                .map_err(|e| fs_error(e, &target.text).at(target.span))?;
+        }
+        Ok(Value::Nothing)
+    }
+
+    /// The text of the file `p`, charged by its size before it is read.
+    fn read(&mut self, p: &PathArg) -> Result<String, Error> {
+        let entry = self.stat(p)?;
+        if entry.kind == FsKind::Dir {
+            return Err(fs_error(FsError::IsADir, &p.text)
+                .help("use `ls` to list a folder")
+                .at(p.span));
+        }
+        self.charge_bytes(entry.size)?;
+        self.host
+            .fs_read(&p.path)
+            .map_err(|e| fs_error(e, &p.text).at(p.span))
+    }
+
+    /// `open <path>`: `.json` and `.toml` as values, other files as text.
+    fn open(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, Some(1))?;
+        let target = self.path_arg(&c.args[0])?;
+        let text = self.read(&target)?;
+        let (parsed, format) = match extension(&target.path).as_deref() {
+            Some("json") => (convert::from_json(&text), "JSON"),
+            Some("toml") => (convert::from_toml(&text), "TOML"),
+            _ => return Ok(Value::String(text)),
+        };
+        let value = parsed.map_err(|e| {
+            Error::new(
+                name::CANNOT_PARSE,
+                format!("`{}` is not valid {format}: {e}", shown(&target.text)),
+            )
+            .label(format!("not valid {format}"))
+            .help("use `cat` to read it as text")
+            .at(target.span)
+        })?;
+        self.charge_copy(&value)?;
+        Ok(value)
+    }
+
+    /// `<value> | save [--force] <path>`
+    fn save(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
+        c.arity(1, Some(1))?;
+        let target = self.path_arg(&c.args[0])?;
+        if input == Value::Nothing {
+            return Err(Error::new(
+                name::BAD_ARGUMENT,
+                "`save` needs a value as its input, like `\"hi\" | save note.txt`",
+            )
+            .label("no input")
+            .at(c.at));
+        }
+        let ext = extension(&target.path);
+        let text = match input {
+            Value::String(s) => s,
+            other => {
+                self.charge_copy(&other)?;
+                let made = match ext.as_deref() {
+                    Some("json") => convert::to_json(&other),
+                    Some("toml") => convert::to_toml(&other),
+                    _ => Err(format!(
+                        "only text can be saved to `{}`; name the file .json or .toml to save {}",
+                        shown(&target.text),
+                        other.type_name()
+                    )),
+                };
+                made.map_err(|e| {
+                    Error::new(
+                        name::CANNOT_SAVE,
+                        format!("cannot save {}: {e}", other.type_name()),
+                    )
+                    .label(format!("cannot save {} here", other.type_name()))
+                    .at(target.span)
+                })?
+            }
+        };
+        self.charge_bytes(text.len() as u64)?;
+        match self.host.fs_stat(&target.path) {
+            Ok(e) if e.kind == FsKind::Dir => {
+                return Err(fs_error(FsError::IsADir, &target.text).at(target.span));
+            }
+            Ok(_) if !c.has("force") => {
+                return Err(fs_error(FsError::Exists, &target.text)
+                    .help("use `save --force` to replace it")
+                    .at(target.span));
+            }
+            _ => {}
+        }
+        self.host
+            .fs_write(&target.path, text)
+            .map_err(|e| fs_error(e, &target.text).at(target.span))?;
+        Ok(Value::Nothing)
+    }
+
+    /// `cat <path>...`: the raw text, joined.
+    fn cat(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        let mut out = String::new();
+        for arg in c.args {
+            let target = self.path_arg(arg)?;
+            out.push_str(&self.read(&target)?);
+        }
+        Ok(Value::String(out))
+    }
+
+    /// Every entry below the folder `root`, each with its path relative to
+    /// `root`, in tree order (a folder, then what is in it). A loop with a
+    /// stack, not recursion.
+    fn walk(&mut self, root: &PathArg) -> Result<Vec<(String, FsEntry)>, Error> {
+        let mut out = Vec::new();
+        let mut stack = vec![(root.path.clone(), String::new())];
+        while let Some((dir, rel_dir)) = stack.pop() {
+            for e in self.fs_list(&dir, root)? {
+                let rel = if rel_dir.is_empty() {
+                    e.name.clone()
+                } else {
+                    below(&rel_dir, &e.name)
+                };
+                if e.kind == FsKind::Dir {
+                    stack.push((path::join(&dir, &e.name), rel.clone()));
+                }
+                out.push((rel, e));
+            }
+        }
+        // Compare part by part, so `a/b` comes right after `a`.
+        out.sort_by(|(a, _), (b, _)| a.split('/').cmp(b.split('/')));
+        Ok(out)
+    }
+
+    /// The bytes of a file, or of all files below a folder, charged as it
+    /// walks.
+    fn walk_size(&mut self, p: &PathArg) -> Result<u64, Error> {
+        let entry = self.stat(p)?;
+        if entry.kind == FsKind::File {
+            self.charge_bytes(entry.size)?;
+            return Ok(entry.size);
+        }
+        let mut total = 0u64;
+        for (_, e) in self.walk(p)? {
+            self.charge_bytes(e.size)?;
+            total = total.saturating_add(e.size);
+        }
+        Ok(total)
+    }
+
+    /// `find [pattern | { |it| condition }]`: the entries below the current
+    /// folder whose name matches the pattern, or for which the block is
+    /// true.
+    fn find(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(1))?;
+        if let (Some(arg), Some(_)) = (c.args.first(), c.block) {
+            return Err(Error::new(
+                name::BAD_ARGUMENT,
+                "`find` takes a pattern or a block, not both",
+            )
+            .label("a second condition")
+            .help(c.usage())
+            .at(arg.span));
+        }
+        let pattern = match c.args.first() {
+            Some(arg) => Some(self.text_arg(arg, "a pattern")?),
+            None => None,
+        };
+        let root = self.here(c.at);
+        let mut rows = Vec::new();
+        for (rel, e) in self.walk(&root)? {
+            if let Some(pattern) = &pattern
+                && !path::glob(pattern, &e.name)
+            {
+                continue;
+            }
+            let row = self.entry_row(rel, &e)?;
+            if let Some(block) = c.block {
+                self.charge_copy(&row)?;
+                self.scope.push((block.param.clone(), row.clone()));
+                let result = self.pipeline(&block.body, row.clone());
+                self.scope.pop();
+                match result? {
+                    Value::Bool(true) => {}
+                    Value::Bool(false) => continue,
+                    other => {
+                        return Err(Error::new(
+                            name::TYPE_MISMATCH,
+                            format!(
+                                "the block of `find` must give true or false, not {}",
+                                other.type_name()
+                            ),
+                        )
+                        .label(format!("the block gave {}", other.type_name()))
+                        .at(c.at));
+                    }
+                }
+            }
+            rows.push(row);
+        }
+        Ok(Value::list(rows))
+    }
+
+    /// `du [path]...`: the size of each path with all in it. With no path,
+    /// each entry of the current folder.
+    fn du(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        let mut targets = Vec::new();
+        if c.args.is_empty() {
+            let here = self.here(c.at);
+            for e in self.list_at(&here)? {
+                targets.push(PathArg {
+                    path: path::join(&self.cwd, &e.name),
+                    text: e.name,
+                    span: c.at,
+                });
+            }
+        } else {
+            for arg in c.args {
+                targets.push(self.path_arg(arg)?);
+            }
+        }
+        let mut rows = Vec::new();
+        for target in targets {
+            let size = self.walk_size(&target)?;
+            let row = Value::Record(vec![
+                ("path".to_owned(), Value::String(target.text)),
+                ("size".to_owned(), filesize(size)),
+            ]);
+            self.charge_copy(&row)?;
+            rows.push(row);
+        }
+        Ok(Value::list(rows))
+    }
+
+    /// `help`: the commands by family. `help <cmd>`: its help text.
+    fn help(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        if c.args.is_empty() {
+            let mut all: Vec<&builtins::Builtin> = builtins::ALL.iter().collect();
+            all.sort_by_key(|b| b.family);
+            let rows = all
+                .into_iter()
+                .map(|b| {
+                    Value::Record(vec![
+                        ("name".to_owned(), Value::String(b.name.to_owned())),
+                        (
+                            "family".to_owned(),
+                            Value::String(b.family.name().to_owned()),
+                        ),
+                        (
+                            "description".to_owned(),
+                            Value::String(b.description.to_owned()),
+                        ),
+                    ])
+                })
+                .collect();
+            let table = Value::list(rows);
+            self.charge_copy(&table)?;
+            return Ok(table);
+        }
+        let mut words = Vec::new();
+        for arg in c.args {
+            words.push(self.text_arg(arg, "a command name")?);
+        }
+        let wanted = words.join(" ");
+        if let Some(b) = builtins::get(&wanted) {
+            return Ok(Value::String(builtins::help(b)));
+        }
+        let subs = builtins::subcommands(&wanted);
+        if !subs.is_empty() {
+            let text: Vec<String> = subs.into_iter().map(builtins::help).collect();
+            return Ok(Value::String(text.join("\n")));
+        }
+        let span = c.args[0].span.to(c.args[c.args.len() - 1].span);
+        Err(not_a_command(&wanted).at(span))
+    }
+
+    /// `history`: this session's lines, this one last.
+    fn history(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(0))?;
+        let mut rows = Vec::with_capacity(self.history.len());
+        for line in self.history {
+            self.charge_bytes(line.len() as u64)?;
+            rows.push(Value::Record(vec![(
+                "command".to_owned(),
+                Value::String(line.clone()),
+            )]));
+        }
+        Ok(Value::list(rows))
+    }
+
+    /// `ps`: the processes. For now, the open sessions.
+    fn ps(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(0))?;
+        let mut rows = Vec::new();
+        for p in self.host.procs() {
+            let row = Value::Record(vec![
+                (
+                    "id".to_owned(),
+                    Value::Int(i64::try_from(p.id).unwrap_or(i64::MAX)),
+                ),
+                ("kind".to_owned(), Value::String(p.kind.name().to_owned())),
+                ("started".to_owned(), Value::Datetime(p.started)),
+                (
+                    "idle".to_owned(),
+                    Value::Duration(
+                        i64::try_from(p.idle_ms / 1000 * 1000)
+                            .unwrap_or(i64::MAX / 1_000_000)
+                            .saturating_mul(1_000_000),
+                    ),
+                ),
+            ]);
+            self.charge_copy(&row)?;
+            rows.push(row);
+        }
+        Ok(Value::list(rows))
+    }
+
+    /// `kill <id>`
+    fn kill(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, Some(1))?;
+        let arg = &c.args[0];
+        let id = match self.expr(arg)? {
+            Value::Int(n) if n >= 0 => n.unsigned_abs(),
+            other => {
+                return Err(Error::new(
+                    name::TYPE_MISMATCH,
+                    format!(
+                        "`kill` needs a process id, like `kill 2`, not {}",
+                        other.type_name()
+                    ),
+                )
+                .label("not a process id")
+                .at(arg.span));
+            }
+        };
+        if id == self.host.session_id() {
+            return Err(Error::new(
+                name::BAD_ARGUMENT,
+                format!("session {id} is your own session; you cannot kill it"),
+            )
+            .label("your own session")
+            .help("close the tab to end this session")
+            .at(arg.span));
+        }
+        if !self.host.kill(id) {
+            return Err(
+                Error::new(name::NO_SUCH_PROCESS, format!("there is no process {id}"))
+                    .label("no such process")
+                    .help("run `ps` to see the processes")
+                    .at(arg.span),
+            );
+        }
+        Ok(Value::Nothing)
+    }
+
+    /// `which <command>...`: where each command comes from.
+    fn which(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        let mut rows = Vec::new();
+        for arg in c.args {
+            let word = self.text_arg(arg, "a command name")?;
+            if builtins::get(&word).is_none() && builtins::subcommands(&word).is_empty() {
+                return Err(not_a_command(&word).at(arg.span));
+            }
+            rows.push(Value::Record(vec![
+                ("command".to_owned(), Value::String(word)),
+                ("type".to_owned(), Value::String("builtin".to_owned())),
+            ]));
+        }
+        let table = Value::list(rows);
+        self.charge_copy(&table)?;
+        Ok(table)
+    }
+
+    /// `sys`: facts about this computer and session.
+    fn sys(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(0))?;
+        let uptime = self.host.uptime_ms() / 1000 * 1000;
+        let sessions = self.host.procs().len();
+        let size = self.host.term_size();
+        let record = Value::Record(vec![
+            ("version".to_owned(), Value::String(self.version.to_owned())),
+            (
+                "build".to_owned(),
+                Value::String(self.stamp.unwrap_or("release").to_owned()),
+            ),
+            (
+                "uptime".to_owned(),
+                Value::Duration(
+                    i64::try_from(uptime)
+                        .unwrap_or(i64::MAX / 1_000_000)
+                        .saturating_mul(1_000_000),
+                ),
+            ),
+            (
+                "sessions".to_owned(),
+                Value::Int(i64::try_from(sessions).unwrap_or(i64::MAX)),
+            ),
+            ("cols".to_owned(), Value::Int(i64::from(size.cols))),
+            ("rows".to_owned(), Value::Int(i64::from(size.rows))),
+        ]);
+        self.charge_copy(&record)?;
+        Ok(record)
+    }
+}
+
+fn not_a_command(word: &str) -> Error {
+    let error = Error::new(
+        name::UNKNOWN_COMMAND,
+        format!("`{}` is not a command", shown(word)),
+    )
+    .help("run `help` to see the commands");
+    match closest(word) {
+        Some(near) => error.label(format!("did you mean `{near}`?")),
+        None => error.label("not a command"),
+    }
+}

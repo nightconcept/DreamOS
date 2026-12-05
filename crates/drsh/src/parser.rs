@@ -12,6 +12,7 @@
 //! Every node keeps its [`Span`] in the line, and every error points at the
 //! token it is about, so errors can underline the place.
 
+use crate::builtins;
 use crate::error::{Error, Span, name};
 use crate::eval::shown;
 use crate::lexer::{Member, Tok, Token};
@@ -19,9 +20,6 @@ use crate::value::Value;
 
 /// The deepest nesting a line may have.
 pub const MAX_DEPTH: usize = 128;
-
-/// The builtins that the parser knows, for the "did you mean" hint.
-const COMMANDS: [&str; 4] = ["echo", "sleep", "where", "each"];
 
 /// A whole line.
 #[derive(Debug)]
@@ -53,7 +51,18 @@ pub enum Call {
     Echo(Vec<Expr>),
     Sleep(Vec<Expr>),
     Where(Expr),
-    Each { block: Block, keep_empty: bool },
+    Each {
+        block: Block,
+        keep_empty: bool,
+    },
+    /// Any other builtin (see `builtins.rs`): its full name, its positional
+    /// arguments, the flags that are set, and its block, if it takes one.
+    Builtin {
+        name: &'static str,
+        args: Vec<Expr>,
+        flags: Vec<String>,
+        block: Option<Block>,
+    },
 }
 
 /// `{ |it| <pipeline> }`
@@ -234,12 +243,12 @@ fn distance(a: &str, b: &str) -> usize {
 }
 
 /// The builtin closest to a mistyped name, if one is close.
-fn closest(word: &str) -> Option<&'static str> {
+pub(crate) fn closest(word: &str) -> Option<&'static str> {
     // Only short names: a long one is never a typo of a builtin.
     if word.chars().count() > 16 {
         return None;
     }
-    let most = if word.chars().count() <= 4 { 1 } else { 2 };
+    let most = if word.chars().count() <= 5 { 1 } else { 2 };
     // The fewest edits win, then the longest shared start (`ech` is `echo`).
     let shared = |c: &str| {
         word.chars()
@@ -247,8 +256,7 @@ fn closest(word: &str) -> Option<&'static str> {
             .take_while(|(a, b)| a == b)
             .count()
     };
-    COMMANDS
-        .into_iter()
+    builtins::first_words()
         .map(|c| (distance(word, c), std::cmp::Reverse(shared(c)), c))
         .filter(|&(d, ..)| d <= most)
         .min()
@@ -411,6 +419,7 @@ impl Parser {
                 Ok((Call::Where(cond), lift(h)?))
             }
             "each" => self.each(at),
+            other if builtins::first_words().any(|w| w == other) => self.builtin(other, at),
             other => {
                 let error = Error::new(
                     name::UNKNOWN_COMMAND,
@@ -424,6 +433,87 @@ impl Parser {
                 })
             }
         }
+    }
+
+    /// A call to a builtin from `builtins.rs`, after its first word `word`
+    /// (at `at`). A command with subcommands (`date now`) takes its second
+    /// word here. A bare word that is an operator (`/`, `*`) is a string
+    /// here, so `cd /` and `find *` work.
+    fn builtin(&mut self, word: &str, at: Span) -> Result<(Call, usize), Error> {
+        let spec = match builtins::get(word) {
+            Some(spec) => spec,
+            None => {
+                let subs = builtins::subcommands(word);
+                let list = subs
+                    .iter()
+                    .map(|b| format!("`{}`", b.name))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let Some(sub) = self.peek_word().map(str::to_owned) else {
+                    return Err(Error::new(
+                        name::MISSING,
+                        format!("`{word}` needs a subcommand: {list}"),
+                    )
+                    .label("no subcommand")
+                    .at(at));
+                };
+                let full = format!("{word} {sub}");
+                match subs.into_iter().find(|b| b.name == full) {
+                    Some(spec) => {
+                        self.pos += 1;
+                        spec
+                    }
+                    None => {
+                        return Err(Error::new(
+                            name::UNKNOWN_COMMAND,
+                            format!("`{word}` has no subcommand `{}`", shown(&sub)),
+                        )
+                        .label(format!("expected {list}"))
+                        .at(self.here()));
+                    }
+                }
+            }
+        };
+        let flag_names: Vec<&str> = spec.flags.iter().map(|(f, _)| *f).collect();
+        let mut args = Vec::new();
+        let mut set = Vec::new();
+        let mut block = None;
+        let mut height = 0;
+        while !self.at_element_end() {
+            if let Some(flag) = self.flag(spec.name, &flag_names)? {
+                set.push(flag);
+                continue;
+            }
+            let block_next = matches!(self.peek(), Some(Tok::LBrace))
+                && matches!(self.toks.get(self.pos + 1).map(|t| &t.tok), Some(Tok::Pipe));
+            if spec.block && block_next && block.is_none() {
+                let (b, h) = self.block()?;
+                height = height.max(h);
+                block = Some(b);
+                continue;
+            }
+            if let Some(w) = self.peek_word().filter(|w| Op::from_word(w).is_some()) {
+                let expr = Expr {
+                    kind: Kind::Lit(Value::String(w.to_owned())),
+                    span: self.here(),
+                };
+                self.pos += 1;
+                args.push(expr);
+                continue;
+            }
+            let (arg, h) = self.term(Mode::Normal)?;
+            height = height.max(h);
+            args.push(arg);
+        }
+        Ok((
+            Call::Builtin {
+                name: spec.name,
+                args,
+                flags: set,
+                block,
+            },
+            lift(height)?,
+        ))
     }
 
     /// `each [--keep-empty] { |it| … }`, after `each` (at `at`).

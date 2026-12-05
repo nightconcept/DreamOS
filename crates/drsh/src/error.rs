@@ -65,6 +65,16 @@ pub mod name {
     pub const VALUE_TOO_DEEP: &str = "drsh::shell::value_too_deep";
     pub const OUTPUT_TOO_BIG: &str = "drsh::shell::output_too_big";
     pub const INTERNAL: &str = "drsh::shell::internal";
+    pub const NOT_FOUND: &str = "drsh::shell::not_found";
+    pub const NOT_A_FOLDER: &str = "drsh::shell::not_a_folder";
+    pub const IS_A_FOLDER: &str = "drsh::shell::is_a_folder";
+    pub const ALREADY_EXISTS: &str = "drsh::shell::already_exists";
+    pub const FS_LIMIT: &str = "drsh::shell::filesystem_limit";
+    pub const PROTECTED: &str = "drsh::shell::protected";
+    pub const BAD_PATH: &str = "drsh::shell::bad_path";
+    pub const CANNOT_PARSE: &str = "drsh::shell::cannot_parse";
+    pub const CANNOT_SAVE: &str = "drsh::shell::cannot_save";
+    pub const NO_SUCH_PROCESS: &str = "drsh::shell::process_not_found";
 }
 
 /// A line that failed. It is boxed, so a `Result` that may hold one stays

@@ -29,6 +29,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::Host;
 use crate::error::{Error, Span, name};
 use crate::lexer::{self, Member};
 use crate::parser::{self, Block, Call, Element, Expr, Kind, Line, Op, Pipeline};
@@ -58,12 +59,32 @@ pub struct Success {
     pub wait_ms: u64,
     /// The variable that `let` binds when the line ends.
     pub bind: Option<(String, Value)>,
+    /// The current folder that `cd` sets when the line ends.
+    pub cwd: Option<String>,
+    /// `clear` ran: clear the screen before the output.
+    pub clear: bool,
 }
 
-/// Run one line, for a terminal `cols` wide. The session variables are only
-/// read: a line that fails, or panics, changes nothing.
-pub fn run(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
-    catch_unwind(AssertUnwindSafe(|| run_line(line, vars, cols))).unwrap_or_else(|_| {
+/// What a line runs with: the session's state, read only, and the host.
+pub struct Ctx<'a> {
+    pub vars: &'a Vars,
+    /// The terminal width.
+    pub cols: u16,
+    /// The current folder.
+    pub cwd: &'a str,
+    /// The session's lines, this one last.
+    pub history: &'a [String],
+    /// The version, like `0.1.0`, and the dev build's stamp.
+    pub version: &'a str,
+    pub stamp: Option<&'a str>,
+    pub host: &'a mut dyn Host,
+}
+
+/// Run one line. The session state is only read: a line that fails, or
+/// panics, changes nothing. (Its filesystem changes are undone by the
+/// caller, through [`Host::fs_end`].)
+pub fn run(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
+    catch_unwind(AssertUnwindSafe(|| run_line(line, ctx))).unwrap_or_else(|_| {
         Err(Error::whole(
             name::INTERNAL,
             "something went wrong inside the shell; the line was stopped",
@@ -71,7 +92,7 @@ pub fn run(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
     })
 }
 
-fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
+fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     if line.len() > MAX_INPUT {
         return Err(Error::whole(
             name::TOO_LONG,
@@ -79,12 +100,20 @@ fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
         ));
     }
     let parsed = parser::parse(lexer::lex(line)?, line.len())?;
+    let cols = ctx.cols;
     let mut eval = Eval {
-        vars,
+        vars: ctx.vars,
         scope: Vec::new(),
         rows: Vec::new(),
         steps: 0,
         wait_ms: 0,
+        cwd: ctx.cwd.to_owned(),
+        cd: None,
+        clear: false,
+        history: ctx.history,
+        version: ctx.version,
+        stamp: ctx.stamp,
+        host: ctx.host,
     };
     let (value, bind) = match parsed {
         Line::Empty => (Value::Nothing, None),
@@ -99,6 +128,8 @@ fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
         output: terminal_text(&render::display(&value, cols, &mut eval.steps)?),
         wait_ms: eval.wait_ms,
         bind,
+        cwd: eval.cd,
+        clear: eval.clear,
     })
 }
 
@@ -129,23 +160,37 @@ pub fn shown(text: &str) -> String {
     out
 }
 
-struct Eval<'v> {
+pub(crate) struct Eval<'v> {
     vars: &'v Vars,
     /// Block parameters, innermost last.
-    scope: Vec<(String, Value)>,
+    pub(crate) scope: Vec<(String, Value)>,
     /// For each `where` that runs, the place of its row in `scope`.
     rows: Vec<usize>,
     steps: u64,
     wait_ms: u64,
+    /// The current folder, as `cd` leaves it during the line.
+    pub(crate) cwd: String,
+    /// The folder `cd` went to, if it ran.
+    pub(crate) cd: Option<String>,
+    pub(crate) clear: bool,
+    pub(crate) history: &'v [String],
+    pub(crate) version: &'v str,
+    pub(crate) stamp: Option<&'v str>,
+    pub(crate) host: &'v mut dyn Host,
 }
 
 impl Eval<'_> {
-    fn charge(&mut self, steps: u64) -> Result<(), Error> {
+    pub(crate) fn charge(&mut self, steps: u64) -> Result<(), Error> {
         charge(&mut self.steps, steps)
     }
 
+    /// Charge for `bytes` of text that is copied or made: one step per 16.
+    pub(crate) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Error> {
+        self.charge(1 + bytes / 16)
+    }
+
     /// Charge for a copy of `value` (see [`charge_copy`]).
-    fn charge_copy(&mut self, value: &Value) -> Result<(), Error> {
+    pub(crate) fn charge_copy(&mut self, value: &Value) -> Result<(), Error> {
         charge_copy(&mut self.steps, value)
     }
 
@@ -162,7 +207,7 @@ impl Eval<'_> {
         Ok(text)
     }
 
-    fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, Error> {
+    pub(crate) fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, Error> {
         let mut value = input;
         for element in &pipeline.0 {
             self.charge(1)?;
@@ -182,6 +227,21 @@ impl Eval<'_> {
             Call::Sleep(args) => self.sleep(args, at),
             Call::Where(cond) => self.filter(cond, at, input),
             Call::Each { block, keep_empty } => self.each(block, *keep_empty, at, input),
+            Call::Builtin {
+                name,
+                args,
+                flags,
+                block,
+            } => {
+                let call = crate::commands::Args {
+                    name,
+                    at,
+                    args,
+                    flags,
+                    block: block.as_ref(),
+                };
+                self.builtin(&call, input)
+            }
         }
     }
 
@@ -323,7 +383,7 @@ impl Eval<'_> {
     /// innermost `where`. Each kind has its own function, so the frame that
     /// recurses stays small. An error points at this expression, unless an
     /// inner one already points at its own place.
-    fn expr(&mut self, expr: &Expr) -> Result<Value, Error> {
+    pub(crate) fn expr(&mut self, expr: &Expr) -> Result<Value, Error> {
         self.charge(1)?;
         match &expr.kind {
             Kind::Lit(value) => {

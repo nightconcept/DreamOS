@@ -1,6 +1,7 @@
 //! The `dream` binary: the Dream server entry point.
 
 mod banner;
+mod fs;
 mod home;
 mod listen;
 mod session;
@@ -138,7 +139,7 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
-    let computer = home.join("computers").join("default");
+    let computer = session::Computer::new(home.join("computers").join("default"));
     let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
         let size = session::size_from_query(query.as_deref());
         let host = session::DreamHost::new(computer.clone(), size);
