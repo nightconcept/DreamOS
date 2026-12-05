@@ -253,6 +253,9 @@ struct Source {
     /// The cell where the span starts in `text`, and its width in cells.
     at: usize,
     width: usize,
+    /// The cells there are for a row of the source, its underline or its
+    /// label.
+    room: usize,
 }
 
 impl Source {
@@ -318,6 +321,7 @@ impl Source {
             column,
             at,
             width: (end - start).min(room.saturating_sub(at)).max(1),
+            room,
         }
     }
 
@@ -332,8 +336,28 @@ impl Source {
         )
     }
 
-    /// `╰── label` under the `┬`.
+    /// `╰── label` under the `┬`, with the label cut to the room left (it
+    /// ends in `…`), so the row never wraps on a narrow terminal. The `×`
+    /// line above always has the whole message.
     fn marker(&self, label: &str) -> String {
-        format!("{}╰── {label}", " ".repeat(self.at + self.width / 2))
+        let indent = self.at + self.width / 2;
+        let left = self.room.saturating_sub(indent + 4);
+        let full: usize = label.chars().filter_map(UnicodeWidthChar::width).sum();
+        let mut shown = String::new();
+        if full <= left {
+            shown.push_str(label);
+        } else {
+            let mut used = 0;
+            for c in label.chars() {
+                let w = c.width().unwrap_or(0);
+                if used + w + 1 > left {
+                    break;
+                }
+                used += w;
+                shown.push(c);
+            }
+            shown.push('…');
+        }
+        format!("{}╰── {shown}", " ".repeat(indent))
     }
 }

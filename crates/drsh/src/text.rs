@@ -302,13 +302,12 @@ impl Eval<'_> {
             Ok(())
         };
         // A value's text, bounded by what is left of the text cap (not the
-        // output cap: the text may be piped on and never printed).
+        // output cap: the text may be piped on and never printed). `add`
+        // charges for it.
         let text = |e: &mut Self, out: &String, v: &Value| {
-            let text = v
-                .render(TEXT_CAP.saturating_sub(out.len()))
-                .ok_or_else(too_much_text)?;
-            e.charge_bytes(text.len() as u64)?;
-            Ok::<String, Error>(text)
+            e.charge(1)?;
+            v.render(TEXT_CAP.saturating_sub(out.len()))
+                .ok_or_else(too_much_text)
         };
         match input {
             Value::String(s) => return Ok(s),

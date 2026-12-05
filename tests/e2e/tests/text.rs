@@ -261,7 +261,8 @@ fn help_and_which_know_the_new_commands() -> Result<(), Error> {
     ok(
         &mut term,
         "help | get family | uniq | to json --raw",
-        "[\"files\",\"filters\",\"text\",\"formats\",\"math\",\"system\"]",
+        // The topics come last since F3-03a (`help paths`).
+        "[\"files\",\"filters\",\"text\",\"formats\",\"math\",\"system\",\"topic\"]",
     )?;
     // `help str` shows the help of each subcommand.
     term.send("help str\r")?;

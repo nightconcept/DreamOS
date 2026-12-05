@@ -650,7 +650,10 @@ The value at the end of a pipeline renders in Nushell's style
 - Tables have rounded borders (`╭─┬╮│├┼┤╰┴╯`), a header row and a `#` index.
   Headers are centered. Numbers and filesizes align right, the rest left.
 - Records are key and value tables with no header. Lists are indexed (`#`
-  and the value, no header). An empty list or record is a box that says
+  and the value, no header). A list of records with different columns
+  draws as one table of all their columns, in first-seen order, with an
+  empty cell where a record has no such column, as in Nushell (the value
+  stays a list). An empty list or record is a box that says
   `empty list` or `empty record`.
 - A string, a number or any other plain value at the top prints as text,
   with no table and no color. Nothing (`null`) prints nothing, and is an
@@ -671,7 +674,9 @@ the minimums do not fit, the columns on the right are left out and a last
 `…` column shows that. The `#` column is never cut.
 
 **Big values.** At most 1,000 rows (or record fields) are drawn, and fewer
-if the text would pass the 1 MiB output limit. Then a muted line follows the
+if the text would pass the 1 MiB output limit. The limit counts what the
+terminal gets, each line break as `\r\n`, so a text with many lines is
+counted in full. Then a muted line follows the
 table: `… 500 more rows` (or `… 200 more fields`). Each cell is read only up
 to the terminal width, and each cell is charged as work, so a huge value
 renders fast and inside the line's limits.
@@ -694,9 +699,11 @@ Error: drsh::shell::division_by_zero
   the bracket). A runtime error points at the innermost expression that
   failed. A failing command input points at the command name.
 - An unknown command adds `help: run `help` to see the commands`. When a
-  builtin is one or two edits away, the label is ``did you mean `echo`?``.
+  builtin is one or two edits away (a swap of two letters is one edit),
+  the label is ``did you mean `echo`?``.
 - A line wider than the terminal is cut around the span, with `…` at the
-  cut ends.
+  cut ends. A label that does not fit right of the `╰──` is cut with `…`
+  (the `×` line keeps the whole message), so no row wraps on a phone.
 - An error about the whole line (a limit, such as the nesting depth or the
   work limit) has no source line: just the name and the message.
 - Names start with `drsh::parser::` (the line does not parse) or

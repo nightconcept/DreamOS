@@ -33,7 +33,7 @@ fn error_of(term: &mut Terminal, line: &str) -> Result<String, Error> {
 fn fails(term: &mut Terminal, line: &str, message: &str) -> Result<(), Error> {
     let got = error_of(term, line)?;
     assert!(
-        got.contains(&format!("× {message}\r\n")),
+        got.split("\r\n").any(|row| row == format!("  × {message}")),
         "{line:?} should fail with {message:?}: {got}"
     );
     Ok(())
@@ -242,5 +242,86 @@ fn to_text_of_a_list_with_a_big_string_is_bounded_by_the_text_cap() -> Result<()
     run(&mut term, "[$s] | to text | str length", "2097152")?;
     run(&mut term, "[$s, b] | to text | lines | length", "2")?;
     run(&mut term, "{k: $s} | to text | str length", "2097155")?;
+    Ok(())
+}
+
+// --- Rendering (F2-03 r1) ---
+
+#[test]
+fn records_with_different_columns_draw_one_table_with_empty_cells() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(
+        &mut term,
+        "[{a: 1, b: x}, {b: y, c: true}]",
+        concat!(
+            "╭───┬───┬───┬──────╮\n",
+            "│ # │ a │ b │  c   │\n",
+            "├───┼───┼───┼──────┤\n",
+            "│ 0 │ 1 │ x │      │\n",
+            "│ 1 │   │ y │ true │\n",
+            "╰───┴───┴───┴──────╯",
+        ),
+    )?;
+    // The value is still a list of two records.
+    run(&mut term, "[{a: 1}, {b: 2}] | describe", "list")?;
+    run(&mut term, "[{a: 1}, {b: 2}] | get 1.b", "2")?;
+    Ok(())
+}
+
+#[test]
+fn the_label_of_an_error_is_cut_to_a_narrow_terminal() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    // A phone: 46 columns.
+    let mut term = dream.terminal_sized(46, 40)?;
+    term.expect("❯", WAIT)?;
+    let line = "echo aaaaaaaaaaaaaaaaaaaaaaaaa (10 / 0)";
+    let got = plain(&term.output_of(line, WAIT)?);
+    assert!(got.contains("× division by zero\r\n"), "{got}");
+    let marker = got
+        .split("\r\n")
+        .find(|row| row.contains("╰── "))
+        .unwrap_or_default();
+    assert!(marker.ends_with('…'), "the label is cut: {got}");
+    for row in got.split("\r\n") {
+        assert!(row.chars().count() <= 46, "{row:?} is wider than 46: {got}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_table_near_the_output_limit_stays_under_it_with_line_breaks() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    // Wide rows: about 1,500 bytes each, so 1,000 rows pass 1 MiB.
+    let mut term = dream.terminal_sized(2000, 40)?;
+    term.expect("❯", WAIT)?;
+    term.output_of(&format!("let s = \"{}\"", "x".repeat(1500)), WAIT)?;
+    let items = vec!["$s"; 1000].join(" ");
+    let got = term.output_of(&format!("[{items}]"), WAIT)?;
+    assert!(plain(&got).contains(" more rows"), "the table is cut");
+    // What the line printed, with its `\r\n` line breaks and the last one.
+    let bytes = got.len() + 2;
+    assert!(bytes <= 1024 * 1024, "{bytes} bytes is past the 1 MiB limit");
+    Ok(())
+}
+
+#[test]
+fn text_with_many_line_breaks_counts_them_toward_the_output_limit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // 8 KiB of `x` and a line break, doubled seven times: 1 MiB, at the
+    // limit. The terminal would get 1.5 MiB, each break as `\r\n`.
+    term.output_of(&format!("let s = \"{}\"", "x\\n".repeat(4096)), WAIT)?;
+    for _ in 0..7 {
+        term.output_of("let s = $s + $s", WAIT)?;
+    }
+    run(&mut term, "$s | str length", "1048576")?;
+    fails(
+        &mut term,
+        "$s",
+        "the output is too big (the limit is 1048576 bytes)",
+    )?;
+    // The session goes on.
+    run(&mut term, "$s | str length", "1048576")?;
     Ok(())
 }

@@ -23,6 +23,8 @@
 //! terminal width, and each cell is charged as work, so drawing a huge value
 //! is cheap.
 
+use std::collections::{HashMap, HashSet};
+
 use unicode_width::UnicodeWidthChar;
 
 use crate::clock;
@@ -90,8 +92,10 @@ impl Column {
 pub fn display(value: &Value, cols: u16, steps: &mut u64) -> Result<String, Error> {
     let text = draw(value, usize::from(cols.max(1)), steps)?;
     // A table stops adding rows before the limit, but a frame alone (on a
-    // terminal thousands of columns wide) can still pass it.
-    if text.len() > MAX_OUTPUT {
+    // terminal thousands of columns wide) can still pass it. The limit is
+    // on the text the terminal gets: each line break as `\r\n`, and a last
+    // one.
+    if text.len() + text.matches('\n').count() + 2 > MAX_OUTPUT {
         return Err(output_too_big());
     }
     Ok(text)
@@ -102,6 +106,30 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
         Value::Nothing => Ok(String::new()),
         Value::List(items) if items.is_empty() => Ok(empty_box("empty list")),
         Value::Record(fields) if fields.is_empty() => Ok(empty_box("empty record")),
+        // Records with different columns: one table of all their columns,
+        // with empty cells, as in Nushell. (Records with the same columns
+        // are already a table.)
+        Value::List(items) if items.iter().all(|i| matches!(i, Value::Record(_))) => {
+            let shown = &items[..items.len().min(MAX_ROWS)];
+            let mut names: Vec<&str> = Vec::new();
+            let mut seen: HashSet<&str> = HashSet::new();
+            let mut rows: Vec<HashMap<&str, &Value>> = Vec::with_capacity(shown.len());
+            for item in shown {
+                let mut row = HashMap::new();
+                if let Value::Record(fields) = item {
+                    for (key, value) in fields {
+                        charge(steps, 1)?;
+                        if seen.insert(key) {
+                            names.push(key);
+                        }
+                        row.insert(key.as_str(), value);
+                    }
+                }
+                rows.push(row);
+            }
+            let cell = |r: usize, c: usize| rows[r].get(names[c]).copied();
+            table(&names, cell, shown.len(), items.len(), avail, steps)
+        }
         Value::List(items) => {
             let shown = items.len().min(MAX_ROWS);
             let mut index = Vec::with_capacity(shown);
@@ -144,28 +172,10 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
             ))
         }
         Value::Table { columns, rows } => {
+            let names: Vec<&str> = columns.iter().map(String::as_str).collect();
             let shown = rows.len().min(MAX_ROWS);
-            // Each column needs at least 4 cells of width (`│ x `), so no
-            // more than this many can ever fit.
-            let considered = columns.len().min(avail / 4 + 1);
-            let mut out = Vec::with_capacity(considered + 1);
-            let index = (0..shown).map(index_cell).collect();
-            out.push(Column::new(
-                Some(plain_cell("#", Role::TableHeader, Align::Right)),
-                index,
-                true,
-                0,
-            ));
-            for (at, name) in columns.iter().take(considered).enumerate() {
-                let header = text_cell(name, avail, Role::TableHeader, Align::Center, steps)?;
-                let mut cells = Vec::with_capacity(shown);
-                for row in rows.iter().take(shown) {
-                    cells.push(value_cell(&row[at], avail, steps)?);
-                }
-                out.push(Column::new(Some(header), cells, false, 4));
-            }
-            let hidden = considered < columns.len();
-            Ok(grid(out, avail, hidden, 2, rows.len(), ("row", "rows")))
+            let cell = |r: usize, c: usize| rows[r].get(c);
+            table(&names, cell, shown, rows.len(), avail, steps)
         }
         other => {
             let text = other.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
@@ -173,6 +183,43 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
             Ok(text)
         }
     }
+}
+
+/// A table with a header row and a `#` column: `shown` rows of the
+/// `count` there are. `cell(row, column)` gives the value of a row in a
+/// column, or `None` if that row has no such column (an empty cell).
+fn table<'v>(
+    columns: &[&str],
+    cell: impl Fn(usize, usize) -> Option<&'v Value>,
+    shown: usize,
+    count: usize,
+    avail: usize,
+    steps: &mut u64,
+) -> Result<String, Error> {
+    // Each column needs at least 4 cells of width (`│ x `), so no more than
+    // this many can ever fit.
+    let considered = columns.len().min(avail / 4 + 1);
+    let mut out = Vec::with_capacity(considered + 1);
+    let index = (0..shown).map(index_cell).collect();
+    out.push(Column::new(
+        Some(plain_cell("#", Role::TableHeader, Align::Right)),
+        index,
+        true,
+        0,
+    ));
+    for (c, name) in columns.iter().take(considered).enumerate() {
+        let header = text_cell(name, avail, Role::TableHeader, Align::Center, steps)?;
+        let mut cells = Vec::with_capacity(shown);
+        for r in 0..shown {
+            cells.push(match cell(r, c) {
+                Some(value) => value_cell(value, avail, steps)?,
+                None => plain_cell("", Role::Null, Align::Left),
+            });
+        }
+        out.push(Column::new(Some(header), cells, false, 4));
+    }
+    let hidden = considered < columns.len();
+    Ok(grid(out, avail, hidden, 2, count, ("row", "rows")))
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {
@@ -434,17 +481,20 @@ fn grid(
     let bottom = border_line(&widths, "╰", "┴", "╯");
     let rows = columns.first().map_or(0, |c| c.cells.len());
     let mut drawn = 0;
+    let mut breaks = out.matches('\n').count();
     for r in 0..rows {
         let mut cells: Vec<&Cell> = columns[..kept].iter().map(|c| &c.cells[r]).collect();
         if more {
             cells.push(&more_cell);
         }
         let line = row_text(cells);
-        if out.len() + line.len() + bottom.len() + NOTE_ROOM > MAX_OUTPUT {
+        // The terminal gets each line break as `\r\n`: count the `\r`s.
+        if out.len() + breaks + line.len() + bottom.len() + 4 + NOTE_ROOM > MAX_OUTPUT {
             break;
         }
         out.push('\n');
         out.push_str(&line);
+        breaks += 1;
         drawn += 1;
     }
     out.push('\n');
