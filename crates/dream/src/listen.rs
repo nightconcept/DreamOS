@@ -7,7 +7,27 @@ use std::time::Duration;
 use socket2::{Domain, Socket, Type};
 use tokio::net::TcpListener;
 
-/// How long to wait for a loopback connect probe.
+// Is something listening on a port that failed the strict bind?
+//
+// The probe connects to the port on both loopback addresses. A successful
+// connect, or a timeout, means "taken" (a full backlog times out). A refusal
+// means "free", and the port may be rebound over TIME_WAIT leftovers.
+//
+// The timeout depends on how fast the OS refuses:
+// - macOS and Linux refuse a loopback connect at once, so 500 ms is plenty.
+// - Windows does not: with no listener, the stack retries the SYN after each
+//   RST and reports a refusal only after about 2 s. A short timeout would
+//   read a free port as taken and a restarted dream would move to port+1.
+//   So Windows waits 3 s. That time is only spent when the strict bind has
+//   already failed with AddrInUse. This is from documented Windows behavior
+//   and is not yet confirmed on Windows CI.
+// - Windows: dream's own listener (after the plain fallback bind) has no
+//   `SO_EXCLUSIVEADDRUSE`. Another process could share the port only if it
+//   set `SO_REUSEADDR`, and any socket in LISTEN completes the probe
+//   handshake, so a live listener is found first. Accepted for a dev tool.
+#[cfg(windows)]
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+#[cfg(not(windows))]
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The sockets Dream listens on, and the port they share.

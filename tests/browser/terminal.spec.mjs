@@ -167,7 +167,13 @@ test("every color in the vendored xterm.css is overridden with a token in style.
   const vendor = read("vendor/xterm/xterm.css");
   const ours = read("style.css");
   const norm = (selector) => selector.replace(/\s+/g, " ").trim();
-  const ourSelectors = [...ours.matchAll(/([^{}]+)\{/g)].map((m) => norm(m[1]));
+  // Selector -> the property names our rules set under it.
+  const ourProps = new Map();
+  for (const [, selector, body] of ours.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const props = ourProps.get(norm(selector)) ?? new Set();
+    for (const decl of body.split(";")) if (decl.includes(":")) props.add(decl.split(":")[0].trim());
+    ourProps.set(norm(selector), props);
+  }
   const missing = [];
   for (const [, selector, body] of vendor.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     // A color literal: hex or rgb(), except a fully transparent one.
@@ -178,7 +184,7 @@ test("every color in the vendored xterm.css is overridden with a token in style.
       if (fallback) {
         // A custom property with a hard-coded fallback: we must set the property.
         if (!new RegExp(`${fallback[1]}\\s*:`).test(ours)) missing.push(`${norm(selector)}: ${fallback[1]}`);
-      } else if (!ourSelectors.includes(norm(selector))) {
+      } else if (!ourProps.get(norm(selector))?.has(line.split(":")[0].trim())) {
         missing.push(`${norm(selector)}: ${line.trim()}`);
       }
     }

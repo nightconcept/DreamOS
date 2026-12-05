@@ -65,7 +65,14 @@ target/              every build and test output (gitignored)
   - `dream up [--port <n>] [--no-open] [--ready-json] [--dev]` serves on
     `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
     either address is in use, or a wildcard address holds the port, it uses
-    the next free port. If the host has no IPv6 loopback, it serves IPv4 only.
+    the next free port. A port held only by TIME_WAIT leftovers from an earlier
+    run is not in use: a restarted `dream up` keeps its port. To tell the two
+    apart, dream binds strictly first, and if that fails it probes the port by
+    connecting on both loopbacks. A connect that succeeds or times out means
+    a listener (taken). A refusal means free, and dream binds again with
+    `SO_REUSEADDR` (Unix) or a plain bind (Windows). The probe waits 500 ms on
+    macOS and Linux and 3 s on Windows, where a refused loopback connect takes
+    about 2 s. If the host has no IPv6 loopback, it serves IPv4 only.
     `--port 0` lets the OS pick a port. It prints a vite-style banner
     (`DREAM v0.1.0  ready in <n> ms`, `➜  Local:   http://localhost:<port>/`,
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
