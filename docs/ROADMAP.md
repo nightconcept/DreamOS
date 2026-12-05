@@ -195,7 +195,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - An e2e test for each command covers its normal use and one error case.
 
 ### F2-07 · Greeting: no first-boot line
-- status: todo
+- status: implementing
 - deps: F2-01
 - model: sonnet
 - done when:
