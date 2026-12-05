@@ -184,6 +184,11 @@ impl Error {
         self
     }
 
+    /// The name, like `drsh::app::interrupted`.
+    pub fn name(&self) -> &'static str {
+        self.0.name
+    }
+
     /// The message, after `×`.
     pub fn message(&self) -> &str {
         &self.0.message

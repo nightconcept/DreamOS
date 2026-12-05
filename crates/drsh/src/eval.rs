@@ -88,6 +88,9 @@ pub struct Ctx<'a> {
     pub version: &'a str,
     pub stamp: Option<&'a str>,
     pub host: &'a mut dyn Host,
+    /// Ctrl-C came while the line ran (in the same message as its Enter,
+    /// as from a paste): its app calls stop as if Ctrl-C was pressed.
+    pub interrupted: bool,
 }
 
 /// Run one line. The session state is only read: a line that fails, or
@@ -131,6 +134,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         stamp: ctx.stamp,
         host: ctx.host,
         app_time: std::time::Duration::ZERO,
+        interrupted: ctx.interrupted,
     };
     let (value, bind) = match parsed {
         Line::Empty => (Value::Nothing, None),
@@ -212,6 +216,8 @@ pub(crate) struct Eval<'v> {
     /// The time the line's app calls ran, as the host clock measured it
     /// (see `app.rs`).
     pub(crate) app_time: std::time::Duration,
+    /// Ctrl-C came while the line ran (see [`Ctx::interrupted`]).
+    pub(crate) interrupted: bool,
 }
 
 impl Eval<'_> {

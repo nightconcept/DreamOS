@@ -307,7 +307,15 @@ pub struct State {
     /// The version, like `0.1.0`, and the dev build's stamp, from the start.
     version: String,
     stamp: Option<String>,
+    /// Keys typed while a line waits (`sleep`): they run when it ends, as
+    /// keys typed during an app call do. A Ctrl-C that stops the line drops
+    /// them, as a terminal drops its type-ahead on Ctrl-C.
+    typed: Vec<Key>,
 }
+
+/// The most keys kept while a line waits ([`State::typed`]): as many as
+/// the longest line has bytes. Keys past it are dropped.
+const MAX_TYPED: usize = eval::MAX_INPUT;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Outcome {
@@ -465,11 +473,36 @@ impl State {
     }
 
     fn keys(&mut self, text: &str, host: &mut dyn Host, out: &mut Out) {
-        for key in keys::parse(text) {
+        self.feed(keys::parse(text), host, out);
+    }
+
+    /// Edit with `keys`, in order. While a line waits, Ctrl-C stops it and
+    /// drops the keys typed before it; other keys wait in
+    /// [`State::typed`].
+    fn feed(&mut self, keys: Vec<Key>, host: &mut dyn Host, out: &mut Out) {
+        let mut i = 0;
+        while i < keys.len() {
+            let key = keys[i];
+            i += 1;
             if self.running.is_some() {
-                // A running line takes only Ctrl-C. Other keys are dropped.
                 if key == Key::CtrlC {
+                    self.typed.clear();
                     self.interrupt(host, out);
+                } else if self.typed.len() < MAX_TYPED {
+                    self.typed.push(key);
+                }
+                continue;
+            }
+            if key == Key::Enter {
+                // A Ctrl-C after this Enter in the same message (a paste)
+                // came while the line ran: it stops the line's app calls.
+                // When it did, it is used up, with the keys before it, as
+                // when the user presses Ctrl-C during an app call.
+                let ctrl_c = keys[i..].iter().position(|k| *k == Key::CtrlC);
+                if self.enter(host, out, ctrl_c.is_some())
+                    && let Some(at) = ctrl_c
+                {
+                    i += at + 1;
                 }
                 continue;
             }
@@ -517,7 +550,9 @@ impl State {
                 out.text
                     .push_str(&self.editor.flush_full(self.symbol(), cols));
             }
-            Key::Enter => self.enter(host, out),
+            Key::Enter => {
+                self.enter(host, out, false);
+            }
         }
     }
 
@@ -529,7 +564,10 @@ impl State {
     /// runs. When it ends, `restore_symbol` repaints that one cell in the
     /// status color. This works because a waiting line writes no output, so
     /// its prompt row is still a fixed number of rows above the cursor.
-    fn enter(&mut self, host: &mut dyn Host, out: &mut Out) {
+    ///
+    /// `interrupted`: Ctrl-C came while it ran (see [`eval::Ctx`]). `true`
+    /// if that stopped one of its app calls.
+    fn enter(&mut self, host: &mut dyn Host, out: &mut Out, interrupted: bool) -> bool {
         let cols = host.term_size().cols;
         let line = self.editor.text();
         self.editor.end();
@@ -546,8 +584,11 @@ impl State {
                 version: &self.version,
                 stamp: self.stamp.as_deref(),
                 host,
+                interrupted,
             },
         );
+        let stopped =
+            interrupted && matches!(&outcome, Err(e) if e.name() == app::INTERRUPTED_NAME);
         // The line's filesystem changes: kept, undone, or (while the line
         // waits) set aside until it ends.
         host.fs_end(match &outcome {
@@ -593,6 +634,7 @@ impl State {
                 self.finish(true, started, host, out, true);
             }
         }
+        stopped
     }
 
     /// A line ran to its end: print its output, and keep its binding and
@@ -641,11 +683,21 @@ impl State {
                 out.text
                     .push_str(&commands::resume_error(e).render("", cols));
                 self.finish(true, running.started, host, out, true);
+                self.replay_typed(host, out);
                 return;
             }
             Self::restore_symbol(&running, false, out);
             let cleared = self.complete(running.done, out);
             self.finish(false, running.started, host, out, !cleared);
+            self.replay_typed(host, out);
+        }
+    }
+
+    /// Run the keys typed while the line waited, now that it has ended.
+    fn replay_typed(&mut self, host: &mut dyn Host, out: &mut Out) {
+        let typed = std::mem::take(&mut self.typed);
+        if !typed.is_empty() {
+            self.feed(typed, host, out);
         }
     }
 
