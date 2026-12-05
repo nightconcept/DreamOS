@@ -62,7 +62,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests cover the banner fields, the port fallback, `DREAM_HOME` creation, and clean shutdown.
 
 ### F1-04 · Web terminal page
-- status: reviewing
+- status: done
 - deps: F1-03
 - model: opus
 - done when:
@@ -76,7 +76,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
 ### F1-05 · Theme in code
-- status: todo
+- status: implementing
 - deps: F1-04
 - model: sonnet
 - done when:
@@ -100,7 +100,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The image size is reported in the job summary. The target is under 30 MB.
 
 ### F1-07 · Terminal feel and accessibility basics
-- status: todo
+- status: implementing
 - deps: F1-04
 - model: sonnet
 - done when:
