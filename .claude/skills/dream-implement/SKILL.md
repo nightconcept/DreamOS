@@ -29,6 +29,12 @@ Repeat this for each behavior. Do not write all the tests first.
 2. **GREEN:** write the smallest code that passes. Run it again.
 3. **REFACTOR:** clean up while it stays green. Leave the test alone.
 
+To see the feature work in the real app, as the reviewer will, use the
+`verify-dream` skill (`.claude/skills/verify-dream/SKILL.md`): `just verify
+up`, `run "<line>"`, `shot`, `down`. If the item adds or changes a
+user-facing feature, update its file in `.claude/skills/verify-dream/features/`
+(a new builtin family gets a new file).
+
 A green test is locked. Never loosen an assertion, add `#[ignore]`, or delete
 a test to get code to pass. See [tests.md](tests.md) and
 [mocking.md](mocking.md). Mock only at real system edges.

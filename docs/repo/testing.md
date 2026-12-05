@@ -101,6 +101,28 @@ dream.exec(&["cat", "/data/config.toml"])?;
 let dream = dream.restart()?;           // new container, same volume
 ```
 
+## Driving Dream by hand: verify-dream
+
+To launch Dream, drive it like a user and keep the evidence, use the
+`verify-dream` skill (`.claude/skills/verify-dream/SKILL.md`). Its helper is
+`just verify <command>` (Node, standard library only):
+
+```sh
+just verify up --name F3-04-r1     # temp DREAM_HOME, --port 0, --no-open
+just verify doctor                 # healthy (process, HTTP) and ready (a prompt)
+just verify run "mkdir notes" "ls" --expect notes   # output and status of each line
+just verify shot --type "ls\n" --wait-for notes      # a screenshot of the page
+just verify restart --kill         # same DREAM_HOME, to check persistence
+just verify down                   # stop, remove DREAM_HOME, check nothing is left
+```
+
+Transcripts and screenshots go to `target/verify/<name>/` and stay after
+`down`. The feature map, `.claude/skills/verify-dream/features/`, says for
+each user-facing feature how to drive it and what output proves it works.
+`tests/browser/verify-dream.spec.mjs` runs every command of the helper, so
+it cannot rot, and checks that each builtin family in `help` has a feature
+file.
+
 ## Seeing the page
 
 To see the page, use the `dream-screenshot` skill (`.claude/skills/dream-screenshot/`).

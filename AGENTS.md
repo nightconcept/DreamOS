@@ -58,4 +58,5 @@ few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
 - `dream-implement`: build one ROADMAP item test-first.
 - `dream-review`: completeness-first review of one item, including the UX.
 - `dream-screenshot`: screenshot the web UI (`just screenshot <url>`) to see it.
+- `verify-dream`: launch Dream, drive it, keep evidence (`just verify up|run|shot|down`); has a feature map.
 - Agents in `.claude/agents/`: implementer, reviewer and fixer.

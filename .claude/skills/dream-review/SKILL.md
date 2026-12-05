@@ -37,8 +37,10 @@ unrelated.
 ## 3. Prove every "done when" bullet
 
 For each bullet, find the code **and** an e2e test that proves it. Run that
-test, or run the binary yourself (`target/debug/dream up --no-open`). A bullet
-that you cannot prove is not done.
+test, or drive the binary yourself with the `verify-dream` skill
+(`.claude/skills/verify-dream/SKILL.md`: `just verify up`, `run`, `shot`,
+`down`). Its feature map (`features/`) says how to reach each feature and
+what output proves it works. A bullet that you cannot prove is not done.
 
 For each bullet, check:
 
@@ -115,8 +117,11 @@ A P0 or P1 finding counts only when you ran something that shows it: a
 failing test, a repro script, a `dream` session transcript, or command
 output. Put the exact command and the output it printed in the finding,
 next to the output the contract requires. A concern you did not run is a
-note, not a finding, and it never blocks. When `verify-dream` exists, use it
-to launch and drive Dream, so others can rerun your evidence.
+note, not a finding, and it never blocks. Use the `verify-dream` skill to
+launch and drive Dream (`just verify up --name <id>-r<N>`, then `run`,
+`shot`, `restart`, `down`), so others can rerun your evidence. Paste the
+command and its output from `transcript.txt`, and give the evidence folder
+`target/verify/<id>-r<N>/`. Always run `just verify down` before you finish.
 
 ## Panel rounds
 
