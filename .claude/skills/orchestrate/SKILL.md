@@ -33,9 +33,15 @@ All state lives in files, so a compacted or new session can carry on.
    or more days old, create a new one and delete the old one.
 2. **Collect** finished agents (task notifications, ListAgents). Apply the
    transitions below.
-3. **Fill slots.** Keep up to 2 items in flight. Start an implementer for the
+3. **Detect stalls.** An agent counts as stalled when it still shows as
+   running, but in the last 60 minutes its worktree has no new commit, no
+   changed file, and no running process of its own (cargo, `dream`,
+   Playwright). Stop a stalled agent, record it in `.claude/loop/runs.md`, and
+   retry once with the same inputs. Tell the retry to commit in small steps.
+   A second stall escalates.
+4. **Fill slots.** Keep up to 2 items in flight. Start an implementer for the
    first `todo` item whose deps are all `done`.
-4. **Feature done?** When every item under a `## F<n>` heading is `done`:
+5. **Feature done?** When every item under a `## F<n>` heading is `done`:
    1. Push the dev branch.
    2. Run `just test`, so that fresh screenshots exist in
       `target/browser/screenshots/`.
@@ -44,18 +50,18 @@ All state lives in files, so a compacted or new session can carry on.
    4. PushNotification to Danny: the feature name, what changed, and the
       screens page link.
    5. Continue with the next feature.
-5. **Need Danny?** If nothing is in flight and nothing is ready, the loop is
+6. **Need Danny?** If nothing is in flight and nothing is ready, the loop is
    waiting on Danny. Reasons: open escalations, `blocked` items, or an empty
    queue. Send one PushNotification that lists the reasons. Then stay quiet
    on later ticks until something changes.
-6. **Clean old builds.** Once a day (record the date in `.claude/loop/cron.md`
+7. **Clean old builds.** Once a day (record the date in `.claude/loop/cron.md`
    as `cleaned:`), or whenever `target/` in the main checkout is over 3 GB,
    run `just clean-old` in the main checkout. It keeps the current `dream`
    binaries and the latest screenshots, prunes Docker images unused for a day,
    and trims colima's VM disk. Also run it after every `just docker` item merges.
    Also delete the worktree and `target/` of any item that is `done`, and run
    `git worktree prune`.
-7. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
+8. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
    `.claude/loop/`, new reviews): `chore(loop): <short summary>`.
 
 ## Transitions
