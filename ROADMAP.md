@@ -28,7 +28,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 ## F1 · Walking skeleton
 
 ### F1-01 · Workspace and dream binary
-- status: reviewing
+- status: done
 - deps: none
 - model: sonnet
 - done when:
@@ -38,7 +38,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - `just build`, `just check` and `just test` pass. CI is green on Linux and Windows.
 
 ### F1-02 · e2e harness
-- status: todo
+- status: implementing
 - deps: F1-01
 - model: opus
 - done when:
