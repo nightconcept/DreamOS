@@ -7,14 +7,14 @@
 Dream is a computer inside your computer: a small, functional operating system that runs as one binary and opens
 in your browser.
 
-You run `dream`, and a terminal opens on localhost. It holds drsh, a shell that reads like Nushell and runs TypeScript, its
-own filesystem, and tools that you (or an AI agent) write inside Dream itself. Everything you do is saved, so Dream picks up where
+You run `dream`, and a terminal opens on localhost. It holds drsh, a Nushell-style shell with Rust builtins, its
+own filesystem, and TypeScript apps that you (or an AI agent) write inside Dream itself. Everything you do is saved, so Dream picks up where
 you left off. Apollo is the first distribution, the creator's own build of the environment.
 
 ## Status
 
-Early. v0.1.0, the MVP, is in progress on `dev/0.1.0`: the web terminal, drsh and its TypeScript coreutils,
-persistence, an interface for agents, and userland tools built inside Dream. AI agents build Dream from [docs/ROADMAP.md](docs/ROADMAP.md).
+Early. v0.1.0, the MVP, is in progress on `dev/0.1.0`: the web terminal, drsh and its Rust builtins,
+persistence, an interface for agents, and userland TypeScript apps built inside Dream. AI agents build Dream from [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Why
 
@@ -46,8 +46,8 @@ Dream keeps its data in `~/.config/dream/` (`%APPDATA%\dream\` on Windows). Set 
 - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1): the terminal font, in `web/fonts`.
 - [Nerd Fonts](https://www.nerdfonts.com) Symbols Nerd Font Mono (MIT): icon glyphs, in `web/fonts`.
 - [Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme) by enkia (MIT), via the [tinted-theming](https://github.com/tinted-theming/schemes) schemes by Michaël Ball (MIT): the default colors, in `web/theme`.
-- [QuickJS](https://bellard.org/quickjs/) (MIT): runs drsh and its TypeScript.
-- [oxc](https://oxc.rs) (MIT): strips TypeScript types.
+- [QuickJS](https://bellard.org/quickjs/) (MIT): runs the TypeScript apps.
+- [oxc](https://oxc.rs) (MIT): strips TypeScript types from apps.
 - PICO-8, Elm, Erlang, Smalltalk and microkernels: the ideas behind Dream.
 
 ## License

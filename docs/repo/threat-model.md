@@ -8,9 +8,12 @@ model after the MVP.
 
 - One user runs `dream` on their own machine. The page and the agent port
   listen on localhost by default.
-- The user, and agents the user connects, type lines and write tools. That
+- The user, and agents the user connects, type lines and write apps. That
   code is untrusted: it can be wrong or hostile. It still comes from the
   user's own session, not from strangers on the network.
+- drsh parses and runs shell lines natively in Rust, with limits on nesting
+  and input size. App code (TypeScript in `/apps`) runs in the QuickJS
+  sandbox, which is the boundary for untrusted code.
 - `--host` with a non-loopback address is outside this model. The docs say
   that it exposes an unauthenticated terminal.
 
@@ -18,8 +21,8 @@ model after the MVP.
 
 | Level | Means | Examples |
 |---|---|---|
-| **P0, blocks** | Untrusted code gets more authority than a line has, or the user's data is corrupted or lost | Reaching host I/O, the host filesystem or the network; calling `sys` from line code; patching the sealed stdlib; corrupting saved values; losing saved state or variables; a crash that loses data |
-| **P1, blocks** | Wrong results, or a break in determinism | A command gives a wrong value; a value does not survive a round trip; line code reads the real clock or randomness; a spec bullet is not met; a session must reconnect to recover |
+| **P0, blocks** | Untrusted code gets more authority than a line has, or the user's data is corrupted or lost | Reaching host I/O, the host filesystem or the network; calling `sys` from app code; changing a sealed builtin; an app changing its caller's values; corrupting saved values; losing saved state or variables; a crash that loses data |
+| **P1, blocks** | Wrong results, or a break in determinism | A command gives a wrong value; a value does not survive a round trip; app code reads the real clock or randomness; a spec bullet is not met; a session must reconnect to recover |
 | **P2, does not block** | Denial of service from the user's own input or resources, and polish | A crafted line or many sessions slow or stop the server, if no data is lost; resource caps; host time zone leaks; cosmetic gaps |
 
 Rules:
@@ -38,8 +41,8 @@ Rules:
 |---|---|
 | F2-02 r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) |
 | F2-02 r2 | Local-time `Date` methods use the host time zone |
-| F2-02 r1 | A deterministic time budget: the line time limit uses a real clock inside drsh |
-| F2-02 r1 | Block `eval` and `Function` when tools get the PRD §5 safety profile |
+| F2-02 r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
+| F2-02 r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile |
 | F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
 | F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
 | F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |

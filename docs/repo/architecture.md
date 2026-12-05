@@ -12,40 +12,43 @@ browser (web/: xterm.js)        agent (Claude Code, ...)
 dream (binary): CLI, banner, server, RPC, SQLite store, Host impl   ← only I/O crate
    │  Input ─▶ update(state, input) ─▶ (state, effects)
    ▼
-drsh (lib): line editor, rewrite to TS, QuickJS + drsh-stdlib.ts, renderer   ← no host I/O
-   │  sys.* primitives (Host trait)
-   ▼
-Dream's own filesystem, processes and clock, provided by the dream crate
+drsh (lib): line editor, parser, evaluator, Rust builtins, renderer   ← no host I/O
+   │  sys.* primitives (Host trait)    │  app call: copies of args + input in, a Value out
+   ▼                                   ▼
+Dream's own filesystem, processes  QuickJS sandbox (Engine trait), only for the
+and clock, from the dream crate    TypeScript apps in /apps/<name>/main.ts
 ```
 
 - **Humans and agents use the same path.** Terminal keystrokes and RPC calls
   both become shell inputs, in the same actor and the same journal.
-- **drsh reads like Nushell and runs TypeScript.** Every command is a
-  TypeScript function in `drsh-stdlib.ts`, and the command syntax is rewritten
-  into calls to those functions. Commands pass `Value`s (records, lists,
-  tables). See [drsh.md](drsh.md).
-- **Userland tools** are `/apps/<name>/main.ts`. drsh loads them like stdlib
-  commands. Each one is a pure function (args + input -> value) in a fresh
-  QuickJS context with no ambient I/O. Effects such as writing a file happen through shell commands (`save`).
-  Agents build tools inside Dream through MCP. This is how Dream dogfoods
-  itself.
-- **The coreutils are sealed.** `drsh-stdlib.ts` ships in the binary, is
-  read-only at `/sys/drsh/`, and cannot be edited, extended or shadowed. New
-  behavior comes from new tools with new names (`exa`, not a changed `ls`).
-- **Apps** (`app({ init, update, view })`, PRD §5) keep state that persists.
+- **drsh is a native pipeline language.** drsh parses and evaluates each
+  line in Rust. The coreutils are Rust builtins that pass `Value`s (records,
+  lists, tables). Session variables are `Value`s in Rust. No shell line
+  touches the JS engine. See [drsh.md](drsh.md).
+- **Userland apps** are TypeScript in `/apps/<name>/main.ts`. drsh runs an
+  app when a pipeline calls it: on QuickJS, in a fresh sandboxed context for
+  each call, with limits and no ambient I/O. QuickJS is used only for apps.
+  An app gets copies of its args and input and returns a value. Effects such
+  as writing a file happen through builtins (`save`). Agents build apps inside
+  Dream through MCP. This is how Dream dogfoods itself.
+- **The builtins are sealed.** They are compiled into the binary, so nobody
+  can edit, extend or shadow them, and no app may take a builtin's name. New
+  behavior comes from new apps with new names (`ls | exa`, not a changed
+  `ls`).
+- **Stateful apps** (`app({ init, update, view })`, PRD §5) keep state that persists.
   `view` returns a surface tree (`surface/1`, PRD §12). The browser renderer
   draws it in a pane beside the terminal, and UI events come back as
   messages. Apps never send HTML or JS.
 
 Each transition commits to SQLite before its output is sent. This mirrors the
-PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
-`drsh`, behind the same `update` seam.
+PRD actor model in a small form. Later, the kernel runs the shell as a PRD §5
+actor, behind the same `update` seam.
 
 ## Repo layout
 
 ```text
 crates/dream/        binary
-crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
+crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app runtime
 web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
@@ -158,8 +161,8 @@ target/              every build and test output (gitignored)
   - The greeting and the two-line prompt from [drsh.md](drsh.md), flush
     left. The session starts in `/home`. drsh sets the terminal title to
     `dream — <folder>` (OSC 2).
-  - **The interim evaluator** (`eval.rs`) runs a line until the TypeScript
-    runtime and the stdlib (F2-02, F2-03) replace it. An empty line succeeds.
+  - **The interim evaluator** (`eval.rs`) runs a line until the native
+    pipeline evaluator (F2-02) replaces it. An empty line succeeds.
     `echo <text>` prints the text. `sleep <n><unit>` (`ms`, `s`, `sec`,
     `min`) waits through a host timer. Any other line fails with
     `Error: unknown command `<name>``.
@@ -219,8 +222,8 @@ compatibility), but the names are familiar:
 | Path | Holds |
 |---|---|
 | `/home` | Your files. The shell starts here. |
-| `/apps` | Userland tools, one folder each, on the command path |
-| `/sys` | Live read-only views: procs, history, info, `drsh/` (stdlib source), `apps.d.ts` |
+| `/apps` | Userland TypeScript apps, one folder each, on the command path |
+| `/sys` | Live read-only views: procs, history, info, `apps.d.ts` |
 | `/config` | Shell and system config |
 | `/tmp` | Scratch space, empty at each boot |
 

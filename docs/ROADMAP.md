@@ -147,8 +147,9 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 
 ## F2 · drsh, the Dream shell
 
-drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
-TypeScript function in `drsh-stdlib.ts`. The full design is in
+drsh is a Nushell-style pipeline language, parsed and evaluated natively in
+Rust. The coreutils are sealed Rust builtins. TypeScript is only for userland
+apps, which run on QuickJS when a pipeline calls them. The full design is in
 [docs/repo/drsh.md](repo/drsh.md). Every item below must match it.
 
 ### F2-01 · drsh crate, line editor and session
@@ -164,56 +165,56 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - Browser screenshots `target/browser/screenshots/shell-start-dark.png` and `shell-start-light.png` show a new session with the greeting, a successful line, a failed line and the prompt.
   - Build info follows "Build info" in `docs/repo/drsh.md`. The greeting, the `dream up` banner and `dream --version` all show the same string: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build, or `0.1.0` for a build from a release tag. e2e tests cover each place. The `dream --version` test changes because Danny changed the spec.
 
-### F2-02 · TypeScript runtime and stdlib injection
-- status: fixing
+### F2-02 · Pipeline language: parser and evaluator
+- status: todo
 - deps: F2-01
 - model: opus
 - done when:
-  - drsh embeds QuickJS (rquickjs) and strips TypeScript types with oxc. Each line runs in a fresh context that has the stdlib preloaded and only `sys` as host access, with time and memory limits.
-  - `crates/drsh/stdlib/*.ts` is built into the binary and preloaded in every context. Each command's doc comment is its help text.
-  - TypeScript lines work (`const x = 1 + 2`, then `x`). Session variables persist as `Value`s between lines.
-  - A `Value` type (nothing, bool, int, float, string, filesize, duration, datetime, list, record, table) crosses the Rust and JS boundary losslessly.
-  - A runaway loop is stopped with a clear error, and the session keeps working.
-  - The JS engine sits behind an `Engine` trait, with QuickJS as the native implementation, so the browser build (F7) can supply its own. drsh's own code has no dependency that blocks `wasm32` (only the QuickJS implementation may).
-  - The stdlib is sealed, as `docs/repo/drsh.md` describes: the prelude exports are frozen, and a declaration that takes a stdlib name (`const ls = 1`) fails with an error that suggests another name.
-  - e2e tests cover a TypeScript line, persistence of variables, the loop limit, calling a stdlib function from TypeScript, and attempts to shadow or patch a stdlib command.
+  - drsh parses and evaluates each line natively in Rust, in `crates/drsh`, with the grammar in "The pipeline language" in `docs/repo/drsh.md`: commands with positional args and `--flags`, pipelines `|`, literals (strings, ints, floats, bools, `null`), unit literals (`1kb`, `5sec`), lists, records, subexpressions `( … )`, and `each { |it| … }` blocks.
+  - `let x = <pipeline>` stores a session variable, and `$x` reads it. Column paths work (`$x.name.0`). Session variables are `Value`s kept in Rust, and they persist between lines. A line that fails changes no variable.
+  - `where` takes row conditions with comparison, boolean and arithmetic operators. A bare identifier is a column of the current row, and a variable is always `$name`.
+  - The parser has explicit limits on nesting depth and input size. A line past a limit fails with a clean one-line error, and the session keeps working.
+  - This evaluator replaces the interim evaluator (`eval.rs`). `echo` and `sleep` keep working.
+  - e2e tests cover each grammar form, `let` and `$x` across lines, column paths, row conditions, `each` blocks and unit literals. Hostile tests send deep nesting of every bracket kind and huge inputs: a crafted line never crashes the process, and another session still answers.
 
-### F2-03 · Command syntax and the rewrite
+### F2-03 · Rendering and errors
 - status: todo
 - deps: F2-02
 - model: opus
 - done when:
-  - The command syntax (`cmd arg --flag v | cmd2`) is rewritten into TypeScript calls, as `docs/repo/drsh.md` describes. Kebab-case names map to camelCase functions (`sort-by` becomes `sortBy`).
-  - In predicates, a free identifier becomes a row column (`where size > 1kb` becomes `it => it.size > 1024`). Unit literals work.
-  - Command syntax and TypeScript mix in one pipeline (`big | select name`).
-  - Tab completes commands, flags and paths.
-  - e2e tests cover the rewrite for pipelines, flags, predicates, units and mixing. Each test checks the result value, not the generated code.
+  - Tables render in Nushell's style: rounded borders, a `#` index column, colors for each type, fitted to the terminal width, with `…` truncation. Every color comes from `drsh::theme::Role` (an ANSI palette index from the role table in `docs/repo/design.md`), never a hex value, so output follows the theme. Records and lists render as `docs/repo/drsh.md` describes.
+  - Errors render in Nushell's style: the name, the source line, and a `╰──` marker. The span comes straight from the parser.
+  - e2e tests cover rendering at 80 and 120 columns, a parse error, a runtime error, and an unknown command.
 
-### F2-04 · Rendering and errors
+### F2-04 · Builtins: files and system
 - status: todo
 - deps: F2-03
 - model: opus
 - done when:
-  - Tables render in Nushell's style: rounded borders, a `#` index column, colors for each type, fitted to the terminal width, with `…` truncation. Every color is an ANSI palette index from the role table in `docs/repo/design.md`, never a hex value, so output follows the theme. Records and lists render as `docs/repo/drsh.md` describes.
-  - Errors render in Nushell's style: the name, the source line, and a `╰──` marker. TypeScript errors map back through the rewrite to the span the user typed.
-  - e2e tests cover rendering at 80 and 120 columns, a parse error, a TypeScript runtime error, and an unknown command.
+  - The Files and System rows of the builtins table in `docs/repo/drsh.md` are implemented as Rust builtins, each returning structured values. `help <cmd>` shows each builtin's help text, which lives in Rust.
+  - An e2e test for each command covers its normal use and one error case.
 
-### F2-05 · Coreutils: files and system
+### F2-05 · Builtins: filters, text, formats and math
 - status: todo
 - deps: F2-04
 - model: opus
 - done when:
-  - The Files and System rows of the coreutils table in `docs/repo/drsh.md` are implemented as stdlib TypeScript, each returning structured values. Help text comes from the doc comments.
-  - An e2e test for each command covers its normal use and one error case.
+  - The Filters, Text, Formats and Math rows of the builtins table in `docs/repo/drsh.md` are implemented as Rust builtins.
+  - These pipelines work in e2e tests: `ls | where type == dir | sort-by name`, `open data.json | get items | length`, `cat notes.txt | lines | grep todo`, `ls | group-by type | columns`, and `ls | get size | math sum`.
+  - An e2e test for each command covers its normal use.
 
-### F2-06 · Coreutils: filters, text, formats and math
+### F2-06 · App runtime: TypeScript apps on QuickJS
 - status: todo
 - deps: F2-05
 - model: opus
+- note: Reuses the QuickJS sandbox work on branch item/F2-02 (reviews F2-02-r1.md and F2-02-r2.md list the hardening it must keep); the per-line TypeScript evaluation on that branch is removed.
 - done when:
-  - The Filters, Text, Formats and Math rows of the coreutils table in `docs/repo/drsh.md` are implemented as stdlib TypeScript.
-  - These pipelines work in e2e tests: `ls | where type == dir | sort-by name`, `open data.json | get items | length`, `cat notes.txt | lines | grep todo`, `ls | group-by type | columns`, and `ls | get size | math sum`.
-  - An e2e test for each command covers its normal use.
+  - An app is `main.ts` that exports `default command({ name, description, params, run(args, input) })`, as "Apps" in `docs/repo/drsh.md` describes. Until F3, the app directory is the interim host folder `DREAM_HOME/computers/default/apps/<name>/main.ts`. F5 moves it into the logical `/apps`.
+  - An app works in a pipeline like a builtin: `ls | where size > 1kb | wordcount`.
+  - drsh runs an app only when a pipeline calls it: on QuickJS through the `Engine` trait, in a fresh sandboxed context for each call, with types stripped by oxc. drsh's own code has no dependency that blocks `wasm32` (only the QuickJS implementation may).
+  - Each call has time and memory limits, a recorded clock, no ambient I/O and a panic guard. It runs on a dedicated thread with a large stack. The app gets copies of its args and pipeline input as `Value`s, and returns a `Value`. Input past a size limit for each call fails with a clear error.
+  - No app may take a builtin's name. Such an app does not load, and the error suggests another name.
+  - e2e tests cover an app in a pipeline, args and flags, a copy that the app changes without changing the caller's value, the time and memory limits, the recorded clock, a rejected builtin name, and the hostile cases from those reviews that still apply to apps (deep nesting in app source, runaway loops in several sessions, out-of-memory paths, patched built-ins, host clock paths). Each ends with one error line and a working session.
 
 ## F3 · Filesystem and persistence
 
@@ -224,8 +225,8 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 - done when:
   - A fresh computer boots with this layout, which is Dream's own and not POSIX:
     - `/home`: your files (persisted). The shell starts here.
-    - `/apps`: userland tools, one folder for each tool (`/apps/<name>/`). These are on the command path.
-    - `/sys`: live views that are read-only: `/sys/procs`, `/sys/history`, `/sys/info`, and `/sys/drsh/` (the stdlib source). They are made on demand and never stored.
+    - `/apps`: userland TypeScript apps, one folder for each app (`/apps/<name>/main.ts`). These are on the command path.
+    - `/sys`: live views that are read-only: `/sys/procs`, `/sys/history` and `/sys/info`. They are made on demand and never stored.
     - `/config`: the shell and system config (`/config/shell.toml`).
     - `/tmp`: scratch space, empty at each boot.
   - Writes to `/sys` fail with a clear error.
@@ -289,21 +290,21 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
 
 ## F5 · Userland tools, built inside Dream
 
-A tool is a TypeScript file in `/apps`. drsh loads it like a stdlib command, so
-tools need no separate runtime.
+A tool is a TypeScript app in `/apps`. drsh runs it with the app runtime from
+F2-06, so tools need no separate runtime.
 
 ### F5-01 · Tools in /apps
 - status: todo
 - deps: F4-02
 - model: opus
 - done when:
-  - `/apps/<name>/main.ts` exports `default command({ name, description, params, run(args, input) })`. It loads with the stdlib prelude and runs under the same sandbox and limits as a stdlib command.
-  - A tool works in command syntax and from TypeScript: `ls | my-tool --top 3` and `myTool(ls(), { top: 3 })`.
+  - Apps move from the interim host folder (`DREAM_HOME/computers/default/apps/`) into the logical `/apps`. `/apps/<name>/main.ts` exports `default command({ name, description, params, run(args, input) })` and runs under the F2-06 sandbox and limits.
+  - A tool works in a pipeline, with args and flags: `ls | my-tool --top 3`.
   - An edit to `main.ts` takes effect on the next call, with no restart.
-  - `help <tool>` and `which <tool>` show the description, the params and the source path.
+  - `help <tool>` and `which <tool>` show the description, the params and the source path. `which` tells a builtin from an app.
   - A syntax error points at the line in `main.ts`, in drsh's error style.
-  - A tool that takes a stdlib name (`/apps/ls/`) does not load. `apps` and `help` show why. A tool may call stdlib commands.
-  - e2e tests cover a tool in a pipeline, args and flags, hot reload, an error report, and a rejected `/apps/ls` next to a working `/apps/exa` that calls `ls`.
+  - No app may take a builtin's name. A tool at `/apps/ls/` does not load, and `apps` and `help` show why.
+  - e2e tests cover a tool in a pipeline, args and flags, hot reload, an error report, and a rejected `/apps/ls` while `ls | exa` works with `/apps/exa`.
 
 ### F5-02 · Build tools from inside Dream
 - status: todo
@@ -331,7 +332,7 @@ HTML or JS.
 - done when:
   - `/apps/<name>/main.ts` can export `default app({ name, init(), update(state, msg), view(state) })`. The types follow PRD §5, and they appear in `/sys/apps.d.ts`.
   - The state is a serializable `Value`. drsh validates it after every `update`, and it persists through the journal like everything else. A restart restores it.
-  - Each `update` runs in a fresh QuickJS context, under the sandbox and limits of a stdlib command. A throwing `update` leaves the old state unchanged, shows the error, and the app keeps running.
+  - Each `update` runs in a fresh QuickJS context, under the sandbox and limits of an app call (F2-06). A throwing `update` leaves the old state unchanged, shows the error, and the app keeps running.
   - `run <app>` starts an app. `ps` lists running apps. `kill <app>` stops one, and its state stays.
   - Agents can send messages through RPC (`app.send {app, msg}`) and read state (`app.state {app}`). Both are also MCP tools.
   - An edit to `main.ts` takes effect at the next message, and the state is kept (hot reload, PRD §10 in its simplest form).
@@ -363,16 +364,17 @@ The PRD lists a browser-contained mode (§16). It runs the same page and drsh
 fully in the browser, with no server, and is published on GitHub Pages so
 anyone can try Dream.
 
-### F7-01 · Spike: drsh in WebAssembly
+### F7-01 · Spike: TypeScript apps in the browser
 - status: todo
 - deps: F6-03
 - model: opus
 - done when:
+  - drsh and its builtins compile to WebAssembly natively. Only TypeScript apps need an engine in the browser, and the spike is only about that engine.
   - A decision record, `docs/decisions/0001-browser-runtime.md`, compares at least two options with measurements:
     - QuickJS built for `wasm32-wasip1` and run with a browser WASI shim
-    - a browser-native `Engine` that runs the TypeScript in a sandboxed Web Worker
+    - a browser-native `Engine` that runs the apps in a sandboxed Web Worker
   - For each option it records the size, the cold-start time, the sandbox guarantees (no ambient I/O, limits) and the effort, and it recommends one.
-  - A throwaway proof of concept runs `ls | where size > 1kb` in the browser with the recommended option. It is not merged.
+  - A throwaway proof of concept runs `ls | where size > 1kb | wordcount` in the browser with the recommended option. It is not merged.
   - The verdict is `NEEDS_DANNY`. Danny picks the option before F7-02 starts.
 
 ### F7-02 · Browser build
@@ -380,7 +382,7 @@ anyone can try Dream.
 - deps: F7-01
 - model: opus
 - done when:
-  - `just web-build` produces a static site in `target/web/`: the same `web/` page, plus drsh compiled to WebAssembly with the engine Danny chose.
+  - `just web-build` produces a static site in `target/web/`: the same `web/` page, plus drsh and its builtins compiled to WebAssembly, and the app engine Danny chose.
   - The page detects that no server is present and runs drsh in the browser. The filesystem layout and persistence use IndexedDB or OPFS. Files survive a reload.
   - The Tokyo Night themes, the fonts and the coreutils all behave as they do in the native build. Agent RPC and MCP are left out, and `help` says why.
   - Playwright e2e tests run the static site from a local static server: type commands, reload, and see the data persist, with screenshots in both themes.
@@ -414,6 +416,7 @@ anyone can try Dream.
 ## Later (after the MVP)
 
 - An in-Dream editor, and a Dream-side TypeScript checker
+- Apps that call builtins, and `sys` primitives offered to apps through the sandbox
 - A dev container for running the loop itself (colima)
 - PRD M0: tools in WASM on Wasmtime, actors with state, ports and effects
 - A deterministic simulator, fault injection and replay (PRD §9)

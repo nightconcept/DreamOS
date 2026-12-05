@@ -1,6 +1,6 @@
 # Dream OS — Product Requirements Document
 
-**Revision:** 2 (2026-12-04). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
+**Revision:** 3 (2026-12-05). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
 **First distribution:** Apollo
 **Status:** Implementation specification. The MVP is in progress; see `ROADMAP.md`.
 **Primary deployment:** a native `dream` binary that serves a browser UI on localhost (MVP). Docker follows (§16).
@@ -58,8 +58,8 @@ The supervisor is the smallest practical trusted computing base, not a promise o
 | Microkernel | Rust, compiled to WASM module |
 | Native runtime | Wasmtime |
 | Userspace | Restricted TypeScript, source authoritative |
-| Interpreter | QuickJS. In the MVP it is embedded natively (rquickjs) with a fresh context for each call, and there is no ambient I/O. QuickJS compiled to WASM (quickjs-wasi candidate) replaces it in M0/M1. |
-| Toolchain | oxc type stripping in the MVP. A pinned TypeScript checker and source maps come later. |
+| Interpreter | QuickJS, for userland apps. The shell (drsh) and its builtins are native Rust and do not use it. In the MVP it is embedded natively (rquickjs) with a fresh context for each app call, and there is no ambient I/O. QuickJS compiled to WASM (quickjs-wasi candidate) replaces it in M0/M1. |
+| Toolchain | oxc type stripping for userland apps in the MVP. A pinned TypeScript checker and source maps come later. |
 | State | SQLite, WAL, FULL synchronous on supported native storage |
 | History | Append-only journal, content-addressed source/blob store, checkpoints |
 | API | Typed schemas, RPC, CLI and MCP adapter |
@@ -212,16 +212,18 @@ Guarantees assume a correct trusted supervisor, runtime, storage stack and uncom
 
 Retain familiar vocabulary: files, directories, processes, ports, packages, environment, signals, logs and core dumps.
 
-**drsh** is the shell. It reads like Nushell and runs TypeScript. The command syntax (`ls | where size > 1kb | sort-by name`) is rewritten into calls to TypeScript functions. Lines can also be TypeScript as written, and both can mix in one pipeline. Structured values (records, lists, tables) are the primary pipeline representation. Text appears only when a value is rendered. In predicates, a free identifier means a column of the current row. If a session variable has the same name, the variable wins, as in Nushell.
+**drsh** is the shell. It is a Nushell-style pipeline language, parsed and evaluated natively in Rust. It is a shell grammar to connect commands (`ls | where size > 1kb | sort-by name`), not a general-purpose language: it has no loops, function definitions or modules. So it is the native command syntax, not a custom language (§4). Real programs are TypeScript apps. Structured values (records, lists, tables) are the primary pipeline representation. Text appears only when a value is rendered. In a row condition, a bare identifier means a column of the current row, and a variable is always written `$name`. Session variables are `Value`s kept in Rust.
 
-**The coreutils are a sealed stdlib** (`drsh-stdlib.ts`). They ship in the release, are visible read-only at `/sys/drsh/`, and are frozen at runtime. They cannot be edited, extended or shadowed by users, agents or tools. New behavior comes from new tools with new names (for example `exa`, which may call `ls`). The sealed stdlib is a trusted reference, alongside the toolchain and the renderer.
+**The coreutils are sealed builtins.** They are Rust functions compiled into the release, so they are sealed by construction. `help <cmd>` shows their help text. They cannot be edited, extended or shadowed by users, agents or apps, and no app may take a builtin's name. New behavior comes from new apps with new names (for example `exa`, used as `ls | exa`). The builtins are a trusted reference, alongside the toolchain and the renderer.
+
+**Userland apps are TypeScript.** `/apps/<name>/main.ts` exports a command. drsh runs it on QuickJS when a pipeline calls it, in a fresh sandboxed context for each call, with limits and no ambient I/O. It gets copies of its args and input and returns a value.
 
 **Dream's filesystem layout is its own, not POSIX:**
 - `/home`: user files
 - `/apps`: userland tools and apps, one folder each, on the command path
-- `/sys`: live, read-only views (procs, history, info, stdlib source, generated type definitions)
+- `/sys`: live, read-only views (procs, history, info, generated type definitions)
 - `/config`: configuration
-- `/tmp`: scratch space, cleared at boot Commands may return data, references, charts and surfaces. Native command syntax and TypeScript REPL share kernel operations; no unmediated host shell.
+- `/tmp`: scratch space, cleared at boot Commands may return data, references, charts and surfaces. Native command syntax and TypeScript apps share kernel operations; no unmediated host shell.
 
 Base command families: ls, cat, pwd, cd, mkdir, cp, mv, rm, echo, grep, find, sort, head, tail, ps, kill, ports, connect, inspect, logs, edit, build/check, test, install, reload, diff, snapshot, fork, replay, rollback, export. The MVP command set is listed in `docs/repo/drsh.md`. The rest follow after the MVP. Exact command compatibility is not POSIX. Destructive commands are capability checked and versioned.
 
@@ -368,10 +370,10 @@ Dream succeeds when a human or unfamiliar AI can operate and evolve a running co
 The MVP is UX first. It proves that the system can be used and built by agents before the full architecture lands. Its scope:
 
 1. **Walking skeleton.** `dream` prints a banner like vite's (version, ready time, local URL, data path) and opens the browser to a full-window web terminal. `dream up --dev` serves the web assets from disk with live reload.
-2. **drsh** (§12). It has a Nushell-style syntax over TypeScript on QuickJS, renders tables and errors in Nushell's style, and has the sealed coreutils stdlib.
+2. **drsh** (§12). It is a Nushell-style pipeline language, parsed and evaluated natively in Rust. It renders tables and errors in Nushell's style, and its coreutils are sealed Rust builtins.
 3. **Filesystem and persistence.** It uses the layout in §12. Each line commits atomically to SQLite (WAL, `synchronous=FULL`) before its output is sent. Files, history, session state and app state survive a kill.
 4. **Agent interface** (§13). JSON-RPC at `/rpc` (with a token), `dream run`, and `dream mcp` (stdio MCP). Agents use the same shell actor and journal as humans.
-5. **Userland tools.** `/apps/<name>/main.ts` are pure functions (args and input in, a value out) with no ambient I/O. Agents build them inside Dream through MCP. This is how Dream dogfoods itself.
+5. **Userland apps.** `/apps/<name>/main.ts` are TypeScript commands that run on QuickJS when a pipeline calls them. Each call runs in a fresh sandbox with time and memory limits and no ambient I/O. It is a pure transform: copies of the args and input in, a value out. Agents build them inside Dream through MCP. This is how Dream dogfoods itself.
 6. **Apps and surfaces** (§5, §12). `app({ init, update, view })` actors keep persisted state and hot reload. `view` returns a validated `surface/1` tree (text, button, input, list, table, row, column, panel), which the trusted renderer draws in panes beside the terminal. UI events become recorded messages.
 7. **First demo** (§20, reduced). A scripted agent builds a counter app through MCP, changes it live, and it survives a restart.
 
@@ -388,7 +390,7 @@ The MVP is UX first. It proves that the system can be used and built by agents b
 
 ### Changes in revision 2
 
-- Added drsh: Nushell syntax over TypeScript, with a sealed stdlib (§12).
+- Added drsh, a Nushell-style shell with sealed coreutils (§12).
 - Added Dream's own filesystem layout (§12).
 - The MVP is a native binary with a localhost browser UI. Docker moves to after the MVP (§16).
 - The MVP interpreter is native QuickJS. QuickJS in WASM moves to M0/M1 (§4).
@@ -396,3 +398,10 @@ The MVP is UX first. It proves that the system can be used and built by agents b
 - Added the font stack (§4).
 - Added §23, the MVP scope.
 
+### Changes in revision 3
+
+- drsh is a native pipeline language. drsh parses and evaluates each line in Rust, and no shell line touches the JS engine (§12).
+- The coreutils are Rust builtins, sealed by construction because they are compiled in (§12).
+- Session variables are `Value`s kept in Rust (§12).
+- TypeScript, QuickJS and oxc are for userland apps only. drsh runs an app in a fresh sandbox when a pipeline calls it (§4, §12, §23).
+- `/sys` no longer holds shell source (§12).

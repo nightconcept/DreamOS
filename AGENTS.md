@@ -11,7 +11,7 @@ Danny steers the UX.
 ## Stack
 
 - Rust 1.100.1: the `dream` binary (server, RPC, store) and `drsh` (the shell)
-- drsh: Nushell-style syntax that runs TypeScript on QuickJS, with coreutils in `drsh-stdlib.ts`
+- drsh: a Nushell-style shell with Rust builtins; apps in TypeScript on QuickJS
 - Web: plain HTML and JS, xterm.js, JetBrains Mono with Nerd Font symbols. No bundler.
 - SQLite: journal and state, in `DREAM_HOME` (default `~/.config/dream/`)
 - Tests: Rust e2e harness and Playwright (Node 24). Scripts: Python 3.13.14.
@@ -41,7 +41,7 @@ Danny steers the UX.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
 - [Threat model](docs/repo/threat-model.md): what blocks a review, and the hardening backlog.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
-- [drsh](docs/repo/drsh.md): the shell design, the stdlib and the coreutils list.
+- [drsh](docs/repo/drsh.md): the shell design, the builtins list and the app runtime.
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
 - [Terminal look](docs/repo/terminal-look.md): premium terminal design study and implementation checklist.
 - [Testing](docs/repo/testing.md): e2e harness and browser tests.

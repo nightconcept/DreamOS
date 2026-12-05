@@ -1,65 +1,111 @@
 # drsh: the Dream shell
 
-drsh is Dream's shell. It reads like Nushell and runs TypeScript underneath.
-Every command is a TypeScript function. The command syntax is sugar that drsh
-rewrites into TypeScript calls.
+drsh is Dream's shell. It is a Nushell-style pipeline language. drsh parses and
+evaluates each line natively in Rust, inside `crates/drsh`. The coreutils are
+Rust builtins that pass structured `Value`s. TypeScript is only for userland
+apps, which drsh runs in a sandbox when a pipeline calls them.
 
-## One runtime, two ways to write
+drsh is a shell grammar to connect commands. It is not a general-purpose
+language: it has no loops, function definitions or modules. Real programs are
+TypeScript apps. This is how drsh fits PRD §4 ("no custom language") and §12
+("native command syntax").
+
+## The pipeline language
 
 ```text
-❯ ls | where size > 1kb | sort-by modified | first 5        # command syntax (Nushell-style)
-❯ const big = ls().filter(f => f.size > 1024)               # TypeScript
-❯ big | select name size                                    # mix both
+❯ ls | where size > 1kb | sort-by modified | first 5
+❯ let big = (ls | where size > 1kb)
+❯ $big | select name size
+❯ $big | each { |it| $it.name } | wordcount
 ```
 
-- **Command syntax:** `cmd arg --flag value | cmd2 ...`. drsh rewrites it into
-  TypeScript. The pipeline above becomes
-  `first(sortBy(where(ls(), it => it.size > 1024), "modified"), 5)`.
-- **Predicates and blocks** (`where`, `each`, `sort-by`, `{ ... }`) are
-  TypeScript expressions. A free identifier that is not a known global means a
-  column of the current row (`size` becomes `it.size`), as in Nushell. `it` is
-  always the current row. If a session variable has the same name as a
-  column, the variable wins (accepted trade-off, as in Nushell). Use `it.size`
-  to force the column.
-- **Unit literals:** `1kb`, `3mb`, `5sec` and `2min` become plain numbers with a
-  unit tag.
-- **TypeScript lines:** a line that starts with `const`, `let`, `function`,
-  `type`, `interface`, `import` or `(` runs as TypeScript as written. Session
-  variables persist, but only serializable `Value`s, never closures over host
-  objects.
-- Commands are ordinary functions, so TypeScript can call them too:
-  `ls("/apps").map(a => a.name)`.
+The MVP grammar:
 
-## The stdlib (`drsh-stdlib.ts`)
+- **Commands:** `cmd arg --flag value`. Arguments are positional. Flags start
+  with `--`.
+- **Pipelines:** `cmd1 | cmd2 | cmd3`. Each command gets the value of the
+  command before it as its input.
+- **Literals:** strings (`"text"` or a bare word), ints, floats, bools
+  (`true`, `false`), `null`, and unit literals (`1kb`, `3mb`, `5sec`, `2min`).
+  A unit literal is a filesize or a duration value.
+- **Lists:** `[a, b, c]`.
+- **Records:** `{name: "x", n: 1}`.
+- **Variables:** `let x = <pipeline>` binds a name. `$x` reads it.
+- **Column paths:** `$x.name.0` reads a field, then a list index.
+- **Subexpressions:** `( … )` runs a pipeline and gives its value, for
+  example `let n = (ls | length)`.
+- **Row conditions:** `where` takes a condition with comparison (`==`, `!=`,
+  `<`, `<=`, `>`, `>=`), boolean (`and`, `or`, `not`) and arithmetic (`+`,
+  `-`, `*`, `/`) operators. A bare identifier is a column of the current row
+  (`where size > 1kb`). A variable is always written `$name`. So a column and
+  a variable can never have the same spelling, and no rule picks one over the
+  other.
+- **Blocks:** `each { |it| … }` runs the block once for each row, with the row
+  bound to `$it`.
 
-- The stdlib is TypeScript source, and drsh preloads it into every context.
-  Users never import it.
-- It lives in the repo at `crates/drsh/stdlib/`, one file per command family.
-  It is built into the binary.
-- Inside Dream it is visible read-only at `/sys/drsh/`, so you can inspect it
-  (PRD G1: source first).
-- Each command is `export function name(...)`, with a doc comment that is also
-  its `help` text.
-- Tools in `/apps/<name>/main.ts` load the same way and get the same prelude.
+The parser has explicit limits on nesting depth and on input size. A line that
+goes past a limit fails with a clear error. A crafted line never crashes the
+process.
 
-### The stdlib is sealed
+## Builtins
 
-The coreutils are a fixed reference. Nobody can edit, extend or replace them:
-not users, not agents, and not tools.
+The coreutils are builtins: Rust functions inside `crates/drsh` that take and
+return `Value`s. The list is in [Builtins for the MVP](#builtins-for-the-mvp).
 
-- `/sys/drsh/` is read-only. The source ships in the binary and changes only
-  with a Dream release.
-- The prelude exports are frozen (`Object.freeze`). Code cannot patch or wrap
-  them at runtime.
-- No tool, function or session variable may take a stdlib name. Writing
-  `/apps/ls/` or `const ls = ...` fails with an error that suggests a new name.
-- To get different behavior, build a new tool under a new name, as `exa`
-  replaces `ls`. A new tool may call stdlib commands.
+- Each builtin has help text in Rust. `help <cmd>` shows it.
+- Builtins use the `sys` host primitives (below) for all I/O.
+
+### The builtins are sealed
+
+The builtins are a fixed reference. Nobody can edit, extend or replace them:
+not users, not agents, and not apps.
+
+- They are sealed by construction. They are compiled into the binary and
+  change only with a Dream release.
+- No app may take a builtin's name. An app at `/apps/ls/` does not load, and
+  `apps` and `help` show why, with a suggestion for a new name.
+- To get different behavior, write a new app under a new name, as `exa`
+  replaces `ls`. Pipelines compose the two: `ls | exa`.
+
+## Session variables
+
+`let` stores a session variable in Rust, as a `Value`. Variables persist
+between lines for the session. Nothing about a shell line touches the JS
+engine.
+
+## Apps
+
+An app is TypeScript in `/apps/<name>/main.ts`:
+
+```ts
+export default command({
+  name: "wordcount",
+  description: "Count the words in each line",
+  params: { top: { type: "int", default: 10 } },
+  run(args, input) {
+    // a pure transform: args and input in, a value out
+  },
+});
+```
+
+- An app is a command in a pipeline, like a builtin:
+  `ls | where size > 1kb | wordcount`.
+- drsh runs an app only when a pipeline calls it. It runs on QuickJS through
+  the `Engine` trait, in a fresh sandboxed context for each call. oxc strips
+  the types first.
+- Each call has time and memory limits, a recorded clock, and no ambient I/O.
+  It runs on a dedicated thread with a large stack.
+- The app gets copies of its args and of the pipeline input as `Value`s, and
+  returns a `Value`. It cannot change anything outside that value.
+- Apps are pure transforms. An app cannot call builtins in the MVP (that comes
+  later). Pipelines compose them instead: `ls | exa`.
+- Stateful apps, `app({ init, update, view })` (F6), are also TypeScript.
 
 ## Host primitives
 
-TypeScript has no ambient I/O. The `dream` crate passes one small object,
-`sys`, into each context. Only stdlib and tools call it.
+drsh does no host I/O. The `dream` crate implements the `Host` trait, which
+gives the `sys` primitives. The builtins use them in Rust. Apps get no host
+access in the MVP. A later design offers them to apps through the sandbox.
 
 | Primitive | Does |
 |---|---|
@@ -70,7 +116,7 @@ TypeScript has no ambient I/O. The `dream` crate passes one small object,
 | `sys.term.size()` | Terminal columns and rows, for rendering |
 
 Every primitive is synchronous. The line's changes commit to the journal
-together when the line finishes. A line that throws commits nothing.
+together when the line finishes. A line that fails commits nothing.
 
 ## Session start and prompt
 
@@ -137,12 +183,12 @@ The value at the end of a pipeline renders in Nushell's style:
   tables. Lists are indexed.
 - Types have colors, and tables fit the terminal width.
 - Errors show the name, the source line, and a `╰──` marker under the span.
-  For a TypeScript error the span maps back through the rewrite to the line the
-  user typed.
+  The span comes straight from the parser. An error in an app points at the
+  line in its `main.ts`.
 
-## Coreutils for the MVP
+## Builtins for the MVP
 
-Each one is a stdlib function that returns structured data.
+Each one is a Rust builtin that returns structured data.
 
 | Family | Commands |
 |---|---|
