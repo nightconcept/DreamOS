@@ -1,0 +1,9 @@
+[package]
+name = "dream-e2e"
+description = "End-to-end tests that drive the real dream binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
