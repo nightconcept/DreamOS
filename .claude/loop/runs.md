@@ -93,3 +93,4 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 22:54 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r2 (Object.is, enum panic, budget hole)
 - 2026-12-04 22:54 | F2-02 | fixer | opus | item/F2-02 | started r2
 - 2026-12-05 23:13 | F2 | redesign | - | - | drsh native pipeline language + Rust builtins; TS apps only. Old F2-02 branch kept as app-runtime/base (reviews F2-06-pre-r1/r2)
+- 2026-12-05 23:13 | F2-02 | implementer | opus | item/F2-02 | started (pipeline language)
