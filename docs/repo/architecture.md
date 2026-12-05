@@ -64,7 +64,10 @@ target/              every build and test output (gitignored)
 - `crates/dream`: the binary. Dependencies: drsh, drsh-quickjs, tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
   (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
-  local UTC offset for the shell clock), and windows-sys (Windows only,
+  local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
+  `bundled`: SQLite's C code built with the target's C compiler, so it
+  builds on macOS, Linux, Windows MSVC and musl), libc (Unix only, the
+  test-only fault injection) and windows-sys (Windows only,
   `SO_EXCLUSIVEADDRUSE`).
   - `dream --version` prints `dream <build info>`, for example
     `dream 0.1.0 (2026-12-04 a1b2c3d)`. `build.rs` stamps the build info from
@@ -120,9 +123,14 @@ target/              every build and test output (gitignored)
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
     the banner. The e2e harness takes the first stdout line that is this JSON.
   - It creates `DREAM_HOME` with `config.toml` (commented defaults, kept if it
-    exists) and `computers/default/`. Then it boots the computer
-    (`boot.rs`) before it prints the ready line: Dream's filesystem gets its
-    layout, a commented `/config/shell.toml` and an empty `/tmp`.
+    exists) and `computers/default/`. Then, before it listens, it boots the
+    computer: it takes the computer's lock (`computers/default/dream.lock`),
+    loads Dream's filesystem from the store, and runs `boot.rs` on it (the
+    layout, a commented `/config/shell.toml` if there is none, and an empty
+    `/tmp`), committed as one transition. If another `dream` holds the lock
+    (the same `DREAM_HOME`), it stops with `dream: another dream is already
+    running on <DREAM_HOME> (its lock <path> is held); stop it first`. The OS
+    drops the lock when a process ends, however it ends.
   - Ctrl-C (and Ctrl-Break on Windows) shuts down cleanly with exit code 0.
   - Without `--dev`, `GET /<path>` serves the `web/` files embedded in the
     binary (`/` is `index.html`). With `--dev`, it reads them from the source
@@ -134,7 +142,13 @@ target/              every build and test output (gitignored)
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,
     80x24 if absent) and sends a resize as a binary JSON message
-    `{"resize":{"cols":120,"rows":40}}`. Each socket is one session: it starts
+    `{"resize":{"cols":120,"rows":40}}`. The server's first message is a
+    binary JSON `{"session":"<key>"}` (32 hex digits). The page keeps the key
+    in `sessionStorage` (one for each tab) and reconnects with
+    `/ws/terminal?session=<key>`: the session goes on with its saved
+    history and current folder, but no variables. An unknown key, or one
+    that an open socket uses (a duplicated tab), gets a new session and key.
+    Each socket is one session: it starts
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
@@ -145,20 +159,52 @@ target/              every build and test output (gitignored)
     other messages are handled in order after the update. Each session has
     its own app engine (`drsh_quickjs::QuickJs`) with its interrupt.
   - All sessions share one `Computer` (`session.rs`): Dream's filesystem
-    and the list of open sessions (`ps`, `kill`, session ids from 1). A session takes the filesystem
+    and its store under one lock, and the list of open sessions (`ps`,
+    `kill`, session ids from 1 in each run). A session takes the filesystem
     lock when an update first uses the filesystem, and holds it to the end
-    of the update, so a line that only runs an app holds no lock. A line that
+    of the update, so a line that only runs an app holds no lock.
+    **Transitions:** an input that can run a line (keys with Enter, a
+    timer, a session start) is appended to the store's journal before it
+    runs. After the update, one store commit holds its committed lines,
+    the files they changed, the session's new history lines and folder, and
+    the last login. Only then is the output sent. If the commit fails,
+    nothing of the update is kept, no output is sent, and the session ends
+    with `Session ended: Dream could not save this line (<error>). Nothing
+    of it was saved.` A line that
     waits commits at the end of its wait, only if no other commit changed
     a path it used (drsh.md, "Concurrency"). `kill` wakes the other session, which prints
     `Session ended: killed by session <id>.` and closes its socket.
-  - `fs.rs` is Dream's own filesystem (`sys.fs`): an in-memory tree, never
-    the host's files, with no mapping to host paths. It is lost when dream
-    stops: F3-02 replaces it with the SQLite journal. `boot.rs` makes the
+  - `fs.rs` is Dream's own filesystem (`sys.fs`): a tree in memory, never
+    the host's files, with no mapping to host paths, loaded from the store
+    at boot and kept in step with it. `boot.rs` makes the
     layout on it at each boot (see [Dream's filesystem](#dreams-filesystem-inside-the-os)).
     It stores nothing at `/sys`, and refuses every change there. Every change is logged, so a
-    line's changes are kept, undone (the line failed), or set aside while
+    line's changes are staged for the store, undone (the line failed, or
+    the store could not commit them), or set aside while
     the line waits (`sleep`) and applied when it ends (dropped on Ctrl-C).
-    Limits are in "Files" in [drsh.md](drsh.md).
+    Limits are in "Files" in [drsh.md](drsh.md). The rules (paths, limits,
+    what conflicts) stay here, not in the store.
+  - `store/` is all persistence, behind the `Store` trait (decision 0005):
+    load the computer, load a saved session, `accept` an input into the
+    journal before it runs, `begin` the writer's transaction,
+    `changed_since` (the paths committed after a sequence, for the
+    concurrency check), `commit` a transition, `rollback`. `sqlite.rs` is
+    the only backend: `computers/default/dream.db`, WAL, `synchronous=FULL`
+    (and `fullfsync` on macOS), `busy_timeout` 5 s. Its schema is
+    versioned (`schema_migrations`); version 1 has the journal (`inputs`,
+    `commits`, `commit_paths`), a flat `files` table, `sessions`,
+    `history` and `meta` (the last login). Decision 0001's tree nodes and
+    revision records come later as new tables and new columns of
+    `commits`, with no change to a version 1 table. `DREAM_STORE` picks
+    the backend (`sqlite`, the default; another name is a one-line error),
+    so the conformance suite (`tests/e2e/tests/store.rs`) runs against each.
+    A commit of a simple line takes about 10 ms p50 and 11 ms p95 on the
+    development Mac (debug and release builds alike), round trip (PRD §17 target: p95 at most 50 ms).
+  - `fault.rs`: fault injection for the conformance suite, in debug builds
+    only (a release build does not read the variable).
+    `DREAM_FAULT=<point>:<text>` kills the process at `accept`,
+    `before-commit`, `mid-commit` or `after-commit` of the first transition
+    whose input holds `<text>`.
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
   webgl addons) on `/ws/terminal`. It draws with the WebGL renderer, and falls
@@ -197,7 +243,9 @@ target/              every build and test output (gitignored)
   form of `Value`, `open` and `save`), both with `preserve_order`. No
   tokio, rusqlite, `std::fs` or `std::net`. It builds for
   `wasm32-unknown-unknown` (`just wasm-check`, run in CI on Linux).
-  - `Drsh::init() -> State` and
+  - `Drsh::init() -> State`, `Drsh::resume(history, cwd) -> State` (a
+    saved session; `State::history()` and `State::cwd()` give what the host
+    saves), and
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
     `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
     terminal) or `Timer`. `Host` is the `sys` primitives: `now`, `term_size`,
@@ -318,14 +366,14 @@ compatibility), but the names are familiar:
 `%APPDATA%\dream\` on Windows.
 
 - `config.toml`: settings
-- `computers/default/dream.db`: the journal and state of one computer
+- `computers/default/dream.db` (with `-wal` and `-shm`): the journal and
+  state of one computer, in SQLite. Only the `dream` crate writes it.
+- `computers/default/dream.lock`: held by the `dream` process that runs the
+  computer, so there is one writer
 - `computers/default/apps/<name>/main.ts`: interim apps, besides those in
   Dream's own `/apps`, until F5-01 moves them all there. Only the `dream`
   crate reads them. (The shell config is Dream's own `/config/shell.toml`,
   not a host file.)
-- `computers/default/last-login.json`: the last session start (time and
-  client) for the greeting. Only the `dream` crate writes it, through
-  `Host::record_login`. F3 replaces it with the SQLite journal.
 - `token`: the RPC bearer token (0600)
 - `run.json`: the URL and process id of the running computer (removed on exit)
 

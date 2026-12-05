@@ -811,8 +811,8 @@ impl Fs {
             .filter(|p| p.seq > parked.seq)
             .flat_map(Pending::recorded);
         let mut changed = recent.changed.iter().map(mark_of).chain(staged);
-        let stale = recent.more
-            || changed.any(|c| parked.all || parked.used.iter().any(|u| c.hits(u)));
+        let stale =
+            recent.more || changed.any(|c| parked.all || parked.used.iter().any(|u| c.hits(u)));
         if stale {
             return Err(FsError::Changed);
         }

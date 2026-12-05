@@ -345,7 +345,9 @@ impl Store for Sqlite {
         drop(stmt);
         let seq: i64 = self
             .db
-            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| r.get(0))
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| {
+                r.get(0)
+            })
             .map_err(err("load the journal"))?;
         let login: Option<String> = self
             .db

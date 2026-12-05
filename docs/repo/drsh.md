@@ -190,10 +190,12 @@ never the host's filesystem, and there is no mapping to host paths at all.
 - **Text only.** A file holds UTF-8 text.
 - **A line's changes are one unit.** A line that fails changes no file. See
   [Concurrency](#concurrency) for lines that wait.
-- **Interim store.** For now the filesystem is in memory, shared by all
-  sessions of the computer, and lost when dream stops. F3-02 replaces this
-  store with the SQLite journal. See [Layout](#layout-f3-01) for what a
-  computer boots with.
+- **Saved.** The filesystem is shared by all sessions of the computer, and
+  each line's changes commit to the computer's SQLite store
+  (`computers/default/dream.db`) before the line's output is sent. A
+  restart, or a kill, finds every committed file. See
+  [Layout](#layout-f3-01) for what a computer boots with, and
+  "Runtime locations" in [architecture.md](architecture.md) for the store.
 - **Errors** name the path as typed: `drsh::shell::not_found`,
   `not_a_folder`, `is_a_folder`, `already_exists`, `protected`, `read_only`,
   `filesystem_limit`, `cannot_parse` and `cannot_save`. A waiting line that
@@ -234,7 +236,7 @@ lines.
 | `/tmp` | Scratch space, empty at each boot |
 
 - **Boot.** `crates/dream/src/boot.rs` runs on the filesystem as the store
-  gives it (empty for a new computer; as saved, from F3-02 on). It makes
+  gives it (empty for a new computer, else as saved). It makes
   each missing top folder and a commented `/config/shell.toml` if there is
   none, empties `/tmp`, and commits that as one unit before dream says it
   is ready. It keeps everything else.
@@ -258,8 +260,7 @@ lines.
   The store has nothing at `/sys` and refuses every change there too, so a
   view is never stored and takes no part in the concurrency rule below.
 - **`/config/shell.toml`** is a file of Dream's own filesystem, not of the
-  host. A new session reads it. Until F3-02, an edit lasts until dream
-  stops.
+  host. A new session reads it. An edit is saved like any other file.
 
 #### Concurrency
 
@@ -301,15 +302,19 @@ sequence. Nothing is ever written back from a stale copy.
 - A session folder that another session removes during a wait stays the
   session folder, as in a POSIX shell: `ls` then says it does not exist.
 
-F3-02 keeps this rule with SQLite. A line that does not wait is one
-`BEGIN IMMEDIATE` transaction (SQLite has one writer, so commits keep one
-order). Each commit adds a journal row with the next sequence number and
-the paths it changed, each marked as a change of the path and all below
-it or a change of its time only (a `touch` must not conflict with a write
-below it). A waiting line keeps the sequence it ran at and the
-paths it used. At the end of the wait, one `BEGIN IMMEDIATE` transaction
-reads the journal rows after that sequence, and if none changed a used
-path, makes the changes and adds its own row. Else it rolls back.
+The store keeps this rule with SQLite (F3-02). Each update of a session
+(the lines that one message of keys runs, or the end of a wait) commits
+in one `BEGIN IMMEDIATE` transaction. SQLite has one writer, so commits
+keep one order. Each committed line adds a row to the journal (`commits`)
+with the next sequence number, and the paths it changed (`commit_paths`),
+each marked as a change of the path and all below it or a change of its
+time only (a `touch` must not conflict with a write below it). A waiting
+line keeps the sequence it ran at and the paths it used. At the end of the
+wait, the `BEGIN IMMEDIATE` transaction reads the paths of the journal rows
+after that sequence. If none of them hits a path the line used, the line
+makes its changes again and adds its own row in that transaction. Else
+the line changes nothing. The transaction stays open to its commit, so no
+other session commits in between.
 
 ### Filters, Text, Formats and Math (F2-05)
 
@@ -394,6 +399,11 @@ that.
 between lines for the session. Nothing about a shell line touches the JS
 engine. A line that fails, or that Ctrl-C stops, changes no variable. Each
 session has its own variables.
+
+Variables are not saved: a session that goes on after a reconnect or a
+restart has its history and its current folder back, but no variables, as
+a new Nushell has none (decision 0006). Save a value to a file to keep it
+(`$big | save big.json`).
 
 `Value` (`crates/drsh/src/value.rs`) is nothing, bool, int, float, string,
 filesize, duration, datetime, list, record or table. A list of records with
@@ -542,7 +552,7 @@ access in the MVP. A later design offers them to apps through the sandbox.
 | `sys.proc.list/kill` | Dream processes |
 | `sys.clock.now()` | Recorded time (replay-safe) |
 | `sys.uptime()` | How long the computer has run |
-| `sys.history()` | Session history (for now, drsh keeps it in the session) |
+| `sys.history()` | Session history (drsh keeps it in the session; the `dream` crate saves it with each line) |
 | `sys.term.size()` | Terminal columns and rows, for rendering |
 
 Every primitive is synchronous. The line's changes commit together when the

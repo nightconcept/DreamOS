@@ -18,7 +18,9 @@ let mut term = dream.terminal()?;       // WebSocket to /ws/terminal
 term.send("mkdir notes\r")?;
 term.send("ls\r")?;
 term.expect("notes", Duration::from_secs(5))?;   // timeout prints the screen it received
-let dream = dream.restart()?;           // same DREAM_HOME: persistence tests
+let dream = dream.restart()?;           // kill (SIGKILL / TerminateProcess), same DREAM_HOME
+let key = term.session_key(WAIT)?;      // the server's {"session":"<key>"} control message
+let term = dream.socket(&format!("/ws/terminal?session={key}"))?;  // the tab reconnects
 let page = dream.get("/")?;             // page.status, page.body
 let mut dream = Dream::launch()?          // custom args and env
     .args(["up", "--port", "0", "--dev"])
@@ -39,6 +41,21 @@ let status = dream.wait_exit(Duration::from_secs(5))?;
 - `dream.home()` is the temp `DREAM_HOME`, `dream.url()` the base URL, and
   `dream.pid()` the process id. Test functions can return
   `Result<(), dream_e2e::Error>`.
+
+- A terminal keeps the server's binary messages apart from the screen:
+  `term.controls()`. The first is the session key.
+
+## Store conformance suite
+
+`tests/e2e/tests/store.rs` runs every test against each backend in its
+`BACKENDS` list, chosen with `DREAM_STORE` (decision 0005). It covers
+restart recovery, a kill after writes, atomic lines, the F2-04
+concurrency rule, the limits and one writer per `DREAM_HOME`. For a kill
+at each commit boundary it starts dream with
+`DREAM_FAULT=<point>:<text>` (debug builds only; see `crates/dream/src/fault.rs`):
+the process kills itself at `accept`, `before-commit`, `mid-commit` or
+`after-commit` of the line that holds `<text>`. A new backend joins
+`BACKENDS` and must pass all of it.
 
 ## Flake check for start-error tests
 

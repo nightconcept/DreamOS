@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use dream_e2e::{Dream, Error, skip_container};
 
+const WAIT: Duration = Duration::from_secs(20);
+
 #[test]
 fn container_serves_the_page() -> Result<(), Error> {
     if skip_container() {
@@ -55,8 +57,16 @@ fn container_data_persists_in_the_volume_across_a_restart() -> Result<(), Error>
         "echo 'theme = \"tokyo-night-light\"' >> /data/config.toml",
     ])?;
     assert!(dream.get("/api/config")?.body.contains("\"auto\""));
+    // A file in Dream's own filesystem, committed to the computer's
+    // dream.db in the volume.
+    let mut term = dream.terminal()?;
+    term.expect("❯", WAIT)?;
+    let out = term.output_of("\"kept in the volume\" | save notes.txt", WAIT)?;
+    assert_eq!(out, "");
+    drop(term);
 
-    // A new container on the same volume reads the edited file.
+    // A new container on the same volume reads the edited file. (The old
+    // one is removed with `docker rm --force`: a SIGKILL.)
     let dream = dream.restart()?;
     let body = dream.get("/api/config")?.body;
     let config: serde_json::Value = serde_json::from_str(&body).expect("config is JSON");
@@ -68,6 +78,13 @@ fn container_data_persists_in_the_volume_across_a_restart() -> Result<(), Error>
     );
     let computers = dream.exec(&["ls", "/data/computers"])?;
     assert_eq!(computers.trim(), "default");
+    let files = dream.exec(&["ls", "/data/computers/default"])?;
+    assert!(files.lines().any(|f| f == "dream.db"), "{files}");
+    // The committed file is back, from dream.db.
+    let mut term = dream.terminal()?;
+    term.expect("❯", WAIT)?;
+    let out = dream_e2e::plain(&term.output_of("cat notes.txt", WAIT)?);
+    assert_eq!(out, "kept in the volume");
     Ok(())
 }
 

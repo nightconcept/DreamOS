@@ -101,7 +101,11 @@ fn a_restart_restores_home_apps_config_the_history_and_the_folder() -> Result<()
         // A new tab is a new session: it starts at home, with no history.
         let mut other = session(&dream)?;
         assert_ne!(other.session_key(WAIT)?, key, "{backend}");
-        ok(&mut other, HISTORY, "[\"history | get command | to json --raw\"]")?;
+        ok(
+            &mut other,
+            HISTORY,
+            "[\"history | get command | to json --raw\"]",
+        )?;
         ok(&mut other, "pwd", "/home")?;
     }
     Ok(())
@@ -175,11 +179,13 @@ fn a_kill_at_each_commit_boundary_recovers_a_committed_history() -> Result<(), E
                 ok(
                     &mut term,
                     HISTORY,
-                    &format!(
-                        "[\"\\\"base\\\" | save base.txt\",\"{line}\",\"{HISTORY}\"]"
-                    ),
+                    &format!("[\"\\\"base\\\" | save base.txt\",\"{line}\",\"{HISTORY}\"]"),
                 )?;
-                ok(&mut term, "[(ls).name] | to text", "[\"base.txt\", \"dir\"]")?;
+                ok(
+                    &mut term,
+                    "[(ls).name] | to text",
+                    "[\"base.txt\", \"dir\"]",
+                )?;
                 ok(&mut term, "cat dir/a.txt dir/b.txt", "basebase")?;
             } else {
                 ok(
@@ -308,7 +314,11 @@ fn shell_toml_and_the_last_login_survive_a_restart() -> Result<(), Error> {
         let dream = dream.restart()?;
         // The greeting is off: the saved shell.toml is back.
         let term = session(&dream)?;
-        assert!(!plain(term.matched()).contains("DreamOS"), "{}", term.matched());
+        assert!(
+            !plain(term.matched()).contains("DreamOS"),
+            "{}",
+            term.matched()
+        );
         drop(term);
         let mut term = session(&dream)?;
         ok(
