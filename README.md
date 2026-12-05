@@ -14,7 +14,7 @@ you left off. Apollo is the first distribution, the creator's own build of the e
 ## Status
 
 Early. v0.1.0, the MVP, is in progress on `dev/0.1.0`: the web terminal, drsh and its TypeScript coreutils,
-persistence, an interface for agents, and userland tools built inside Dream. AI agents build Dream from [ROADMAP.md](ROADMAP.md).
+persistence, an interface for agents, and userland tools built inside Dream. AI agents build Dream from [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Why
 

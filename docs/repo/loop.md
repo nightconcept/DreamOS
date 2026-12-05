@@ -1,6 +1,6 @@
 # The build loop
 
-Agents build Dream from [ROADMAP.md](../../ROADMAP.md). The loop runs until
+Agents build Dream from [docs/ROADMAP.md](../ROADMAP.md). The loop runs until
 Danny is needed. Research: [../research/agentic-loop.md](../research/agentic-loop.md).
 
 ## How it runs
@@ -39,7 +39,7 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 - The reviewer is a separate Opus agent with a fresh context. It never sees the
   implementer's summary, and it proves every bullet with its own runs.
 - Tests are e2e against the real binary, so they are hard to game.
-- The reviewer treats a weakened test or an edit to `ROADMAP.md` or the PRD as a
+- The reviewer treats a weakened test or an edit to `docs/ROADMAP.md` or the PRD as a
   blocking failure.
 - Lint and format are tidy tools. They are never gates.
 
@@ -47,7 +47,7 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 
 - Answer escalations in `.claude/loop/escalations.md`: change `[ ]` to `[x]` and write
   the answer.
-- Edit `ROADMAP.md` to add, change or reorder items.
+- Edit `docs/ROADMAP.md` to add, change or reorder items.
 - Review the screenshots after each feature.
 - Run `just release <version>` at the MVP.
 

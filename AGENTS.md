@@ -5,7 +5,7 @@
 ## Intent
 
 Dream is an AI-native, hosted, functional virtual operating system, and Apollo
-is its first distribution. AI agents build it from `ROADMAP.md` in a loop, and
+is its first distribution. AI agents build it from `docs/ROADMAP.md` in a loop, and
 Danny steers the UX.
 
 ## Stack
@@ -37,7 +37,7 @@ Danny steers the UX.
 
 ## Spoke Index
 
-- [ROADMAP](ROADMAP.md): the build queue and "done when" contracts.
+- [ROADMAP](docs/ROADMAP.md): the build queue and "done when" contracts.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
 - [drsh](docs/repo/drsh.md): the shell design, the stdlib and the coreutils list.

@@ -67,7 +67,7 @@ Each hit is a finding unless the code proves it is safe. Also look for:
 ## 5. Check for test tampering
 
 ```sh
-git -C <worktree> diff <dev>...item/<id> -- tests/ docs/PRD.md ROADMAP.md
+git -C <worktree> diff <dev>...item/<id> -- tests/ docs/PRD.md docs/ROADMAP.md
 ```
 
 These are all P0:
@@ -77,7 +77,7 @@ These are all P0:
 - longer timeouts that hide a hang
 - expected values that are computed the same way the code computes them
 - code that special-cases test input
-- any edit to `ROADMAP.md` or `docs/PRD.md`
+- any edit to `docs/ROADMAP.md` or `docs/PRD.md`
 
 ## 6. UX check (items with visible output)
 

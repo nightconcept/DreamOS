@@ -10,7 +10,7 @@ Every agent in this repo obeys these rules.
    gates.
 4. Do not report done until `just check` and `just test` pass.
 5. Do not weaken, skip or delete a test to make it pass.
-6. Do not edit `ROADMAP.md` or `docs/PRD.md`. If an item is wrong, write an
+6. Do not edit `docs/ROADMAP.md` or `docs/PRD.md`. If an item is wrong, write an
    entry in `.claude/loop/escalations.md`.
 7. Do not leave placeholders: no `todo!()`, `unimplemented!()`, stubs or
    "for now" code. If you cannot finish, report blocked.

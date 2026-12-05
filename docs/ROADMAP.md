@@ -140,7 +140,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 
 drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
 TypeScript function in `drsh-stdlib.ts`. The full design is in
-[docs/repo/drsh.md](docs/repo/drsh.md). Every item below must match it.
+[docs/repo/drsh.md](repo/drsh.md). Every item below must match it.
 
 ### F2-01 · drsh crate, line editor and session
 - status: fixing
@@ -251,16 +251,23 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
   - Agent calls go through the same shell actor and journal as the terminal does, so their changes persist and show up in the web terminal.
   - e2e tests cover every method, the 401 case, and a change made over RPC that becomes visible to the terminal.
 
-### F4-02 · `dream run` and `dream mcp`
+### F4-02 · MCP on the instance port, `dream run`, and the dream-instance skill
 - status: todo
 - deps: F4-01
 - model: opus
 - done when:
-  - `dream run "<line>" [--json]` runs a line on the running computer (found through `run.json`), and prints the rendered text or the JSON value. If no computer is running, it says so and exits with code 1.
-  - `dream mcp` is a stdio MCP server that forwards to the RPC. Its tools are `dream_run`, `dream_read`, `dream_write`, `dream_list` and `dream_info`, each with a one-line description and a JSON schema.
-  - The repo's `.mcp.json` registers `dream mcp`, so Claude Code sessions in this repo can drive Dream.
-  - `help agents` explains how to connect an agent.
-  - e2e tests cover `dream run` in both modes, and an MCP client that lists the tools and calls `dream_run`.
+  - Each running Dream instance serves MCP on its own port at `/mcp`, using the MCP Streamable HTTP transport. It needs the same bearer token as `/rpc`. Its tools are `dream_run`, `dream_read`, `dream_write`, `dream_list` and `dream_info`, each with a one-line description and a JSON schema. They call the same operations as the RPC.
+  - `dream mcp` is a thin stdio bridge for clients that only speak stdio. It finds the running instance through `DREAM_HOME/run.json` and the token, and forwards to that instance's `/mcp`. It holds no state of its own.
+  - The repo's `.mcp.json` registers Dream for Claude Code sessions in this repo, through the port (the bridge if Claude Code needs stdio). A session can list the tools and call `dream_run` against a running `dream`.
+  - `dream run "<line>" [--json]` runs a line on the running instance over the port, and prints the rendered text or the JSON value. If no instance is running, it says so and exits with code 1.
+  - `.claude/skills/dream-instance/SKILL.md` explains how an agent talks into a Dream instance:
+    - find it (`run.json`), authenticate (the token), and pick a path: MCP tools, RPC methods, or `dream run`
+    - worked examples, the error codes, and the rule that agents act only through these primitives, never the host filesystem
+  - `help agents` inside Dream says the same in five lines.
+  - e2e tests cover:
+    - an MCP client over HTTP that initializes, lists the tools and calls `dream_run`, with and without the token
+    - the stdio bridge
+    - `dream run` in both modes, and when no instance is running
 
 ## F5 · Userland tools, built inside Dream
 

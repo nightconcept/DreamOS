@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Run the DreamOS build loop. Each cron tick reads ROADMAP.md and keeps implement -> review -> fix agents running on the next items, merges passed items into the dev branch, and stops only when Danny is needed. Use for "/orchestrate start", "/orchestrate tick", "/orchestrate stop", "/orchestrate status".
+description: Run the DreamOS build loop. Each cron tick reads docs/ROADMAP.md and keeps implement -> review -> fix agents running on the next items, merges passed items into the dev branch, and stops only when Danny is needed. Use for "/orchestrate start", "/orchestrate tick", "/orchestrate stop", "/orchestrate status".
 ---
 
 # Orchestrate
@@ -11,7 +11,7 @@ All state lives in files, so a compacted or new session can carry on.
 
 - **The dev branch** is the `dev/x.y.z` branch named in `AGENTS.md`. All work
   lands there. Never commit to, merge into or push `main`.
-- **The queue** is `ROADMAP.md`. You edit only its `status:` lines.
+- **The queue** is `docs/ROADMAP.md`. You edit only its `status:` lines.
 - **The run log** is `.claude/loop/runs.md`. Append one line per agent run:
   `time | item | role | model | branch | result`.
 - **The cron job id** is in `.claude/loop/cron.md`.
@@ -48,7 +48,7 @@ All state lives in files, so a compacted or new session can carry on.
    waiting on Danny. Reasons: open escalations, `blocked` items, or an empty
    queue. Send one PushNotification that lists the reasons. Then stay quiet
    on later ticks until something changes.
-6. **Commit** the state files on the dev branch (`ROADMAP.md` status lines,
+6. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
    `.claude/loop/`, new reviews): `chore(loop): <short summary>`.
 
 ## Transitions
