@@ -47,12 +47,19 @@ pub fn boot(fs: &mut Fs, now: Time) -> Result<(), String> {
 }
 
 fn layout(fs: &mut Fs, now: Time) -> Result<(), String> {
-    let fail = |path: &str, e: FsError| format!("cannot boot Dream's filesystem: {path}: {e:?}");
+    let fail = |path: &str, e: FsError| {
+        format!(
+            "cannot boot Dream's filesystem: {path}: {}",
+            crate::fs::describe(&e)
+        )
+    };
     for top in TOP {
         let path = format!("/{top}");
         match fs.stat(&path) {
             Ok(entry) if entry.kind == drsh::FsKind::Dir => {}
-            Ok(_) => return Err(fail(&path, FsError::NotADir)),
+            Ok(_) => return Err(format!(
+                "cannot boot Dream's filesystem: {path}: it is a file, but it must be a folder"
+            )),
             Err(FsError::NotFound) => fs.mkdir(&path, now).map_err(|e| fail(&path, e))?,
             Err(e) => return Err(fail(&path, e)),
         }

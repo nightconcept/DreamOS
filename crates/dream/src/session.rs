@@ -740,7 +740,7 @@ impl Host for Line<'_> {
             Ok(text) => Ok(Some(text)),
             Err(FsError::NotFound) => Ok(None),
             Err(FsError::IsADir) => Err("it is a folder".to_owned()),
-            Err(e) => Err(format!("{e:?}")),
+            Err(e) => Err(crate::fs::describe(&e)),
         }
     }
 

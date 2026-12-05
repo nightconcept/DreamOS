@@ -229,6 +229,27 @@ fn parts(path: &str) -> Result<Vec<String>, FsError> {
     Ok(parts)
 }
 
+/// A filesystem error in plain words, for a message of the `dream` crate
+/// (drsh words the errors of builtins itself).
+pub fn describe(e: &FsError) -> String {
+    match e {
+        FsError::NotFound => "it does not exist".to_owned(),
+        FsError::NotADir => "a part of its path is a file, not a folder".to_owned(),
+        FsError::IsADir => "it is a folder, not a file".to_owned(),
+        FsError::Exists => "it already exists".to_owned(),
+        FsError::FileTooBig(n) => format!("it would pass the limit of {n} bytes for one file"),
+        FsError::Full(n) => format!("Dream's filesystem is full (the limit is {n} bytes)"),
+        FsError::TooManyEntries(n) => format!("Dream's filesystem has too many entries (the limit is {n})"),
+        FsError::TooDeep(n) => format!("it is nested too deep (the limit is {n} folders)"),
+        FsError::NameTooLong(n) => format!("a name in it is too long (the limit is {n} bytes)"),
+        FsError::PathTooLong(n) => format!("it is too long (the limit is {n} bytes)"),
+        FsError::Changed => "another session changed it".to_owned(),
+        FsError::Protected => "it is a top folder of the layout".to_owned(),
+        FsError::ReadOnly => "it is in /sys, which is read-only".to_owned(),
+        FsError::IntoItself => "a folder cannot move into itself".to_owned(),
+    }
+}
+
 /// Is this path `/sys` or below it?
 fn in_sys(parts: &[String]) -> bool {
     parts.first().is_some_and(|top| top == SYS)

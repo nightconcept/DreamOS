@@ -640,3 +640,36 @@ fn the_history_keeps_its_newest_lines_within_1_mib() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn a_stored_file_where_a_top_folder_must_be_is_a_one_line_boot_error() -> Result<(), Error> {
+    for backend in BACKENDS {
+        let home = tempfile::tempdir()?;
+        let launch = || -> Result<dream_e2e::Launch, Error> {
+            Ok(Dream::launch()?
+                .env("DREAM_STORE", backend)
+                .env("DREAM_HOME", home.path()))
+        };
+        drop(launch()?.start()?);
+        // Damage the store from outside: /home becomes a file.
+        let db = home.path().join("computers").join("default").join("dream.db");
+        let conn = rusqlite::Connection::open(&db).expect("open dream.db");
+        conn.execute_batch(
+            "DELETE FROM files WHERE path = '/home' OR path LIKE '/home/%';
+             INSERT INTO files (path, kind, text, modified_ms, offset_min)
+             VALUES ('/home', 'file', '', 0, 0);",
+        )
+        .expect("damage dream.db");
+        drop(conn);
+        let Err(e) = launch()?.start() else {
+            panic!("{backend}: dream booted with /home as a file");
+        };
+        assert!(
+            e.to_string().contains(
+                "dream: cannot boot Dream's filesystem: /home: it is a file, but it must be a folder\n"
+            ),
+            "{backend}: {e}"
+        );
+    }
+    Ok(())
+}
