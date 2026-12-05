@@ -43,6 +43,17 @@ function browserHasWebgl(page) {
 
 const NO_WEBGL = "this browser has no WebGL2 (the GPU and SwiftShader are both unavailable)";
 
+/**
+ * Skip a WebGL-only test where the browser has no WebGL2, and say why. On CI
+ * (the `CI` variable is set) that is a failure, not a skip: SwiftShader must
+ * work there, so the WebGL coverage cannot vanish unseen.
+ */
+async function requireWebgl(page) {
+  if (await browserHasWebgl(page)) return;
+  if (process.env.CI) throw new Error(`${NO_WEBGL}; on CI the WebGL tests must run, not skip`);
+  test.skip(true, NO_WEBGL);
+}
+
 /** Open the page, wait for the session prompt and the renderer choice. */
 async function openTerminal(page, url) {
   await page.goto(url);
@@ -103,7 +114,7 @@ test("the WebGL renderer draws the terminal when the browser has WebGL", async (
   dream = await startDream({ home });
   await openTerminal(page, dream.url);
   expect(["webgl", "dom"]).toContain(await renderer(page));
-  test.skip(!(await browserHasWebgl(page)), NO_WEBGL);
+  await requireWebgl(page);
   expect(await renderer(page)).toBe("webgl");
   // The rows are a canvas, not DOM text.
   expect(await page.locator(".xterm-screen canvas").count()).toBeGreaterThan(0);
@@ -124,7 +135,7 @@ test("without WebGL the page falls back to the DOM renderer and still works", as
 test("when the WebGL context is lost the page switches to the DOM renderer", async ({ page }) => {
   dream = await startDream({ home });
   await openTerminal(page, dream.url);
-  test.skip(!(await browserHasWebgl(page)), NO_WEBGL);
+  await requireWebgl(page);
   expect(await renderer(page)).toBe("webgl");
   const lost = await page.evaluate(() => {
     for (const canvas of document.querySelectorAll(".xterm canvas")) {
@@ -333,7 +344,7 @@ for (const [scheme, name] of [["dark", "tokyo-night-dark"], ["light", "tokyo-nig
     dream = await startDream({ home });
     await page.emulateMedia({ colorScheme: scheme });
     await openTerminal(page, dream.url);
-    test.skip(!(await browserHasWebgl(page)), NO_WEBGL);
+    await requireWebgl(page);
     expect(await renderer(page)).toBe("webgl");
 
     await page.keyboard.type("ls");
