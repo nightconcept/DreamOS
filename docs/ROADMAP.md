@@ -137,7 +137,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - `just test` passes, including the axe-core scan in both themes.
 
 ### F1-10 · Fix: flaky start-error stderr in the e2e harness
-- status: reviewing
+- status: done
 - deps: F1-08
 - model: sonnet
 - done when:
