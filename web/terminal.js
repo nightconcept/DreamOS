@@ -187,8 +187,29 @@ lightQuery.addEventListener("change", () => {
 });
 
 // The socket: keystrokes go up as text, output comes down. The terminal size
-// goes in the URL, and a resize goes up as a binary JSON message. Reconnect on
+// goes in the URL, and a resize goes up as a binary JSON message. The server's
+// first message is a binary JSON `{"session":"<key>"}`: the tab keeps the key
+// (sessionStorage) and sends it when it reconnects, so the session goes on
+// with its history and folder, also after a server restart. Reconnect on
 // close.
+const SESSION_KEY = "dream-session";
+
+/** The tab's saved session key, or null. Storage can be off: then none. */
+function savedSession() {
+  try {
+    return sessionStorage.getItem(SESSION_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveSession(key) {
+  try {
+    sessionStorage.setItem(SESSION_KEY, key);
+  } catch {
+    // Storage is off: a reconnect starts a new session.
+  }
+}
 const status = document.getElementById("status");
 let socket = null;
 let failures = 0;
@@ -201,8 +222,10 @@ function setStatus(text) {
 
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
-  const size = `cols=${term.cols}&rows=${term.rows}`;
-  const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal?${size}`);
+  let query = `cols=${term.cols}&rows=${term.rows}`;
+  const saved = savedSession();
+  if (saved) query += `&session=${encodeURIComponent(saved)}`;
+  const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal?${query}`);
   ws.binaryType = "arraybuffer";
   ws.onopen = () => {
     socket = ws;
@@ -210,7 +233,16 @@ function connect() {
     setStatus("");
   };
   ws.onmessage = (event) => {
-    term.write(typeof event.data === "string" ? event.data : new Uint8Array(event.data));
+    if (typeof event.data === "string") {
+      term.write(event.data);
+      return;
+    }
+    try {
+      const { session } = JSON.parse(new TextDecoder().decode(event.data));
+      if (typeof session === "string") saveSession(session);
+    } catch {
+      // Not a control message this page knows.
+    }
   };
   ws.onclose = () => {
     if (socket === ws) socket = null;
