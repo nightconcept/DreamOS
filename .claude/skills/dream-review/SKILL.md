@@ -101,6 +101,11 @@ behalf.
 
 Never raise lint or formatting. They are never gates.
 
+Judge open UX choices by decision 0006: the option least surprising to an
+LLM wins (Nushell, then POSIX and CLI conventions). Do not return
+`NEEDS_DANNY` for a choice that this rule settles. Use it only when the
+conventions disagree and the choice matters.
+
 ## Severity and verdict
 
 Judge security and robustness findings against `docs/repo/threat-model.md`.
