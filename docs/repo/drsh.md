@@ -214,8 +214,8 @@ Last login: Thu Dec 4 20:14 from browser
   (UTC, `YYYY-MM-DD`) and its short commit hash. A build from a release tag
   (`v<version>`) shows only the version.
 - Line 2 is the last login. It comes from the journal, and the client is
-  `browser`, `cli` or `agent`. A first boot shows `Welcome. This is a fresh
-  computer.` instead.
+  `browser`, `cli` or `agent`. A first boot has no previous login, so it shows
+  only line 1.
 - `greeting = false` in `/config/shell.toml` turns it off.
 
 **Build info.** One string is used everywhere: the greeting, the `dream up`

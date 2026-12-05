@@ -194,6 +194,14 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The Files and System rows of the builtins table in `docs/repo/drsh.md` are implemented as Rust builtins, each returning structured values. `help <cmd>` shows each builtin's help text, which lives in Rust.
   - An e2e test for each command covers its normal use and one error case.
 
+### F2-07 · Greeting: no first-boot line
+- status: todo
+- deps: F2-01
+- model: sonnet
+- done when:
+  - A first boot shows only the greeting's first line (the crescent, `DreamOS` and the build info), with no second line. The `Welcome. This is a fresh computer.` text is gone from the code. Later sessions still show `Last login: … from <client>`.
+  - The F2-01 e2e test `first_session_greets_a_fresh_computer` and the browser screenshots change to the new spec (Danny removed the line).
+
 ### F2-05 · Builtins: filters, text, formats and math
 - status: todo
 - deps: F2-04
