@@ -48,7 +48,8 @@ actor, behind the same `update` seam.
 
 ```text
 crates/dream/        binary
-crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app runtime
+crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app boundary
+crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
 web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
@@ -60,7 +61,7 @@ target/              every build and test output (gitignored)
 
 ## Crates and commands (now)
 
-- `crates/dream`: the binary. Dependencies: tokio, axum (with `ws`), clap,
+- `crates/dream`: the binary. Dependencies: drsh, drsh-quickjs, tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
   (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
   local UTC offset for the shell clock), and windows-sys (Windows only,
@@ -136,9 +137,13 @@ target/              every build and test output (gitignored)
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
-  - All sessions share one `Computer` (`session.rs`): Dream's filesystem
-    and the list of open sessions (`ps`, `kill`, session ids from 1). A
-    session holds the filesystem lock for each whole update. A line that
+    Each update runs in `tokio::task::block_in_place`, so an app call (up
+    to its 2 s limit) does not hold up the worker's other tasks.
+  - All sessions share one `Computer` (`session.rs`): Dream's filesystem,
+    the list of open sessions (`ps`, `kill`, session ids from 1) and the
+    app engine (`drsh_quickjs::QuickJs`). A session takes the filesystem
+    lock when an update first uses the filesystem, and holds it to the end
+    of the update, so a line that only runs an app holds no lock. A line that
     waits commits at the end of its wait, only if no other commit changed
     a path it used (drsh.md, "Concurrency"). `kill` wakes the other session, which prints
     `Session ended: killed by session <id>.` and closes its socket.
@@ -160,6 +165,22 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
+  - Apps (F2-06): `Host::app_names` lists the folders of the interim host
+    folder `DREAM_HOME/computers/default/apps/` that hold a `main.ts`,
+    `Host::app_source` reads one (at most 64 KiB, shown with `~`), and
+    `Host::app_engine` gives the QuickJS engine. Only this crate reads
+    them. F5 moves apps into Dream's own `/apps`.
+- `crates/drsh-quickjs`: the native app engine, `QuickJs`, which
+  implements `drsh::Engine`. Dependencies: drsh, serde_json, oxc 0.161
+  (pinned; parser, semantic, transformer, codegen with source maps) and
+  rquickjs 0.15 (pinned; QuickJS's C code, built with the target's C
+  compiler). `compile.rs` turns `main.ts` into a plain script with
+  `export default` blanked out at the same places, strips the types, and
+  keeps the source map for errors. `sandbox.rs` is one QuickJS runtime and
+  context per load or call: an allocator with the memory limit, an
+  interrupt handler with the time limit, the glue (`glue.js`) run first,
+  and values built in Rust. Each load and call runs on its own thread with
+  a 256 MiB stack, behind `catch_unwind`. See "Apps" in [drsh.md](drsh.md).
 - `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`,
   `open` and `save`), unicode-width (cell widths) and serde_json (the JSON
   form of `Value`, `open` and `save`), both with `preserve_order`. No
@@ -173,7 +194,14 @@ target/              every build and test output (gitignored)
     filesystem (`fs_stat`, `fs_list`, `fs_read`, `fs_write`, `fs_touch`,
     `fs_mkdir`, `fs_remove`, `fs_move`, `fs_copy`, and `fs_end` and
     `fs_resume` to end a line), the processes (`procs`, `session_id`,
-    `kill`) and `uptime_ms`.
+    `kill`), `uptime_ms`, and the apps (`app_names`, `app_source`,
+    `app_engine`).
+  - **Apps** (F2-06): `app.rs` is the app boundary: the `Engine` and
+    `Loaded` traits (drsh runs no JS itself, so it still builds for
+    wasm32), the binding of args and flags to an app's params, the input
+    size limit, and app errors that show the line in `main.ts`. The parser
+    turns a call to an installed app into `Call::App`. See "Apps" in
+    [drsh.md](drsh.md).
   - The line editor: insert, Backspace, Delete, Left, Right, Home and End
     (and Ctrl-A, Ctrl-E), Ctrl-C (cancel the line, or stop a running line),
     Ctrl-L (clear the screen, keep the line), and Up and Down through the
@@ -277,6 +305,8 @@ compatibility), but the names are familiar:
 - `computers/default/dream.db`: the journal and state of one computer
 - `computers/default/config/shell.toml`: the shell config. The shell sees it
   as `/config/shell.toml`. F3 moves it into Dream's own `/config`.
+- `computers/default/apps/<name>/main.ts`: the apps, until F3 moves them
+  into Dream's own `/apps` (F5). Only the `dream` crate reads them.
 - `computers/default/last-login.json`: the last session start (time and
   client) for the greeting. Only the `dream` crate writes it, through
   `Host::record_login`. F3 replaces it with the SQLite journal.

@@ -330,12 +330,12 @@ that.
 
 | Command | Gives |
 |---|---|
-| `help [command]` | The table of builtins by family, or one builtin's help text |
+| `help [command]` | The table of builtins by family, or one builtin's or app's help text |
 | `history` | A table with one `command` column: this session's lines, this one last |
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
 | `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
-| `which <command>...` | A table: `command`, `type` (`builtin`; apps come later) |
+| `which <command>...` | A table: `command`, `type` (`builtin` or `app`). With an app in it, a `path` column too: the app's `main.ts`, empty for a builtin, as in Nushell |
 | `date now` | The datetime now, from `sys.clock.now()` |
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
 | `version` | The build info string, as the greeting shows it |
@@ -371,9 +371,9 @@ export default command({
 
 - An app is a command in a pipeline, like a builtin:
   `ls | where size > 1kb | wordcount`.
-- drsh runs an app only when a pipeline calls it. It runs on QuickJS through
-  the `Engine` trait, in a fresh sandboxed context for each call. oxc strips
-  the types first.
+- drsh runs an app only when a pipeline calls it (and when `help <app>`
+  reads its definition). It runs on QuickJS through the `Engine` trait, in
+  a fresh sandboxed context for each call. oxc strips the types first.
 - Each call has time and memory limits, a recorded clock, and no ambient I/O.
   It runs on a dedicated thread with a large stack.
 - The app gets copies of its args and of the pipeline input as `Value`s, and
@@ -381,6 +381,79 @@ export default command({
 - Apps are pure transforms. An app cannot call builtins in the MVP (that comes
   later). Pipelines compose them instead: `ls | exa`.
 - Stateful apps, `app({ init, update, view })` (F6), are also TypeScript.
+
+### Apps as built (F2-06)
+
+**Where.** Until F3, apps live in the interim host folder
+`DREAM_HOME/computers/default/apps/<name>/main.ts`, which only the `dream`
+crate reads. F5 moves them into Dream's own `/apps`. The folder's name is
+the command's name: a letter, then letters, digits, `-` and `_`. The
+`name` in `command({ … })` must be the same, or the app does not load.
+`which <app>` gives `app` and the path of its `main.ts`, and
+`help <app>` gives its description, usage and params.
+
+**main.ts.** One file, at most 64 KiB, with no `import`. It ends with
+`export default command({ name, description, params, run })`. Other
+`export`s are allowed and mean nothing. TypeScript types are stripped,
+not checked. A name of the app's own may not be `command`.
+
+**Params.** `params` maps each name to `{ type, default?, description? }`.
+A type is `any`, `string`, `int`, `float`, `number` (an int or a float),
+`bool`, `filesize`, `duration`, `datetime`, `list`, `record` or `table`.
+A call gives a param by position (in the order of `params`) or as a flag,
+`--top 5`. A `bool` param is a switch: `--verbose` alone is true, and its
+default is false. Any other param with no `default` must be given. An int
+is a float where a float is wanted, as in Nushell. `run(args, input)` gets
+`args` as an object with one field per param.
+
+**Values.** drsh builds the app's input in JS as a fresh copy:
+
+| drsh | JS |
+|---|---|
+| nothing | `null` |
+| bool, string | boolean, string |
+| int | number, or a `BigInt` past 2^53 |
+| float | number; a whole float (`2.0`) is a `Float`, so it comes back a float |
+| filesize, duration | `Filesize` (`.bytes`), `Duration` (`.ns`); both compare and add like numbers |
+| datetime | `Datetime`, a `Date` with `.offsetMin` |
+| list, table | array (a table row is a plain object) |
+| record | plain object, keys in order |
+
+The value `run` returns comes back the same way: `undefined` and `null`
+are nothing, a whole number is an int, any other number is a float, and
+a `Date` is a datetime. A function, a symbol, a `Map`, a class instance, a
+cycle, a value nested past 128 levels or an integer past 64 bits is
+`drsh::app::bad_value`. A float that is Infinity or NaN (from float
+arithmetic) has no JSON form, so the app boundary gives it one:
+`{"float": "Infinity"}`, `"-Infinity"` and `"NaN"` (see `value.rs`). It
+crosses both ways and keeps its value, so `($inf | same) == $inf`. Outside
+the boundary it still has no JSON form (`to json` fails).
+
+**Limits.** Each one fails the line with one error, and the session goes on:
+
+| Limit | Value | Error |
+|---|---|---|
+| Time | 2 s per call (QuickJS's interrupt handler) | `drsh::app::time_limit` |
+| Memory | 64 MiB per call (QuickJS's allocator) | `drsh::app::memory_limit` |
+| Input | 4 MiB of JSON form, the args and the input together | `drsh::app::input_too_big` |
+| Value | 4 MiB of JSON form, what `run` returns | `drsh::app::bad_value` |
+| Source | 64 KiB of `main.ts` | `drsh::app::syntax` |
+| Stack | 256 MiB per call thread; QuickJS throws `RangeError` past 1 MiB | `drsh::app::failed` |
+
+**The sandbox.** QuickJS's standard globals and nothing else: no host
+functions, no modules, no `performance`. `Date` and `Date.now()` give the
+recorded time of the call, on every path (`Date.prototype.constructor`,
+`Reflect.construct`, subclasses). `Math.random` is seeded from it. The
+glue that reads the definition and the value takes the built-ins it uses
+before the app's code runs, so an app that patches `Object.is`,
+`JSON.stringify` or a prototype changes only its own code. Local-time
+`Date` methods use the host's time zone (a hardening item). A panic in the
+engine fails the call with `drsh::app::failed`.
+
+**An app may not take a builtin's name.** A folder `apps/ls/` does not
+load. The session start shows a warning, and `help ls` a note:
+``the app `ls` in … does not load: `ls` is a builtin, and no app may take
+a builtin's name. Rename its folder, such as `my-ls` ``.
 
 ## Host primitives
 
@@ -527,7 +600,9 @@ Error: drsh::shell::division_by_zero
   work limit) has no source line: just the name and the message.
 - Names start with `drsh::parser::` (the line does not parse) or
   `drsh::shell::` (it failed while it ran).
-- An error in an app points at the line in its `main.ts` (F2-06).
+- An error in an app points at the line in its `main.ts`, with the path
+  and that line's number: `╭─[~/.config/dream/computers/default/apps/boom/main.ts:9:15]`
+  and ` 9 │     throw new TypeError(…)`. Names start with `drsh::app::`.
 
 ## Builtins for the MVP
 
