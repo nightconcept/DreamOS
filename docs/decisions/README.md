@@ -73,6 +73,6 @@ be edited in place.
 | [0004](0004-terminal-look-a.md) | Terminal look A, "Ghostty clean": a flat terminal | Accepted |
 | [0005](0005-store-trait.md) | Storage behind a `Store` trait with a conformance suite | Accepted |
 | [0006](0006-least-surprise-for-llms.md) | Open choices follow the option least surprising to an LLM | Accepted |
-| [0007](0007-mvp-is-self-hosting.md) | The MVP is the self-hosting threshold, with a swappable DreamKernel | Proposed |
+| [0007](0007-mvp-is-self-hosting.md) | The MVP is the self-hosting threshold, with a swappable DreamKernel | Accepted |
 | [0008](0008-claude-code-outside-through-ports.md) | Claude Code works outside Dream, shown in the chat box, through ports only | Accepted |
 | [0009](0009-sealed-source-available-primitives.md) | drsh and the coreutils are sealed, source-available primitives; apps get syscalls | Accepted |

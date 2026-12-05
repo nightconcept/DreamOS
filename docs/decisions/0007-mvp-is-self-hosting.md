@@ -1,6 +1,6 @@
 # 0007 · The MVP is the self-hosting threshold, with a swappable DreamKernel
 
-- Status: Proposed (Danny accepts or adjusts the kernel boundary)
+- Status: Accepted
 - Date: 2026-12-05
 - Deciders: Danny (with the orchestrator)
 - Related: PRD §3, §6, §10, §18 (M1, M7), A14, A27, A28; [0001](0001-storage.md),
@@ -53,7 +53,9 @@ all of the following without breaking the running computer:**
   The kernel reaches the supervisor only through a narrow, versioned set of
   host calls. It holds no I/O and no secrets.
 - **Userspace.** drsh, its builtins and TypeScript apps. They talk to the
-  kernel through system calls. The `Host` trait becomes the versioned syscall
+  kernel through system calls. drsh runs as its own module, `shell.wasm`,
+  under the supervisor, beside `kernel.wasm`. A signed Dream release can
+  hot-swap it the same way as the kernel. Users, apps and agents cannot. The `Host` trait becomes the versioned syscall
   ABI (PRD K-07).
   - drsh and the builtins are sealed, source-available primitives that
     nothing inside Dream can replace (decision 0009).
@@ -62,7 +64,11 @@ all of the following without breaking the running computer:**
 - **Supervisor.** The native `dream` binary. It owns the server, the `Store`
   (SQLite), the clock, the QuickJS host, the port and the kernel lifecycle.
   It cannot swap itself live (PRD §10). A supervisor upgrade is a controlled
-  restart that keeps all state.
+  restart: re-exec with socket handoff, restore from the journal, and fall
+  back to the previous binary if the new one fails its health check.
+- **What can change live.** Apps change on their next call. The DreamKernel
+  and `shell.wasm` change through staged swaps. Everything else changes
+  through a supervisor restart that keeps all state.
 - **Kernel lifecycle:**
   1. **Stage.** A new kernel is uploaded through the port. That requires an
      administrator capability (PRD S-05).

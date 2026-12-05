@@ -370,7 +370,7 @@ the port (decision 0008).
   - `dream-kernel` builds for `wasm32-unknown-unknown` (`just wasm-check`) and has no host I/O.
   - Every existing e2e test passes, with no behavior change.
 
-### F9-02 · Run the DreamKernel on Wasmtime under the supervisor
+### F9-02 · Run the DreamKernel and the shell on Wasmtime under the supervisor
 - status: todo
 - deps: F9-01
 - model: opus
@@ -379,6 +379,7 @@ the port (decision 0008).
   - Every existing e2e test passes with the kernel in WASM. Fuel replaces the wall-clock work budget where the backlog calls for it.
   - A kernel trap or running out of fuel fails only the current line, with a clear error. Sessions and state survive.
   - The supervisor embeds a known-good kernel. `dream rescue` boots with it even if the stored active kernel cannot start (A14 in small).
+  - drsh and its builtins run as a separate module, `shell.wasm`, under the supervisor. It reaches the system only through DreamKernel syscalls. It stays sealed (decision 0009): only an artifact signed for a Dream release can replace it. The supervisor also embeds a known-good `shell.wasm` for rescue.
 
 ### F9-03 · Syscalls for apps
 - status: todo
@@ -405,11 +406,26 @@ the port (decision 0008).
   - **Checks before activation:** the ABI version matches, and a shadow replay of recent journal entries on the candidate gives the same results with no real effects (PRD §10).
   - **Activation:** it happens at an event boundary, with the candidate's `migrate` and an atomic swap. The old kernel is fenced. Every session and every piece of state survives, and no queued input is lost (A27 in small).
   - **Watch and roll back:** if the new kernel traps or fails its health check within a watch window, the supervisor rolls back to the last known good kernel automatically (A28 in small). `kernel status` and `kernel rollback` exist as builtins and port operations.
-  - e2e tests cover a good swap with live sessions, a swap that changes a kernel rule (for example a filesystem limit), refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback.
+  - `shell.wasm` swaps through the same path: stage, check, shadow replay, activate and roll back. It is accepted only with a Dream release signature (a release key on the host toolchain). The agent token and the administrator capability alone are not enough, so users, apps and agents cannot replace the sealed shell.
+  - e2e tests cover a good swap with live sessions, a swap that changes a kernel rule (for example a filesystem limit), refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback. Tests also cover a signed shell swap with live sessions, and an unsigned shell refused.
+
+### F9-06 · Supervisor upgrade by re-exec
+- status: todo
+- deps: F9-04, F3-02
+- model: opus
+- done when:
+  - `dream upgrade <binary>` (on the host) and an administrator port operation (`supervisor.upgrade`, with a test receipt for the new binary) upgrade the running supervisor without losing state. The supervisor:
+    1. drains, finishing or parking in-flight lines
+    2. commits everything to the journal
+    3. re-execs the new binary and hands over its listening sockets, so the URL and port never go away
+    4. restores every session from the store in the new supervisor
+  - Browser tabs and the chat box reconnect on their own, and the pause is under 2 s on the reference machine.
+  - A small launcher falls back to the previous binary if the new one fails its health check, and reports why.
+  - e2e tests cover an upgrade with live sessions (state, variables, files and history kept), a broken new binary that rolls back to the old one, and an upgrade refused without a receipt.
 
 ### F9-05 · Self-hosting demo, end to end
 - status: todo
-- deps: F9-04, F4-03
+- deps: F9-06, F4-03
 - model: opus
 - done when:
   - A scripted run of Claude Code, through the chat box bridge and the port only, does all of the following:
