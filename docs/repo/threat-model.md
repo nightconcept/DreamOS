@@ -40,9 +40,9 @@ Rules:
 | From | Finding | Closed by |
 |---|---|---|
 | F2-06-pre r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) | F3-03b · a_65th_session_is_refused_with_a_clear_message |
-| F2-06-pre r2 | Local-time `Date` methods use the host time zone |
+| F2-06-pre r2 | Local-time `Date` methods use the host time zone | F3-03c · local_time_in_an_app_uses_the_recorded_offset_not_the_host_time_zone |
 | F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |
-| F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile |
+| F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile | F3-03c · eval_and_function_constructors_are_blocked_in_an_app |
 | F2-01 r2 | The prompt repaint moves up a fixed number of rows: it is wrong after a resize during a waiting wrapped line |
 | F1-06 r2 | With `--host ::`, the banner shows `localhost`; a `port` in `config.toml` also needs `DREAM_PORT` for the healthcheck |
 | F1-09 r1 | WebGL-only browser tests skip silently if SwiftShader stops working on CI; skip only when `CI` is unset |
@@ -73,18 +73,18 @@ Rules:
 | F2-05 r1 | `get "a.b"` splits a quoted name on its dots; Nushell keeps it as one name | F3-03a · get_keeps_a_quoted_name_with_dots_as_one_name |
 | F2-06 r2 | A stuck native app call keeps a core and up to 64 MiB until its built-in returns (possibly days); 4 of them make every app call fail with `drsh::app::busy` process-wide |
 | F2-06 r2 | The stuck-call counter is checked then raised in two steps: concurrent sessions can exceed 4 |
-| F2-06 r2 | The `busy` message says stuck calls "ran past their time limit", but Ctrl-C-abandoned calls count too |
-| F2-06 r2 | A Ctrl-C in the same message as Enter (a paste) does not stop the line |
-| F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) |
+| F2-06 r2 | The `busy` message says stuck calls "ran past their time limit", but Ctrl-C-abandoned calls count too | F3-03c · at_most_four_stuck_app_calls_run_at_once |
+| F2-06 r2 | A Ctrl-C in the same message as Enter (a paste) does not stop the line | F3-03c · ctrl_c_in_the_same_message_as_enter_stops_the_app |
+| F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) | F3-03c · keys_typed_while_sleep_waits_run_after_it_as_during_an_app_call |
 | F2-06 r2 | A session does not see `kill` until its queued keys have run |
-| F2-06 r2 | `which and` says `keyword`; Nushell finds nothing |
+| F2-06 r2 | `which and` says `keyword`; Nushell finds nothing | F3-03c · which_always_has_a_path_column_and_finds_no_word_operator |
 | F2-06 r2 | The 10 s per-line app budget reads the wall clock, not a monotonic clock |
-| F2-06 r1 | The engine panic guard has no test |
-| F2-06 r1 | App text goes to the terminal raw (escape sequences pass through) |
-| F2-06 r1 | TypeScript that oxc accepts but QuickJS rejects reports `failed`, not `syntax` |
-| F2-06 r1 | `which` adds the `path` column only when an app is in the table; Nushell always shows it |
-| F2-06 r1 | `--top=5` style flags are rejected |
-| F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems |
+| F2-06 r1 | The engine panic guard has no test | F3-03c · a_panic_in_the_app_engine_fails_the_call_and_the_session_goes_on |
+| F2-06 r1 | App text goes to the terminal raw (escape sequences pass through) | F3-03c · escape_sequences_in_app_text_do_not_reach_the_terminal |
+| F2-06 r1 | TypeScript that oxc accepts but QuickJS rejects reports `failed`, not `syntax` | F3-03c · typescript_that_quickjs_cannot_parse_is_a_syntax_error |
+| F2-06 r1 | `which` adds the `path` column only when an app is in the table; Nushell always shows it | F3-03c · which_always_has_a_path_column_and_finds_no_word_operator |
+| F2-06 r1 | `--top=5` style flags are rejected | F3-03c · an_app_takes_a_flag_with_an_equals_sign |
+| F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems | F3-03c · an_app_may_not_take_a_builtins_name_in_another_letter_case |
 | F3-01 r1 | `paths` is not a reserved name: an app named `paths` loads but `help paths` never shows its help, with no warning; the `help` table does not list the topic | F3-03a · an_app_may_not_take_a_help_topics_name |
 | F3-01 r1 | Every line briefly takes the file lock to look in `/apps`, even `echo`; it can wait up to 10 s behind another session's line (same cause as the F2-04 r2 lock row) | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
 | F3-01 r1 | The `PATHS` constant sits between `help()`'s doc comment and the function, so the comment documents the wrong item | F3-03a · doc comment only, no behavior to test |

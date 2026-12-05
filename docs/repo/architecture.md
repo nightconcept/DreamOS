@@ -157,7 +157,9 @@ target/              every build and test output (gitignored)
     call does not hold up a tokio worker, and the session reads its socket
     meanwhile: a Ctrl-C then raises the session's
     `drsh_quickjs::Interrupt`, which stops the running app call, and the
-    other messages are handled in order after the update. Each session has
+    other messages are handled in order after the update. (A Ctrl-C in the
+    same message as the Enter is drsh's: it stops the line's app calls
+    through `eval::Ctx::interrupted`.) Each session has
     its own app engine (`drsh_quickjs::QuickJs`) with its interrupt.
     At most 64 sessions are open at once: one more socket gets a one-line
     refusal and is closed with code 1013, and the page waits for a reload

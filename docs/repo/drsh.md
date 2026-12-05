@@ -101,6 +101,12 @@ Details of the grammar as built (F2-02):
   `[a, b]`. Quote text with spaces: `echo "hello dream"`.
 - `sleep <duration>` gives nothing. drsh waits after the line has run, then
   prints its output. Ctrl-C stops the wait, and the line changes nothing.
+- **Keys typed while a line runs** (type-ahead) are kept and run when it
+  ends, the same during a `sleep` wait as during an app call, as a
+  terminal buffers them. A Ctrl-C that stops the line drops the keys typed
+  before it, as a terminal drops its type-ahead on Ctrl-C. A Ctrl-C in the
+  same message as the Enter (a paste such as `spin⏎^C`) came while the line
+  ran: it stops the line's app calls the same way.
   Its file changes commit when the wait ends (see
   [Concurrency](#concurrency)).
 - A value at the end of a line renders as described in
@@ -408,7 +414,7 @@ that.
 | `clear` | Nothing. It clears the screen and the scrollback |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
 | `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
-| `which <command>...` | A table: `command`, `type` (`builtin` or `app`). A subcommand may be two words: `which ls date now` names `ls` and `date now`. With an app in it, a `path` column too: the app's `main.ts`, empty for a builtin, as in Nushell |
+| `which <command>...` | A table: `command`, `path` and `type` (`builtin`, `keyword` or `app`), as in Nushell; `path` is the app's `main.ts`, empty for a builtin or a keyword. A subcommand may be two words: `which ls date now` names `ls` and `date now`. The word operators `and`, `or` and `not` are no commands: `which` does not find them |
 | `date now` | The datetime now, from `sys.clock.now()` |
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
 | `version` | The build info string, as the greeting shows it |
@@ -539,7 +545,7 @@ not checked. A name of the app's own may not be `command`.
 A type is `any`, `string`, `int`, `float`, `number` (an int or a float),
 `bool`, `filesize`, `duration`, `datetime`, `list`, `record` or `table`.
 A call gives a param by position (in the order of `params`) or as a flag,
-`--top 5`. A `bool` param is a switch: `--verbose` alone is true, and its
+`--top 5` or `--top=5` (as in Nushell). A `bool` param is a switch: `--verbose` alone is true, and its
 default is false. Any other param with no `default` must be given. An int
 is a float where a float is wanted, as in Nushell. `run(args, input)` gets
 `args` as an object with one field per param.
@@ -575,7 +581,7 @@ the boundary it still has no JSON form (`to json` fails).
 |---|---|---|
 | Time | 2 s per call: the load of `main.ts` and the run together, so top-level code that runs in both sandboxes counts twice (QuickJS's interrupt handler) | `drsh::app::time_limit` |
 | Line time | 10 s for all the app calls of one line together; a call gets what is left | `drsh::app::time_limit` |
-| Stuck calls | 4 per Dream process (see below) | `drsh::app::busy` |
+| Stuck calls | 4 per Dream process, checked when a call starts (see below) | `drsh::app::busy` |
 | Memory | 64 MiB per call (QuickJS's allocator) | `drsh::app::memory_limit` |
 | Input | 4 MiB of JSON form, the args and the input together | `drsh::app::input_too_big` |
 | Value | 4 MiB of JSON form, what `run` returns | `drsh::app::bad_value` |
@@ -583,14 +589,28 @@ the boundary it still has no JSON form (`to json` fails).
 | Stack | 256 MiB per call thread; QuickJS throws `RangeError` past 1 MiB | `drsh::app::failed` |
 
 **The sandbox.** QuickJS's standard globals and nothing else: no host
-functions, no modules, no `performance`. `Date` and `Date.now()` give the
+functions, no modules, no `performance`, and no `eval` or Function
+constructors (PRD §5 safety profile): `eval`, `new Function(…)` and the
+generator, async and async generator function constructors throw an
+`EvalError` (``an app may not use `eval` ``), so an app cannot compile code
+at run time. `Date` and `Date.now()` give the
 recorded time of the call, on every path (`Date.prototype.constructor`,
 `Reflect.construct`, subclasses). `Math.random` is seeded from it. The
 glue that reads the definition and the value takes the built-ins it uses
 before the app's code runs, so an app that patches `Object.is`,
-`JSON.stringify` or a prototype changes only its own code. Local-time
-`Date` methods use the host's time zone (a hardening item). A panic in the
-engine fails the call with `drsh::app::failed`. Every object the glue gives
+`JSON.stringify` or a prototype changes only its own code. Local time
+is the recorded UTC offset of the call (the offset of `date now`), never
+the host's time zone: the local-time `Date` methods (`getHours`,
+`setDate`, `toString`, `getTimezoneOffset`, …), `new Date(year, month, …)`
+and parsing a time with no zone (`"2024-07-15T12:00"`) all use that one
+fixed offset, with no daylight saving rules, so a replayed call sees the
+same local time. A time with a zone, and a date-only ISO form (UTC by the
+spec), parse as they are. A panic in the engine fails the call with
+`drsh::app::failed` (debug builds test it with
+`DREAM_FAULT=app-panic:<text>`, which panics while loading a `main.ts`
+that holds `<text>`).
+TypeScript that oxc accepts but QuickJS cannot parse (decorators,
+`accessor` fields) is `drsh::app::syntax`, at its line in `main.ts`. Every object the glue gives
 to QuickJS and reads later (the `Date` proxy's handler, property
 descriptors) has no prototype and is frozen, so a field that an app puts
 on `Object.prototype` (`getPrototypeOf`, `get`, `value`) cannot become a
@@ -603,7 +623,12 @@ for a call at most its time limit and 0.5 s; then the call fails with
 `drsh::app::time_limit`, the line ends and lets go of the filesystem, and
 the call's thread is left to end on its own (it holds nothing shared). At
 most 4 such threads may run in one Dream process: while 4 do, every app
-call fails at once with `drsh::app::busy`, until one ends. Ctrl-C while an
+call fails at once with `drsh::app::busy`, until one ends. The count is
+checked when a call starts, and any call that runs can get stuck, so calls
+that run at once in several sessions can leave more than 4 (at most one
+more per session running a call then). A stuck thread runs until its
+built-in returns, which can be days; only a killable app process can end
+it (after the MVP). Ctrl-C while an
 app call runs stops it the same way, with `drsh::app::interrupted`, and the
 line changes nothing.
 
@@ -616,6 +641,10 @@ keywords are taken the same way: `let`, `not`, `and`, `or`, `true`,
 `which let` gives the type `keyword`, and `help let` says it is a keyword
 and shows the note. The topics of `help` are taken too: `paths` (the
 message says ``is a topic of `help` ``), and `help paths` shows the note.
+A name is taken in any ASCII letter case (`Ls`, `LS`, `Let`): on the
+case-insensitive filesystems of macOS and Windows it is the same folder,
+and it reads as the builtin. The message says
+``is `ls` in other letter case``.
 
 ## Host primitives
 
@@ -719,6 +748,12 @@ The value at the end of a pipeline renders in Nushell's style
 - A string, a number or any other plain value at the top prints as text,
   with no table and no color. Nothing (`null`) prints nothing, and is an
   empty cell in a table.
+- **Text from apps and files cannot drive the terminal.** A string printed
+  at the top keeps its tabs, its line breaks and its colors (SGR,
+  `ESC [ … m`, as `table` draws them). Every other control character shows
+  as `?`: any other escape sequence (cursor moves, clear screen, OSC title,
+  hyperlink or clipboard), BEL, a lone `\r` and the C1 codes. `help <app>`
+  follows the same rule. Table cells and errors already show them as `?`.
 - A value inside a cell is a short summary: `[list 3 items]`,
   `[table 2 rows]`, `{record 2 fields}`. A column path reads it:
   `$x.tags.0`.
