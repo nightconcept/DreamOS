@@ -13,7 +13,7 @@ You get the item entry, the branch `item/<id>` and its worktree, and the round
 number N. You do not get the author's summary.
 
 - Do not edit code, tests or docs. Your only write is
-  `loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
+  `.claude/loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
   worktree). The orchestrator commits it.
 - Never raise a lint or formatting finding.
 

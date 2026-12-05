@@ -45,7 +45,7 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 
 ## Where Danny comes in
 
-- Answer escalations in `loop/escalations.md`: change `[ ]` to `[x]` and write
+- Answer escalations in `.claude/loop/escalations.md`: change `[ ]` to `[x]` and write
   the answer.
 - Edit `ROADMAP.md` to add, change or reorder items.
 - Review the screenshots after each feature.

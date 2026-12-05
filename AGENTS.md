@@ -10,9 +10,9 @@ Danny steers the UX.
 
 ## Stack
 
-- Rust 1.100.1: the `dream` binary (server, store) and `dream-shell` (pure
-  shell actor)
-- Web: plain HTML and JS, xterm.js, JetBrains Mono. No bundler.
+- Rust 1.100.1: the `dream` binary (server, RPC, store) and `drsh` (the shell)
+- drsh: Nushell-style syntax that runs TypeScript on QuickJS, with coreutils in `drsh-stdlib.ts`
+- Web: plain HTML and JS, xterm.js, JetBrains Mono with Nerd Font symbols. No bundler.
 - SQLite: journal and state, in `DREAM_HOME` (default `~/.config/dream/`)
 - Tests: Rust e2e harness and Playwright (Node 24). Scripts: Python 3.13.14.
 - Tools: mise (toolchain), just (tasks), watchexec (dev reload)
@@ -40,6 +40,7 @@ Danny steers the UX.
 - [ROADMAP](ROADMAP.md): the build queue and "done when" contracts.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
+- [drsh](docs/repo/drsh.md): the shell design, the stdlib and the coreutils list.
 - [Testing](docs/repo/testing.md): e2e harness and browser tests.
 - [Build loop](docs/repo/loop.md): orchestrator, roles and where Danny comes in.
 - [CI](docs/repo/ci.md): GitHub workflow on Linux and Windows.

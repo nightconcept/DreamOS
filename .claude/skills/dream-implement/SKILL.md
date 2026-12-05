@@ -35,7 +35,7 @@ a test to get code to pass. See [tests.md](tests.md) and
 
 ## Dream rules
 
-- **The shell is pure.** `dream-shell` has no I/O dependencies. Only the
+- **The shell is pure.** `drsh` has no I/O dependencies. Only the
   `dream` crate touches the network, the disk, SQLite or the clock.
 - **No placeholders**: no `todo!()`, `unimplemented!()`, stub returns or
   "for now" code. If you cannot finish, report blocked.

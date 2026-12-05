@@ -3,10 +3,10 @@
 The build queue. The orchestrator (`/orchestrate`) works through it from top
 to bottom. **Only the orchestrator edits `status:` lines.** Danny edits
 everything else. An agent that thinks an item is wrong writes to
-`loop/escalations.md`.
+`.claude/loop/escalations.md`.
 
 Target: **v0.1.0 MVP.** Run `dream`, and a vite-style banner prints and a
-browser opens a web terminal into the Dream shell. Files and history survive a
+browser opens a web terminal into drsh, the Dream shell. Files and history survive a
 restart.
 
 ## Item format
@@ -33,7 +33,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 - model: sonnet
 - done when:
   - The root `Cargo.toml` is a virtual workspace (`resolver = "3"`, edition 2024). `[workspace.package]` sets `version = "0.1.0"` and `license = "MIT OR Apache-2.0"`.
-  - The members are `crates/dream` (bin), `crates/dream-shell` (lib) and `tests/e2e` (crate `dream-e2e`). `Cargo.lock` is committed.
+  - The members are `crates/dream` (bin), `crates/drsh` (lib) and `tests/e2e` (crate `dream-e2e`). `Cargo.lock` is committed.
   - `dream --version` prints `dream 0.1.0`.
   - `just build`, `just check` and `just test` pass. CI is green on Linux and Windows.
 
@@ -67,49 +67,77 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
 - model: opus
 - done when:
   - `web/index.html` shows a full-window terminal using vendored xterm.js (`web/vendor/xterm/`, with its license). There is no bundler.
-  - JetBrains Mono variable woff2 files (regular and italic) are vendored in `web/fonts/JetBrainsMono/` with `OFL.txt`. The terminal uses them, with ligatures off.
+  - The font stack is vendored in `web/fonts/` with its licenses. It is JetBrains Mono (variable woff2, regular and italic, OFL), then Symbols Nerd Font Mono (MIT; powerline, devicons, codicons), then the system emoji font. Ligatures are off. The xterm.js `unicode11` addon is on, so wide glyphs and emoji take the right number of cells.
   - The page connects to `/ws/terminal`. Keystrokes go up and output comes down. It reconnects after a server restart without a page reload.
   - For now, the server echoes the input lines back (the shell replaces this in F2).
   - Using the existing Playwright setup in `tests/browser` (from the `dream-screenshot` skill), add `playwright.config` with output in `target/browser/`. Add a test that opens the page, types `hello`, sees the echo, and saves `target/browser/screenshots/terminal.png`.
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
-## F2 · Dream shell (Nushell-style)
+## F2 · drsh, the Dream shell
 
-The shell follows Nushell: commands pass structured values (records, lists and
-tables), not text. Text is only how a value looks at the end of a pipeline.
+drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
+TypeScript function in `drsh-stdlib.ts`. The full design is in
+[docs/repo/drsh.md](docs/repo/drsh.md). Every item below must match it.
 
-### F2-01 · Shell actor, values and line editor
+### F2-01 · drsh crate, line editor and session
 - status: todo
 - deps: F1-04
 - model: opus
 - done when:
-  - `dream-shell` exposes `Shell::init() -> State` and `Shell::update(state, Input) -> (State, Vec<Effect>)`. It has no I/O dependencies: no tokio, no rusqlite, no std::fs or std::net use.
-  - A `Value` type covers nothing, bool, int, float, string, filesize, duration, datetime, list, record and table, and serializes to and from JSON losslessly.
-  - Line editing works: insert, backspace, left and right, home and end, Ctrl-C (cancel the line), Ctrl-L (clear). Up and down walk the history. Tab completes command names and paths.
-  - The prompt shows the current directory (`dream:/home $ `).
-  - The server routes terminal input through the shell and writes the output effects back.
-  - e2e protocol tests cover each editing key, history and completion.
+  - `crates/drsh` exposes `Drsh::init() -> State` and `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`. `Host` is the trait for the `sys` primitives. drsh has no tokio, rusqlite, std::fs or std::net use.
+  - Line editing works: insert, backspace, left and right, home and end, Ctrl-C (cancel the line), Ctrl-L (clear). Up and down walk the history.
+  - The prompt is `dream:<cwd> $ `.
+  - The server routes terminal input through drsh and writes the output effects back.
+  - e2e protocol tests cover each editing key and history navigation.
 
-### F2-02 · Pipelines and table rendering
+### F2-02 · TypeScript runtime and stdlib injection
 - status: todo
 - deps: F2-01
 - model: opus
 - done when:
-  - The parser handles pipelines (`a | b | c`), quoted strings, numbers with units (`10kb`, `5sec`), and column paths (`$it.name`).
-  - Tables render in Nushell's style: rounded borders, a `#` index column, a header row, and colors for each type. The width fits the terminal, and wide tables truncate with `…`.
-  - Records render as two-column key and value tables. Lists render as indexed tables.
-  - Parse errors and command errors render in Nushell's style: the error name, the source line, and a `╰──` marker under the span that caused it.
-  - e2e tests cover rendering at 80 and 120 columns, and an error for an unknown command and for a bad argument.
+  - drsh embeds QuickJS (rquickjs) and strips TypeScript types with oxc. Each line runs in a fresh context that has the stdlib preloaded and only `sys` as host access, with time and memory limits.
+  - `crates/drsh/stdlib/*.ts` is built into the binary and preloaded in every context. Each command's doc comment is its help text.
+  - TypeScript lines work (`const x = 1 + 2`, then `x`). Session variables persist as `Value`s between lines.
+  - A `Value` type (nothing, bool, int, float, string, filesize, duration, datetime, list, record, table) crosses the Rust and JS boundary losslessly.
+  - A runaway loop is stopped with a clear error, and the session keeps working.
+  - e2e tests cover a TypeScript line, persistence of variables, the loop limit, and calling a stdlib function from TypeScript.
 
-### F2-03 · Core commands and filters
+### F2-03 · Command syntax and the rewrite
 - status: todo
 - deps: F2-02
 - model: opus
 - done when:
-  - These filesystem commands return structured values: `ls` (a table of name, type, size and modified), `cd`, `pwd`, `mkdir`, `rm`, `mv`, `cp`, `open` (parses `.json` and `.toml`, otherwise gives a string), and `save` (writes the pipeline input to a file).
-  - These filters work: `where <cond>`, `sort-by`, `select`, `get`, `first`, `last`, `length`, `reverse`, `each { }`, `to json`, `from json`, `lines`.
-  - These others work: `echo`, `help` (with `help <cmd>`), `clear`, `history`, `ps`.
-  - e2e tests cover each command, plus these pipelines: `ls | where type == dir | sort-by name`, `open data.json | get items | length`, and `"hi" | save /tmp/a.txt`.
+  - The command syntax (`cmd arg --flag v | cmd2`) is rewritten into TypeScript calls, as `docs/repo/drsh.md` describes. Kebab-case names map to camelCase functions (`sort-by` becomes `sortBy`).
+  - In predicates, a free identifier becomes a row column (`where size > 1kb` becomes `it => it.size > 1024`). Unit literals work.
+  - Command syntax and TypeScript mix in one pipeline (`big | select name`).
+  - Tab completes commands, flags and paths.
+  - e2e tests cover the rewrite for pipelines, flags, predicates, units and mixing. Each test checks the result value, not the generated code.
+
+### F2-04 · Rendering and errors
+- status: todo
+- deps: F2-03
+- model: opus
+- done when:
+  - Tables render in Nushell's style: rounded borders, a `#` index column, colors for each type, fitted to the terminal width, with `…` truncation. Records and lists render as `docs/repo/drsh.md` describes.
+  - Errors render in Nushell's style: the name, the source line, and a `╰──` marker. TypeScript errors map back through the rewrite to the span the user typed.
+  - e2e tests cover rendering at 80 and 120 columns, a parse error, a TypeScript runtime error, and an unknown command.
+
+### F2-05 · Coreutils: files and system
+- status: todo
+- deps: F2-04
+- model: opus
+- done when:
+  - The Files and System rows of the coreutils table in `docs/repo/drsh.md` are implemented as stdlib TypeScript, each returning structured values. Help text comes from the doc comments.
+  - An e2e test for each command covers its normal use and one error case.
+
+### F2-06 · Coreutils: filters, text, formats and math
+- status: todo
+- deps: F2-05
+- model: opus
+- done when:
+  - The Filters, Text, Formats and Math rows of the coreutils table in `docs/repo/drsh.md` are implemented as stdlib TypeScript.
+  - These pipelines work in e2e tests: `ls | where type == dir | sort-by name`, `open data.json | get items | length`, `cat notes.txt | lines | grep todo`, `ls | group-by type | columns`, and `ls | get size | math sum`.
+  - An e2e test for each command covers its normal use.
 
 ## F3 · Filesystem and persistence
 
@@ -121,7 +149,7 @@ tables), not text. Text is only how a value looks at the end of a pipeline.
   - A fresh computer boots with this layout, which is Dream's own and not POSIX:
     - `/home`: your files (persisted). The shell starts here.
     - `/apps`: userland tools, one folder for each tool (`/apps/<name>/`). These are on the command path.
-    - `/sys`: live views that are read-only: `/sys/procs`, `/sys/history`, `/sys/info`. They are made on demand and never stored.
+    - `/sys`: live views that are read-only: `/sys/procs`, `/sys/history`, `/sys/info`, and `/sys/drsh/` (the stdlib source). They are made on demand and never stored.
     - `/config`: the shell and system config (`/config/shell.toml`).
     - `/tmp`: scratch space, empty at each boot.
   - Writes to `/sys` fail with a clear error.
@@ -169,23 +197,20 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
 
 ## F5 · Userland tools, built inside Dream
 
-Tools are TypeScript, as the PRD requires for userspace, and run on QuickJS.
-Each tool is a pure function: arguments and pipeline input go in, and a value
-comes out. Side effects go through shell commands such as `save`. This is the
-first form of the PRD's functional actors.
+A tool is a TypeScript file in `/apps`. drsh loads it like a stdlib command, so
+tools need no separate runtime.
 
-### F5-01 · TypeScript tool runtime
+### F5-01 · Tools in /apps
 - status: todo
 - deps: F4-02
 - model: opus
 - done when:
-  - A tool is `/apps/<name>/main.ts`, which exports `default command({ name, description, params, run(args, input) })`. `params` declares the flags and positional arguments with their types.
-  - The `dream` crate strips the types (with oxc) and runs the tool in a fresh QuickJS context for each call. The context has no ambient I/O: no fs, no network, no clock. It has time and memory limits. A runaway loop is stopped with a clear error, and the shell keeps working.
-  - Values cross the boundary as `Value` JSON, so a tool works in pipelines: `ls | my-tool | where …`.
-  - An edit to `main.ts` takes effect on the next call, with no restart (hot reload).
-  - `help <tool>` shows the tool's description and params.
-  - A syntax or type-strip error is shown in Nushell's error style, pointing at the line in `main.ts`.
-  - e2e tests cover a tool in a pipeline, args and flags, hot reload, the runaway-loop limit, and an error report.
+  - `/apps/<name>/main.ts` exports `default command({ name, description, params, run(args, input) })`. It loads with the stdlib prelude and runs under the same sandbox and limits as a stdlib command.
+  - A tool works in command syntax and from TypeScript: `ls | my-tool --top 3` and `myTool(ls(), { top: 3 })`.
+  - An edit to `main.ts` takes effect on the next call, with no restart.
+  - `help <tool>` and `which <tool>` show the description, the params and the source path.
+  - A syntax error points at the line in `main.ts`, in drsh's error style.
+  - e2e tests cover a tool in a pipeline, args and flags, hot reload, and an error report.
 
 ### F5-02 · Build tools from inside Dream
 - status: todo
@@ -218,8 +243,7 @@ first form of the PRD's functional actors.
 
 ## Later (after the MVP)
 
-- Move the core commands (`ls`, `where`, …) out of Rust into TypeScript tools in
-  `/apps`, built inside Dream
+- Make the stdlib editable from inside Dream (a staged edit, a check, then activation), so agents can improve the coreutils in place
 - An in-Dream editor, and a Dream-side TypeScript checker
 - A dev container for the loop (colima, `docker/`)
 - PRD M0: tools in WASM on Wasmtime, actors with state, ports and effects

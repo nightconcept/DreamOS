@@ -11,10 +11,10 @@ Every agent in this repo obeys these rules.
 4. Do not report done until `just check` and `just test` pass.
 5. Do not weaken, skip or delete a test to make it pass.
 6. Do not edit `ROADMAP.md` or `docs/PRD.md`. If an item is wrong, write an
-   entry in `loop/escalations.md`.
+   entry in `.claude/loop/escalations.md`.
 7. Do not leave placeholders: no `todo!()`, `unimplemented!()`, stubs or
    "for now" code. If you cannot finish, report blocked.
-8. Keep `dream-shell` pure. Only the `dream` crate does I/O.
+8. Keep `drsh` pure. Only the `dream` crate does I/O.
 9. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
 10. Do not push. The orchestrator pushes when a feature is done.

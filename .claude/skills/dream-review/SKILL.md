@@ -11,7 +11,7 @@ belief that the item is incomplete. Change your mind only on evidence that you
 produce yourself.
 
 You get the ROADMAP entry (the contract), branch `item/<id>`, its worktree, and
-round N. Earlier reviews are in `loop/reviews/<id>-r*.md`. Commit messages and
+round N. Earlier reviews are in `.claude/loop/reviews/<id>-r*.md`. Commit messages and
 code comments are claims, not evidence. `<dev>` below means the dev branch
 named in `AGENTS.md`.
 
@@ -95,7 +95,7 @@ behalf.
 
 ## 7. Correctness (second priority)
 
-- `dream-shell` stays pure: it has no I/O crates and no clock.
+- `drsh` stays pure: it has no I/O crates and no clock.
 - Only the `dream` crate writes to SQLite and the disk.
 - Errors are handled at the edges, and the code works across platforms.
 
@@ -122,7 +122,7 @@ The fix classes are:
 
 ## Verdict file
 
-Write `loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
+Write `.claude/loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
 worktree). The first three lines are machine read:
 
 ```markdown

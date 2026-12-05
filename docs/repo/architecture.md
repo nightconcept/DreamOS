@@ -9,38 +9,42 @@ what exists now. Update it when a crate, command or flag lands.
 browser (web/: xterm.js)        agent (Claude Code, ...)
    │ HTTP / , WS /ws/terminal       │ dream mcp (stdio) ─▶ POST /rpc (token)
    ▼                                ▼
-dream (binary): CLI, banner, server, RPC, SQLite store, QuickJS tool runner  ← only I/O crate
+dream (binary): CLI, banner, server, RPC, SQLite store, Host impl   ← only I/O crate
    │  Input ─▶ update(state, input) ─▶ (state, effects)
    ▼
-dream-shell (lib): parser, Values, Nushell-style commands, filesystem   ← pure
+drsh (lib): line editor, rewrite to TS, QuickJS + drsh-stdlib.ts, renderer   ← no host I/O
+   │  sys.* primitives (Host trait)
+   ▼
+Dream's own filesystem, processes and clock, provided by the dream crate
 ```
 
 - **Humans and agents use the same path.** Terminal keystrokes and RPC calls
   both become shell inputs, in the same actor and the same journal.
-- **The shell follows Nushell.** Commands pass `Value`s (records, lists,
-  tables). Text appears only when the final value is rendered.
-- **Userland tools** are `/apps/<name>/main.ts`. Each one is a pure function
-  (args + input -> value) that runs in a fresh QuickJS context with no ambient
-  I/O. Effects such as writing a file happen through shell commands (`save`).
+- **drsh reads like Nushell and runs TypeScript.** Every command is a
+  TypeScript function in `drsh-stdlib.ts`, and the command syntax is rewritten
+  into calls to those functions. Commands pass `Value`s (records, lists,
+  tables). See [drsh.md](drsh.md).
+- **Userland tools** are `/apps/<name>/main.ts`. drsh loads them like stdlib
+  commands. Each one is a pure function (args + input -> value) in a fresh
+  QuickJS context with no ambient I/O. Effects such as writing a file happen through shell commands (`save`).
   Agents build tools inside Dream through MCP. This is how Dream dogfoods
   itself.
 
 Each transition commits to SQLite before its output is sent. This mirrors the
 PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
-`dream-shell`, behind the same `update` seam.
+`drsh`, behind the same `update` seam.
 
 ## Repo layout
 
 ```text
 crates/dream/        binary
-crates/dream-shell/  pure shell actor
+crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
 web/                 index.html, terminal.js, style.css, vendor/xterm/, fonts/JetBrainsMono/
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
 scripts/             clean.py, release.py (Python 3.13, stdlib only)
-loop/                runs.md, reviews/, escalations.md, cron.md
-target/              every build and test output (gitignored)
+.claude/target/              every build and test output (gitignored)
 ```
 
 ## Dream's filesystem (inside the OS)
@@ -52,7 +56,7 @@ compatibility), but the names are familiar:
 |---|---|
 | `/home` | Your files. The shell starts here. |
 | `/apps` | Userland tools, one folder each, on the command path |
-| `/sys` | Live read-only views: procs, history, info, `apps.d.ts` |
+| `/sys` | Live read-only views: procs, history, info, `drsh/` (stdlib source), `apps.d.ts` |
 | `/config` | Shell and system config |
 | `/tmp` | Scratch space, empty at each boot |
 
@@ -68,5 +72,14 @@ compatibility), but the names are familiar:
 
 ## Fonts
 
-JetBrains Mono (SIL OFL 1.1), as variable woff2 files (regular and italic), in
-`web/fonts/JetBrainsMono/` with `OFL.txt`. Ligatures are off in the terminal.
+The terminal font stack, vendored in `web/fonts/` with the licenses:
+
+1. JetBrains Mono (SIL OFL 1.1): variable woff2, regular and italic. Ligatures
+   are off.
+2. Symbols Nerd Font Mono (MIT): powerline, devicons, codicons and Font Awesome
+   glyphs, as a fallback, so the main font stays unpatched.
+3. The system emoji font (Apple Color Emoji, Segoe UI Emoji or Noto Color
+   Emoji). It is not shipped.
+
+The xterm.js `unicode11` addon gives wide glyphs and emoji the right cell
+width.

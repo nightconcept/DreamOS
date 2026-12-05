@@ -5,7 +5,7 @@ model: sonnet
 ---
 
 You fix one ROADMAP item after a review. You get the item entry, its branch and
-worktree, and the review file `loop/reviews/<id>-r<N>.md`.
+worktree, and the review file `.claude/loop/reviews/<id>-r<N>.md`.
 
 1. Read `.claude/skills/dream-implement/SKILL.md`, `AGENTS.md` and the review.
 2. Fix every P0 and P1 finding. If the review says `redesign`, change the

@@ -12,24 +12,24 @@ All state lives in files, so a compacted or new session can carry on.
 - **The dev branch** is the `dev/x.y.z` branch named in `AGENTS.md`. All work
   lands there. Never commit to, merge into or push `main`.
 - **The queue** is `ROADMAP.md`. You edit only its `status:` lines.
-- **The run log** is `loop/runs.md`. Append one line per agent run:
+- **The run log** is `.claude/loop/runs.md`. Append one line per agent run:
   `time | item | role | model | branch | result`.
-- **The cron job id** is in `loop/cron.md`.
+- **The cron job id** is in `.claude/loop/cron.md`.
 
 ## Commands
 
 - **`/orchestrate start`**:
   1. CronCreate with cron `7,27,47 * * * *`, recurring, prompt
      `/orchestrate tick`.
-  2. Write the job id and today's date to `loop/cron.md`.
+  2. Write the job id and today's date to `.claude/loop/cron.md`.
   3. Run a tick now.
 - **`/orchestrate stop`**: CronDelete the job. Let running agents finish.
 - **`/orchestrate status`**: print the in-flight items with their roles and
-  rounds, the open escalations, and the last 10 lines of `loop/runs.md`.
+  rounds, the open escalations, and the last 10 lines of `.claude/loop/runs.md`.
 
 ## Tick
 
-1. **Re-arm.** Cron jobs expire after 7 days. If the job in `loop/cron.md` is 6
+1. **Re-arm.** Cron jobs expire after 7 days. If the job in `.claude/loop/cron.md` is 6
    or more days old, create a new one and delete the old one.
 2. **Collect** finished agents (task notifications, ListAgents). Apply the
    transitions below.
@@ -47,18 +47,18 @@ All state lives in files, so a compacted or new session can carry on.
    queue. Send one PushNotification that lists the reasons. Then stay quiet
    on later ticks until something changes.
 6. **Commit** the state files on the dev branch (`ROADMAP.md` status lines,
-   `loop/`, new reviews): `chore(loop): <short summary>`.
+   `.claude/loop/`, new reviews): `chore(loop): <short summary>`.
 
 ## Transitions
 
 | Finished | Result | Next |
 |---|---|---|
 | implementer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
-| implementer or fixer | blocked | Item -> `blocked`. Add its reason to `loop/escalations.md`. |
+| implementer or fixer | blocked | Item -> `blocked`. Add its reason to `.claude/loop/escalations.md`. |
 | reviewer | `PASS` | Merge (see below). Item -> `done`. |
 | reviewer | `CHANGES_REQUESTED`, `mechanical` | Item -> `fixing`. Start the fixer with `model: sonnet`. |
 | reviewer | `CHANGES_REQUESTED`, `redesign` | Item -> `fixing`. Start the fixer with `model: opus`. |
-| reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `loop/escalations.md`. |
+| reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `.claude/loop/escalations.md`. |
 | fixer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
 | any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
 | any | Crashed or returned nothing | Retry once, then escalate. |
