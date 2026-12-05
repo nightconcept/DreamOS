@@ -239,7 +239,9 @@ pub fn describe(e: &FsError) -> String {
         FsError::Exists => "it already exists".to_owned(),
         FsError::FileTooBig(n) => format!("it would pass the limit of {n} bytes for one file"),
         FsError::Full(n) => format!("Dream's filesystem is full (the limit is {n} bytes)"),
-        FsError::TooManyEntries(n) => format!("Dream's filesystem has too many entries (the limit is {n})"),
+        FsError::TooManyEntries(n) => {
+            format!("Dream's filesystem has too many entries (the limit is {n})")
+        }
         FsError::TooDeep(n) => format!("it is nested too deep (the limit is {n} folders)"),
         FsError::NameTooLong(n) => format!("a name in it is too long (the limit is {n} bytes)"),
         FsError::PathTooLong(n) => format!("it is too long (the limit is {n} bytes)"),

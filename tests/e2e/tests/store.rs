@@ -652,7 +652,11 @@ fn a_stored_file_where_a_top_folder_must_be_is_a_one_line_boot_error() -> Result
         };
         drop(launch()?.start()?);
         // Damage the store from outside: /home becomes a file.
-        let db = home.path().join("computers").join("default").join("dream.db");
+        let db = home
+            .path()
+            .join("computers")
+            .join("default")
+            .join("dream.db");
         let conn = rusqlite::Connection::open(&db).expect("open dream.db");
         conn.execute_batch(
             "DELETE FROM files WHERE path = '/home' OR path LIKE '/home/%';

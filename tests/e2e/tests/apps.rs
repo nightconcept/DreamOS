@@ -645,6 +645,40 @@ fn a_line_without_files_does_not_wait_for_a_line_that_holds_them() -> Result<(),
 }
 
 #[test]
+fn more_running_lines_than_cores_do_not_stop_the_server() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    install(&dream, "spin", SPIN)?;
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let mut free = session(&dream)?;
+    let mut loops = Vec::new();
+    for _ in 0..=cores {
+        loops.push(session(&dream)?);
+    }
+    // Every loop runs at once (their output comes only when they end), so
+    // more lines run than the server has worker threads.
+    for term in &mut loops {
+        term.send("spin\r")?;
+    }
+    let sent = Instant::now();
+    // Lines run off the server's workers: for 1.5 s, the page and a free
+    // session answer at once.
+    while sent.elapsed() < Duration::from_millis(1500) {
+        let started = Instant::now();
+        ok(&mut free, "echo free", "free")?;
+        assert_eq!(dream.get("/")?.status, 200);
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(1),
+            "the free session took {took:?}"
+        );
+    }
+    for term in &mut loops {
+        term.expect("drsh::app::time_limit", WAIT)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn an_app_reads_only_the_recorded_clock() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(
