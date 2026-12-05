@@ -19,9 +19,12 @@
 //! `wait-mid-commit` and `wait-after-commit` are the same four points in
 //! that transition of the waiting line that holds `<text>`.
 //!
-//! Two points panic instead of killing (a test of the panic path, see
+//! Three points panic instead of killing (a test of the panic path, see
 //! "Panics" in `session.rs`):
 //!
+//! - `panic-in-line`: in the line, as it writes a file, before the
+//!   filesystem changes. drsh's per-line guard catches the panic: the line
+//!   fails with one error, and its earlier changes are undone.
 //! - `panic-in-change`: inside a change of Dream's filesystem, after the
 //!   tree changed and before the change is logged for its undo. drsh's
 //!   per-line guard catches the panic.
@@ -36,6 +39,7 @@ pub enum Point {
     BeforeCommit,
     MidCommit,
     AfterCommit,
+    PanicInLine,
     PanicInChange,
     PanicInCommit,
 }
@@ -64,6 +68,7 @@ mod imp {
                 "before-commit" => Point::BeforeCommit,
                 "mid-commit" => Point::MidCommit,
                 "after-commit" => Point::AfterCommit,
+                "panic-in-line" => Point::PanicInLine,
                 "panic-in-change" => Point::PanicInChange,
                 "panic-in-commit" => Point::PanicInCommit,
                 _ => return None,
@@ -91,7 +96,7 @@ mod imp {
     pub fn hit(point: Point) {
         if ARMED.get() && plan().is_some_and(|(p, _, _)| *p == point) {
             match point {
-                Point::PanicInChange | Point::PanicInCommit => {
+                Point::PanicInLine | Point::PanicInChange | Point::PanicInCommit => {
                     // Once: the panic path itself must not panic again.
                     ARMED.set(false);
                     panic!("DREAM_FAULT: a test panic at {point:?}");

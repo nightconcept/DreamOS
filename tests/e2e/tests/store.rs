@@ -677,3 +677,26 @@ fn a_stored_file_where_a_top_folder_must_be_is_a_one_line_boot_error() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn a_panic_in_a_line_is_one_error_and_undoes_the_line() -> Result<(), Error> {
+    for backend in BACKENDS {
+        let dream = start(backend, Some("panic-in-line:boom"))?;
+        let mut term = session(&dream)?;
+        // The mkdir runs, then the save panics (a bug): drsh's per-line
+        // guard makes it one error, and the mkdir is undone.
+        let got = out(&mut term, "mkdir half | \"x\" | save half/boom.txt")?;
+        assert_eq!(
+            got,
+            "Error: drsh::shell::internal\n  × something went wrong inside the shell; the line was stopped",
+            "{backend}"
+        );
+        // The session works on, and nothing of the line was saved.
+        ok(&mut term, "[(ls).name] | to text", "[]")?;
+        ok(&mut term, "\"after\" | save after.txt", "")?;
+        let dream = dream.restart()?;
+        let mut term = session(&dream)?;
+        ok(&mut term, "[(ls).name] | to text", "[\"after.txt\"]")?;
+    }
+    Ok(())
+}

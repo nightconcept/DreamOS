@@ -57,7 +57,7 @@ the process kills itself at `accept`, `before-commit`, `mid-commit` or
 `after-commit` of the line that holds `<text>`. With a `wait-` prefix
 (`wait-mid-commit`) it kills at that point of the commit a waiting line
 makes when its timer fires. The points
-`panic-in-change` and `panic-in-commit` panic there instead, as a bug
+`panic-in-line`, `panic-in-change` and `panic-in-commit` panic there instead, as a bug
 would: the panic path must save nothing of the line. A new backend joins
 `BACKENDS` and must pass all of it.
 

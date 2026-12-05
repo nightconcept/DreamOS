@@ -49,7 +49,7 @@ Rules:
 | F2-02 r2 | No cap on total session variable memory: a session can add about 16 MB per line without bound | F3-03b · the_session_variables_together_stay_under_16_mib |
 | F2-02 r2 | Float arithmetic still yields `Infinity`/`NaN` (only literals are rejected); these have no JSON form and must be handled before the F2-06 app boundary | F2-06 · infinity_and_nan_cross_the_app_boundary |
 | F2-02 r2 | `[1] == [1.0]` is false while `1 == 1.0` is true | F3-03a · an_int_equals_the_same_float_inside_lists_and_records |
-| F2-02 r2 | The per-line panic guard has no test (no input reaches it); it cannot catch a stack overflow |
+| F2-02 r2 | The per-line panic guard has no test (no input reaches it); it cannot catch a stack overflow | F3-03b · a_panic_in_a_line_is_one_error_and_undoes_the_line |
 | F2-02 r1 | `[1, , 2]` and `{a: 1,,}` are accepted (repeated commas skipped) | F3-03a · two_commas_in_a_row_are_an_error |
 | F2-02 r1 | Evaluation runs synchronously on a tokio worker thread (bounded by the work limit: 13 ms release, 64 ms debug) | F3-03b · more_running_lines_than_cores_do_not_stop_the_server |
 | F2-02 r1 | `1.`, `.5` and `1e3` give `unknown command`; a "not a number" hint would be clearer | F3-03a · floats_take_nushell_forms_and_a_bad_number_says_so |

@@ -229,8 +229,8 @@ target/              every build and test output (gitignored)
     `DREAM_FAULT=<point>:<text>` kills the process at `accept`,
     `before-commit`, `mid-commit` or `after-commit` of the first transition
     whose input holds `<text>`; `wait-<point>` does it in the commit of a
-    waiting line, and `panic-in-change` or `panic-in-commit` panic as a bug
-    would. A panic never commits half a line: the computer reloads its
+    waiting line, and `panic-in-line`, `panic-in-change` or `panic-in-commit` panic
+    as a bug would. A panic never commits half a line: the computer reloads its
     filesystem from the store and the session ends (`session.rs`, "Panics").
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and

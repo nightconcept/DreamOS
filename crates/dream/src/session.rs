@@ -772,6 +772,7 @@ impl Host for Line<'_> {
     }
 
     fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {
+        fault::hit(Point::PanicInLine);
         self.fs().write(path, text, clock_now())
     }
 
