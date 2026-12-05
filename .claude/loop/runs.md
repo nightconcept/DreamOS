@@ -8,3 +8,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 19:34 | F1-01 | reviewer | opus | item/F1-01 | started r1
 - 2026-12-04 19:35 | F1-01 | reviewer | opus | item/F1-01 | PASS r1, merged
 - 2026-12-04 19:35 | F1-02 | implementer | opus | item/F1-02 | started
+- 2026-12-04 19:39 | F1-02 | implementer | opus | item/F1-02 | done 12586b5
+- 2026-12-04 19:39 | F1-02 | reviewer | opus | item/F1-02 | started r1

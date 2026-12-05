@@ -38,7 +38,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - `just build`, `just check` and `just test` pass. CI is green on Linux and Windows.
 
 ### F1-02 · e2e harness
-- status: implementing
+- status: reviewing
 - deps: F1-01
 - model: opus
 - done when:
