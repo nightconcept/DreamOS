@@ -144,6 +144,7 @@ enum Mode {
     /// A bare word is a string: `echo hello`, `[a, b]`.
     Normal,
     /// A bare identifier is a column of the current row: `where size > 1kb`.
+    /// Right after a comparison, it is a string: `where type == dir`.
     Row,
 }
 
@@ -628,6 +629,9 @@ impl Parser {
         let mut values: Vec<(Expr, usize)> = Vec::new();
         // `None` is a prefix `not`, with the span of the word.
         let mut ops: Vec<(Option<Op>, Span)> = Vec::new();
+        // In a row condition, the value right after a comparison reads bare
+        // words as strings, as in Nushell: `where type == dir`.
+        let mut right = false;
         loop {
             // A value, after any number of `not`.
             while self.peek_word() == Some("not") {
@@ -635,10 +639,11 @@ impl Parser {
                 self.pos += 1;
                 self.enter()?;
             }
-            values.push(self.term(mode)?);
+            values.push(self.term(if right { Mode::Normal } else { mode })?);
             let Some(op) = self.peek_word().and_then(Op::from_word) else {
                 break;
             };
+            right = op.is_comparison();
             while let Some(&(top, at)) = ops.last() {
                 if precedence(top) < precedence(Some(op)) {
                     break;

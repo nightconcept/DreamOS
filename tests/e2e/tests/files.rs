@@ -35,8 +35,8 @@ fn fails(term: &mut Terminal, line: &str, name: &str, message: &str) -> Result<S
     Ok(got)
 }
 
-/// The names in the current folder, compact: `got ["a", "b"]`.
-const NAMES: &str = "echo got (ls).name";
+/// The names in the current folder, compact: `["a", "b"]`.
+const NAMES: &str = "[(ls).name] | to text";
 
 #[test]
 fn ls_lists_a_folder_as_a_table() -> Result<(), Error> {
@@ -64,15 +64,19 @@ fn ls_lists_a_folder_as_a_table() -> Result<(), Error> {
         ),
     )?;
     // The columns of a row, with a datetime for `modified`.
-    ok(&mut term, "echo got (ls).0.modified | describe", "string")?;
+    ok(
+        &mut term,
+        "[(ls).0.modified] | to text | describe",
+        "string",
+    )?;
     ok(&mut term, "(ls).0.modified | describe", "datetime")?;
     // A folder's entries are named below the path as typed.
     ok(
         &mut term,
-        "echo got (ls notes).name (ls notes).size",
-        "got [\"notes/a.txt\"] [5 B]",
+        "[(ls notes).name (ls notes).size] | to text",
+        "[\"notes/a.txt\"]\n[5 B]",
     )?;
-    ok(&mut term, "echo got (ls b.txt).name", "got [\"b.txt\"]")?;
+    ok(&mut term, "[(ls b.txt).name] | to text", "[\"b.txt\"]")?;
     fails(
         &mut term,
         "ls nope",
@@ -146,11 +150,11 @@ fn mkdir_makes_folders_and_their_parents() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
     ok(&mut term, "mkdir x/y/z w", "")?;
-    ok(&mut term, NAMES, "got [\"w\", \"x\"]")?;
+    ok(&mut term, NAMES, "[\"w\", \"x\"]")?;
     ok(
         &mut term,
-        "echo got (ls x/y).name (ls x/y).type",
-        "got [\"x/y/z\"] [\"dir\"]",
+        "[(ls x/y).name (ls x/y).type] | to text",
+        "[\"x/y/z\"]\n[\"dir\"]",
     )?;
     // A folder that exists is fine.
     ok(&mut term, "mkdir x", "")?;
@@ -177,8 +181,8 @@ fn touch_makes_empty_files() -> Result<(), Error> {
     ok(&mut term, "touch a.txt b.txt", "")?;
     ok(
         &mut term,
-        "echo got (ls).name (ls).size",
-        "got [\"a.txt\", \"b.txt\"] [0 B, 0 B]",
+        "[(ls).name (ls).size] | to text",
+        "[\"a.txt\", \"b.txt\"]\n[0 B, 0 B]",
     )?;
     // Touching a file keeps its text.
     ok(&mut term, "\"keep\" | save --force a.txt", "")?;
@@ -236,12 +240,12 @@ fn mv_moves_and_renames() -> Result<(), Error> {
     let mut term = session(&dream)?;
     ok(&mut term, "\"text\" | save a.txt", "")?;
     ok(&mut term, "mv a.txt b.txt", "")?;
-    ok(&mut term, NAMES, "got [\"b.txt\"]")?;
+    ok(&mut term, NAMES, "[\"b.txt\"]")?;
     ok(&mut term, "mkdir d", "")?;
     ok(&mut term, "mv b.txt d", "")?;
     ok(&mut term, "cat d/b.txt", "text")?;
     ok(&mut term, "mv d e", "")?;
-    ok(&mut term, NAMES, "got [\"e\"]")?;
+    ok(&mut term, NAMES, "[\"e\"]")?;
     ok(&mut term, "cat e/b.txt", "text")?;
     fails(
         &mut term,
@@ -265,7 +269,7 @@ fn rm_removes_files_and_folders_with_recursive() -> Result<(), Error> {
     ok(&mut term, "touch a b", "")?;
     ok(&mut term, "mkdir d/inner", "")?;
     ok(&mut term, "rm a b", "")?;
-    ok(&mut term, NAMES, "got [\"d\"]")?;
+    ok(&mut term, NAMES, "[\"d\"]")?;
     let error = fails(
         &mut term,
         "rm d",
@@ -274,7 +278,7 @@ fn rm_removes_files_and_folders_with_recursive() -> Result<(), Error> {
     )?;
     assert!(error.contains("help: use `rm --recursive` to remove a folder"));
     ok(&mut term, "rm --recursive d", "")?;
-    ok(&mut term, NAMES, "got []")?;
+    ok(&mut term, NAMES, "[]")?;
     fails(
         &mut term,
         "rm --recursive /home",
@@ -399,26 +403,26 @@ fn find_walks_below_the_folder_by_pattern_or_condition() -> Result<(), Error> {
     ok(&mut term, "touch notes/old/a.txt todo.md", "")?;
     ok(
         &mut term,
-        "echo got (find).name",
-        "got [\"notes\", \"notes/big.txt\", \"notes/old\", \"notes/old/a.txt\", \"todo.md\"]",
+        "[(find).name] | to text",
+        "[\"notes\", \"notes/big.txt\", \"notes/old\", \"notes/old/a.txt\", \"todo.md\"]",
     )?;
     ok(
         &mut term,
-        "echo got (find *.txt).name",
-        "got [\"notes/big.txt\", \"notes/old/a.txt\"]",
+        "[(find *.txt).name] | to text",
+        "[\"notes/big.txt\", \"notes/old/a.txt\"]",
     )?;
     ok(
         &mut term,
-        "echo got (find { |it| $it.size > 10b }).name",
-        "got [\"notes/big.txt\"]",
+        "[(find { |it| $it.size > 10b }).name] | to text",
+        "[\"notes/big.txt\"]",
     )?;
     ok(
         &mut term,
-        "echo got (find { |it| $it.type == dir }).name",
-        "got [\"notes\", \"notes/old\"]",
+        "[(find { |it| $it.type == dir }).name] | to text",
+        "[\"notes\", \"notes/old\"]",
     )?;
     ok(&mut term, "cd notes", "")?;
-    ok(&mut term, "echo got (find a*).name", "got [\"old/a.txt\"]")?;
+    ok(&mut term, "[(find a*).name] | to text", "[\"old/a.txt\"]")?;
     fails(
         &mut term,
         "find { |it| $it.size }",
@@ -448,7 +452,7 @@ fn du_gives_the_size_of_each_path() -> Result<(), Error> {
             "╰───┴───────┴──────╯",
         ),
     )?;
-    ok(&mut term, "echo got (du d/e).size", "got [3 B]")?;
+    ok(&mut term, "[(du d/e).size] | to text", "[3 B]")?;
     fails(
         &mut term,
         "du nope",
@@ -480,10 +484,10 @@ fn paths_stay_inside_dreams_own_filesystem() -> Result<(), Error> {
     // `..` above the root stays at the root, which holds only /home.
     ok(
         &mut term,
-        "echo got (ls /../../..).name",
-        "got [\"/../../../home\"]",
+        "[(ls /../../..).name] | to text",
+        "[\"/../../../home\"]",
     )?;
-    ok(&mut term, "echo got (ls /).name", "got [\"/home\"]")?;
+    ok(&mut term, "[(ls /).name] | to text", "[\"/home\"]")?;
     // Host paths do not exist here.
     fails(
         &mut term,
@@ -525,19 +529,19 @@ fn a_line_that_fails_changes_no_file() -> Result<(), Error> {
         "drsh::shell::not_found",
         "`nope` does not exist",
     )?;
-    ok(&mut term, NAMES, "got []")?;
+    ok(&mut term, NAMES, "[]")?;
     // A waiting line stopped with Ctrl-C changes nothing either.
     term.send("mkdir waited | sleep 10sec\r")?;
     term.expect("sleep 10sec", WAIT)?;
     term.send("\x03")?;
     term.expect("^C", WAIT)?;
     term.expect("❯", WAIT)?;
-    ok(&mut term, NAMES, "got []")?;
+    ok(&mut term, NAMES, "[]")?;
     // A waiting line that ends keeps its changes.
     term.send("mkdir kept | sleep 10ms\r")?;
     term.expect("sleep 10ms", WAIT)?;
     term.expect("❯", WAIT)?;
-    ok(&mut term, NAMES, "got [\"kept\"]")?;
+    ok(&mut term, NAMES, "[\"kept\"]")?;
     Ok(())
 }
 
@@ -552,7 +556,7 @@ fn files_and_the_filesystem_have_size_limits() -> Result<(), Error> {
         ok(&mut term, "let s = $s + $s", "")?;
     }
     ok(&mut term, "$s | save one-mib.txt", "")?;
-    ok(&mut term, "echo got (ls one-mib.txt).size", "got [1.0 MB]")?;
+    ok(&mut term, "[(ls one-mib.txt).size] | to text", "[1.0 MB]")?;
     fails(
         &mut term,
         "$s + x | save too-big.txt",
@@ -603,9 +607,9 @@ fn end_of_wait(term: &mut Terminal) -> Result<String, Error> {
     Ok(lines.join("\n").trim().to_owned())
 }
 
-/// The names in a compact list, like `got ["a", "b"]`.
+/// The names in a compact list, like `["a", "b"]`.
 fn names(text: &str) -> Vec<String> {
-    let list = text.trim_start_matches("got [").trim_end_matches(']');
+    let list = text.trim_start_matches('[').trim_end_matches(']');
     list.split(", ")
         .filter(|n| !n.is_empty())
         .map(|n| n.trim_matches('"').to_owned())
@@ -624,8 +628,8 @@ fn a_waiting_line_never_overwrites_another_sessions_files() -> Result<(), Error>
     ok(&mut b, "\"important work\" | save proj/b-file.txt", "")?;
     ok(
         &mut b,
-        "echo got (ls proj).name",
-        "got [\"proj/b-file.txt\"]",
+        "[(ls proj).name] | to text",
+        "[\"proj/b-file.txt\"]",
     )?;
     assert_eq!(end_of_wait(&mut a)?, "");
     ok(&mut b, "cat proj/b-file.txt", "important work")?;
@@ -652,7 +656,7 @@ fn a_waiting_line_fails_cleanly_when_its_files_changed() -> Result<(), Error> {
     // Nothing is lost: A's line changed nothing, and B's file stays.
     ok(&mut a, "cat note.txt", "note")?;
     ok(&mut a, "cat d", "f")?;
-    ok(&mut a, NAMES, "got [\"d\", \"note.txt\"]")?;
+    ok(&mut a, NAMES, "[\"d\", \"note.txt\"]")?;
     Ok(())
 }
 
@@ -675,7 +679,7 @@ fn a_waiting_line_with_many_paths_commits_when_nothing_else_did() -> Result<(), 
     ok(&mut a, "echo (ls).name.200", "f99")?;
     start_waiting(&mut a, &format!("rm {} | sleep 1sec", many(200)))?;
     assert_eq!(end_of_wait(&mut a)?, "");
-    ok(&mut a, NAMES, "got []")?;
+    ok(&mut a, NAMES, "[]")?;
     // Past the tracked paths too.
     start_waiting(&mut a, &format!("touch {} | sleep 1sec", many(300)))?;
     assert_eq!(end_of_wait(&mut a)?, "");
@@ -699,7 +703,7 @@ fn a_waiting_line_with_many_paths_fails_on_any_other_commit() -> Result<(), Erro
         "{got}"
     );
     // Nothing of A was saved, and B's file stays.
-    ok(&mut a, NAMES, "got [\"elsewhere\"]")?;
+    ok(&mut a, NAMES, "[\"elsewhere\"]")?;
     ok(&mut a, "cat elsewhere/x.txt", "x")?;
     Ok(())
 }
@@ -724,7 +728,7 @@ fn racing_copies_moves_and_removes_of_two_sessions_never_tear() -> Result<(), Er
         let got = end_of_wait(&mut a)?;
         assert!(got.contains(CHANGED), "{a_line}: {got}");
     }
-    ok(&mut a, NAMES, "got [\"g.txt\", \"z.txt\"]")?;
+    ok(&mut a, NAMES, "[\"g.txt\", \"z.txt\"]")?;
     ok(&mut a, "cat g.txt", "new")?;
     // Lines that use other paths both commit.
     start_waiting(&mut a, "\"a\" | save a.txt | sleep 1sec")?;
@@ -750,9 +754,9 @@ fn racing_copies_moves_and_removes_of_two_sessions_never_tear() -> Result<(), Er
     // Every folder, at any depth, holds exactly its one f.txt.
     let dirs = names(&out(
         &mut a,
-        "echo got (find { |it| $it.type == \"dir\" }).name",
+        "[(find { |it| $it.type == \"dir\" }).name] | to text",
     )?);
-    let files = names(&out(&mut a, "echo got (find f.txt).name")?);
+    let files = names(&out(&mut a, "[(find f.txt).name] | to text")?);
     let mut whole: Vec<String> = dirs.iter().map(|d| format!("{d}/f.txt")).collect();
     whole.sort();
     let mut files = files;
@@ -774,7 +778,7 @@ fn kill_drops_the_changes_of_a_waiting_line() -> Result<(), Error> {
     // Well past the end of the wait, nothing was saved.
     start_waiting(&mut two, "sleep 2sec")?;
     assert_eq!(end_of_wait(&mut two)?, "");
-    ok(&mut two, NAMES, "got []")?;
+    ok(&mut two, NAMES, "[]")?;
     Ok(())
 }
 
@@ -811,9 +815,9 @@ fn a_waiting_line_checks_the_limits_again_when_it_commits() -> Result<(), Error>
     // Only B's copies are there.
     ok(
         &mut a,
-        "echo got (ls).name",
+        "[(ls).name] | to text",
         concat!(
-            "got [\"b1\", \"b2\", \"b3\", \"b4\", \"b5\", \"b6\", \"b7\", ",
+            "[\"b1\", \"b2\", \"b3\", \"b4\", \"b5\", \"b6\", \"b7\", ",
             "\"b8\", \"b9\", \"one.txt\"]"
         ),
     )?;
@@ -839,8 +843,8 @@ fn touch_on_a_big_folder_copies_nothing() -> Result<(), Error> {
     );
     ok(
         &mut term,
-        "echo got (ls big).name",
-        "got [\"big/f1\", \"big/f2\", \"big/f3\", \"big/f4\"]",
+        "[(ls big).name] | to text",
+        "[\"big/f1\", \"big/f2\", \"big/f3\", \"big/f4\"]",
     )?;
     // The root can be touched too: only its time changes.
     ok(&mut term, "touch /", "")?;
@@ -906,6 +910,6 @@ fn copy_and_move_to_the_same_path_or_into_itself_say_so() -> Result<(), Error> {
         "drsh::shell::protected",
         "`/home` is a system folder: it cannot be removed or moved",
     )?;
-    ok(&mut term, NAMES, "got [\"a.txt\"]")?;
+    ok(&mut term, NAMES, "[\"a.txt\"]")?;
     Ok(())
 }

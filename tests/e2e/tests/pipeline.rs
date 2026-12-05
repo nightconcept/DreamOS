@@ -44,9 +44,9 @@ fn fails(term: &mut Terminal, line: &str, message: &str) -> Result<(), Error> {
 /// The session still answers, and another session on the same computer
 /// answers too.
 fn still_answers(dream: &Dream, term: &mut Terminal) -> Result<(), Error> {
-    run(term, "echo still here", "still here")?;
+    run(term, "echo \"still here\"", "still here")?;
     let mut other = session(dream)?;
-    run(&mut other, "echo other session", "other session")
+    run(&mut other, "echo \"other session\"", "other session")
 }
 
 // --- Literals ---
@@ -235,7 +235,18 @@ fn arithmetic_follows_precedence_and_types() -> Result<(), Error> {
 fn commands_take_positional_args_and_flags() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    run(&mut term, "echo hello dream", "hello dream")?;
+    // As in Nushell, `echo` with more than one argument gives a list.
+    run(
+        &mut term,
+        "echo hello dream",
+        concat!(
+            "╭───┬───────╮\n",
+            "│ 0 │ hello │\n",
+            "│ 1 │ dream │\n",
+            "╰───┴───────╯",
+        ),
+    )?;
+    run(&mut term, "echo \"hello dream\"", "hello dream")?;
     run(
         &mut term,
         "echo [1, 2]",
@@ -468,13 +479,20 @@ fn in_a_row_condition_a_bare_name_is_a_column_and_dollar_is_a_variable() -> Resu
     )?;
     run(
         &mut term,
-        "$people | where $age > age | each { |p| $p.name }",
+        "$people | where $age > $it.age | each { |p| $p.name }",
         concat!("╭───┬─────╮\n", "│ 0 │ bob │\n", "╰───┴─────╯",),
+    )?;
+    // Right after a comparison, a bare word is a string, as in Nushell
+    // (F2-05): `where type == dir`.
+    run(
+        &mut term,
+        "$people | where name == ada | each { |p| $p.age }",
+        concat!("╭───┬────╮\n", "│ 0 │ 36 │\n", "╰───┴────╯",),
     )?;
     fails(
         &mut term,
-        "$people | where name == ada",
-        "there is no column `ada`",
+        "$people | where $age > age",
+        "cannot compare int and string",
     )?;
     Ok(())
 }
@@ -667,8 +685,7 @@ fn huge_lines_fail_cleanly() -> Result<(), Error> {
     )?;
     // A long line under the limit runs.
     let words = "x ".repeat(30_000);
-    term.send(&format!("echo {words}\r"))?;
-    term.expect(&format!("\r\n{}\r\n", words.trim_end()), WAIT)?;
+    run(&mut term, &format!("echo {words}| length"), "30000")?;
     // A huge unknown command name is cut short in the error.
     fails(
         &mut term,
@@ -950,6 +967,6 @@ fn output_is_capped_per_line() -> Result<(), Error> {
             "─".repeat(394)
         ),
     )?;
-    fails(&mut term, "echo $s $s", too_big)?;
+    fails(&mut term, "[$s $s] | to text", too_big)?;
     still_answers(&dream, &mut term)
 }

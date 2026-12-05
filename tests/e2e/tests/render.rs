@@ -305,5 +305,5 @@ fn huge_values_show_the_first_rows_and_how_many_more() -> Result<(), Error> {
     assert!(shown > 100 && shown < 1_000, "{shown} rows shown");
     // The session keeps working.
     term.resize(80, 40)?;
-    run(&mut term, "echo still here", "still here")
+    run(&mut term, "echo \"still here\"", "still here")
 }

@@ -22,12 +22,14 @@ mod convert;
 mod editor;
 mod error;
 mod eval;
+mod filters;
 mod keys;
 mod lexer;
 mod parser;
 mod path;
 mod prompt;
 mod render;
+mod text;
 pub mod theme;
 mod value;
 

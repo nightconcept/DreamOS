@@ -107,6 +107,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         rows: Vec::new(),
         steps: 0,
         wait_ms: 0,
+        cols,
         cwd: ctx.cwd.to_owned(),
         cd: None,
         clear: false,
@@ -168,6 +169,8 @@ pub(crate) struct Eval<'v> {
     rows: Vec<usize>,
     steps: u64,
     wait_ms: u64,
+    /// The terminal width, for `table`.
+    pub(crate) cols: u16,
     /// The current folder, as `cd` leaves it during the line.
     pub(crate) cwd: String,
     /// The folder `cd` went to, if it ran.
@@ -194,6 +197,16 @@ impl Eval<'_> {
         charge_copy(&mut self.steps, value)
     }
 
+    /// The value at a column path in `value`, charged as it is copied.
+    pub(crate) fn follow_path(&mut self, value: &Value, path: &[Member]) -> Result<Value, Error> {
+        follow(&mut self.steps, value, path)
+    }
+
+    /// `value` drawn as at the end of a line, for `table`.
+    pub(crate) fn draw(&mut self, value: &Value) -> Result<String, Error> {
+        render::display(value, self.cols, &mut self.steps)
+    }
+
     /// Charge for walking `value`, and fail if it nests too deep. Run after
     /// each step of a pipeline.
     fn check(&mut self, value: &Value) -> Result<(), Error> {
@@ -201,7 +214,7 @@ impl Eval<'_> {
     }
 
     /// The text of a value, at most [`MAX_OUTPUT`] bytes, charged by length.
-    fn render(&mut self, value: &Value) -> Result<String, Error> {
+    pub(crate) fn render(&mut self, value: &Value) -> Result<String, Error> {
         let text = value.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
         self.charge(1 + text.len() as u64 / 16)?;
         Ok(text)
@@ -246,7 +259,7 @@ impl Eval<'_> {
     }
 
     /// `echo`: no argument gives nothing, one gives its value, and more give
-    /// their texts joined by spaces.
+    /// the list of their values, as in Nushell.
     fn echo(&mut self, args: &[Expr]) -> Result<Value, Error> {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
@@ -255,17 +268,7 @@ impl Eval<'_> {
         if values.len() < 2 {
             return Ok(values.pop().unwrap_or(Value::Nothing));
         }
-        let mut text = String::new();
-        for (i, value) in values.iter().enumerate() {
-            if i > 0 {
-                text.push(' ');
-            }
-            text.push_str(&self.render(value)?);
-            if text.len() > MAX_OUTPUT {
-                return Err(output_too_big());
-            }
-        }
-        Ok(Value::String(text))
+        Ok(Value::list(values))
     }
 
     /// `sleep <duration>`, whose name is at `at`: add to the line's wait.
@@ -307,7 +310,7 @@ impl Eval<'_> {
     }
 
     /// The rows of a list or table input, for `cmd` (its name at `at`).
-    fn rows(&mut self, cmd: &str, at: Span, input: Value) -> Result<Vec<Value>, Error> {
+    pub(crate) fn rows(&mut self, cmd: &str, at: Span, input: Value) -> Result<Vec<Value>, Error> {
         let kind = input.type_name();
         if let Value::Table { columns, rows } = &input {
             // Each row becomes a record with its own copy of the column names.
@@ -356,7 +359,9 @@ impl Eval<'_> {
     }
 
     /// `each { |x| … }`: the block's value for each row. A block that gives
-    /// nothing adds nothing, unless `--keep-empty` is set.
+    /// nothing adds nothing, unless `--keep-empty` is set. Any other input
+    /// (a record, a string) runs the block once and gives its value, as in
+    /// Nushell; nothing gives nothing.
     fn each(
         &mut self,
         block: &Block,
@@ -364,19 +369,39 @@ impl Eval<'_> {
         at: Span,
         input: Value,
     ) -> Result<Value, Error> {
+        match input {
+            Value::List(_) | Value::Table { .. } => {}
+            Value::Nothing => return Ok(Value::Nothing),
+            single => {
+                self.charge(1)?;
+                self.charge_copy(&single)?;
+                return self.run_block(block, single.clone(), single);
+            }
+        }
         let mut out = Vec::new();
         for row in self.rows("each", at, input)? {
             self.charge(1)?;
             self.charge_copy(&row)?;
-            self.scope.push((block.param.clone(), row.clone()));
-            let result = self.pipeline(&block.body, row);
-            self.scope.pop();
-            let value = result?;
+            let value = self.run_block(block, row.clone(), row)?;
             if keep_empty || value != Value::Nothing {
                 out.push(value);
             }
         }
         Ok(Value::list(out))
+    }
+
+    /// Run `block` with `param` bound to its parameter and `input` as its
+    /// pipeline input.
+    pub(crate) fn run_block(
+        &mut self,
+        block: &Block,
+        param: Value,
+        input: Value,
+    ) -> Result<Value, Error> {
+        self.scope.push((block.param.clone(), param));
+        let result = self.pipeline(&block.body, input);
+        self.scope.pop();
+        result
     }
 
     /// Evaluate an expression. A bare column name reads the row of the
@@ -532,7 +557,7 @@ pub(crate) fn output_too_big() -> Error {
 /// keys and column names included. It also fails when the value nests deeper
 /// than [`MAX_VALUE_DEPTH`]. The walk uses a stack, not recursion, and stops
 /// as soon as the budget runs out. Call it before the copy is made.
-fn charge_copy(total: &mut u64, value: &Value) -> Result<(), Error> {
+pub(crate) fn charge_copy(total: &mut u64, value: &Value) -> Result<(), Error> {
     let text = |s: &str| 1 + s.len() as u64 / 16;
     let too_deep = || {
         Error::whole(
@@ -570,6 +595,14 @@ fn charge_copy(total: &mut u64, value: &Value) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// The steps a copy of `value` costs (see [`charge_copy`]). `Err` if it
+/// alone is past the work limit, or nests too deep.
+pub(crate) fn cost(value: &Value) -> Result<u64, Error> {
+    let mut steps = 0;
+    charge_copy(&mut steps, value)?;
+    Ok(steps)
 }
 
 /// Follow a column path: `.name` reads a field (or a column of a table or a
@@ -719,8 +752,25 @@ fn compare_int_float(n: i64, f: f64) -> Option<Ordering> {
     }
 }
 
+/// How `<` orders two values: numbers, strings, filesizes, durations or
+/// datetimes of one kind. `None` if they are of kinds that do not compare;
+/// `Some(None)` if they do but are unordered (a NaN).
+pub(crate) fn order(left: &Value, right: &Value) -> Option<Option<Ordering>> {
+    use Value::{Duration, Filesize, Float, Int};
+    Some(match (left, right) {
+        (Filesize(a), Filesize(b)) | (Duration(a), Duration(b)) => a.partial_cmp(b),
+        (Value::String(a), Value::String(b)) => a.partial_cmp(b),
+        (Value::Datetime(a), Value::Datetime(b)) => a.unix_ms.partial_cmp(&b.unix_ms),
+        (Int(a), Int(b)) => a.partial_cmp(b),
+        (Int(n), Float(f)) => compare_int_float(*n, *f),
+        (Float(f), Int(n)) => compare_int_float(*n, *f).map(Ordering::reverse),
+        (Float(a), Float(b)) => a.partial_cmp(b),
+        _ => return None,
+    })
+}
+
 /// Apply a comparison or arithmetic operator.
-fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error> {
+pub(crate) fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error> {
     use Value::{Duration, Filesize, Float, Int};
     let overflow = || Error::new(name::OVERFLOW, "the result is too big").label("too big");
     let mismatch = || {
@@ -753,17 +803,9 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error> {
             Ok(Value::Bool(same == (op == Op::Eq)))
         }
         Op::Lt | Op::Le | Op::Gt | Op::Ge => {
-            let order = match (left, right) {
-                (Filesize(a), Filesize(b)) | (Duration(a), Duration(b)) => a.partial_cmp(b),
-                (Value::String(a), Value::String(b)) => a.partial_cmp(b),
-                (Value::Datetime(a), Value::Datetime(b)) => a.unix_ms.partial_cmp(&b.unix_ms),
-                (Int(a), Int(b)) => a.partial_cmp(b),
-                (Int(n), Float(f)) => compare_int_float(*n, *f),
-                (Float(f), Int(n)) => compare_int_float(*n, *f).map(Ordering::reverse),
-                _ => match (as_f64(left), as_f64(right)) {
-                    (Some(a), Some(b)) => a.partial_cmp(&b),
-                    _ => return Err(mismatch()),
-                },
+            let order = match order(left, right) {
+                Some(order) => order,
+                None => return Err(mismatch()),
             };
             // NaN compares false with everything.
             Ok(Value::Bool(order.is_some_and(|o| match op {

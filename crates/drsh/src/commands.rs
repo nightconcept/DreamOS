@@ -1,5 +1,7 @@
 //! The builtins of the Files and System families (`docs/repo/drsh.md`,
-//! "Builtins for the MVP"). Their names and help text are in `builtins.rs`.
+//! "Builtins for the MVP"), and the dispatch to every builtin: the Filters
+//! family is in `filters.rs`, and Text, Formats and Math in `text.rs`. Their
+//! names and help text are in `builtins.rs`.
 //!
 //! Every builtin returns a `Value`. All I/O goes through the [`Host`]
 //! primitives: the files are Dream's own filesystem, never the host's.
@@ -8,7 +10,7 @@
 //! limits.
 
 use crate::builtins;
-use crate::convert;
+use crate::convert::{self, Fail};
 use crate::error::{Error, Span, name};
 use crate::eval::{Eval, shown};
 use crate::parser::{Block, Expr, closest};
@@ -28,16 +30,16 @@ pub struct Args<'c> {
 }
 
 impl Args<'_> {
-    fn has(&self, flag: &str) -> bool {
+    pub(crate) fn has(&self, flag: &str) -> bool {
         self.flags.iter().any(|f| f == flag)
     }
 
-    fn usage(&self) -> String {
+    pub(crate) fn usage(&self) -> String {
         builtins::get(self.name).map_or_else(String::new, |b| format!("usage: {}", b.usage))
     }
 
     /// Check the number of positional arguments.
-    fn arity(&self, min: usize, max: Option<usize>) -> Result<(), Error> {
+    pub(crate) fn arity(&self, min: usize, max: Option<usize>) -> Result<(), Error> {
         let n = self.args.len();
         let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
         if let Some(max) = max
@@ -147,6 +149,21 @@ fn fs_error(error: FsError, text: &str) -> Error {
     }
 }
 
+/// The longest text a builtin makes from a value: as much as the work
+/// limit allows (one step per 16 bytes).
+pub(crate) const TEXT_CAP: usize = 16 * 1024 * 1024;
+
+/// The error for text past [`TEXT_CAP`].
+pub(crate) fn too_much_text() -> Error {
+    Error::whole(
+        name::TOO_MUCH_WORK,
+        format!(
+            "the line does too much work (the limit is {} steps)",
+            crate::eval::MAX_STEPS
+        ),
+    )
+}
+
 /// Why a waiting line could not commit.
 const CHANGED: &str =
     "files changed by another session while this line waited; nothing was saved — run it again";
@@ -230,6 +247,30 @@ impl Eval<'_> {
             "cat" => self.cat(call),
             "find" => self.find(call),
             "du" => self.du(call),
+            "select" => self.select(call, input, true),
+            "reject" => self.select(call, input, false),
+            "get" => self.get(call, &input),
+            "sort-by" => self.sort_by(call, input),
+            "first" => self.first_or_last(call, input, true),
+            "last" => self.first_or_last(call, input, false),
+            "skip" => self.skip(call, input),
+            "length" => self.length(call, &input),
+            "reverse" => self.reverse(call, input),
+            "uniq" => self.uniq(call, input),
+            "group-by" => self.group_by(call, input),
+            "flatten" => self.flatten(call, input),
+            "columns" => self.columns(call, input),
+            "insert" => self.insert_or_update(call, input, true),
+            "update" => self.insert_or_update(call, input, false),
+            "lines" => self.lines(call, input),
+            "split row" | "split chars" | "split words" => self.split(call, input),
+            "str upcase" | "str downcase" | "str contains" | "str trim" | "str replace"
+            | "str length" | "str starts-with" | "str ends-with" => self.str(call, input),
+            "grep" => self.grep(call, input),
+            "wrap" => self.wrap(call, input),
+            "to json" | "to toml" | "to text" | "table" => self.to(call, input),
+            "from json" | "from toml" => self.from(call, input),
+            "math sum" | "math avg" | "math min" | "math max" => self.math(call, input),
             "help" => self.help(call),
             "history" => self.history(call),
             "clear" => {
@@ -271,7 +312,7 @@ impl Eval<'_> {
     }
 
     /// The text of an argument: a string, or a number as it is written.
-    fn text_arg(&mut self, expr: &Expr, what: &str) -> Result<String, Error> {
+    pub(crate) fn text_arg(&mut self, expr: &Expr, what: &str) -> Result<String, Error> {
         match self.expr(expr)? {
             Value::String(s) => Ok(s),
             Value::Int(n) => Ok(n.to_string()),
@@ -581,15 +622,22 @@ impl Eval<'_> {
             other => {
                 self.charge_copy(&other)?;
                 let made = match ext.as_deref() {
-                    Some("json") => convert::to_json(&other),
-                    Some("toml") => convert::to_toml(&other),
-                    _ => Err(format!(
+                    Some("json") => convert::to_json(&other, true, TEXT_CAP).map(|mut t| {
+                        t.push('\n');
+                        t
+                    }),
+                    Some("toml") => convert::to_toml(&other, TEXT_CAP),
+                    _ => Err(Fail::No(format!(
                         "only text can be saved to `{}`; name the file .json or .toml to save {}",
                         shown(&target.text),
                         other.type_name()
-                    )),
+                    ))),
                 };
                 made.map_err(|e| {
+                    let e = match e {
+                        Fail::No(e) => e,
+                        Fail::TooBig => return too_much_text(),
+                    };
                     Error::new(
                         name::CANNOT_SAVE,
                         format!("cannot save {}: {e}", other.type_name()),

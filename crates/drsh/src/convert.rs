@@ -48,83 +48,138 @@ fn json_value(json: &Json) -> Value {
     }
 }
 
-/// Pretty JSON text, two spaces to a level, with record keys in their
-/// order. The caller has checked the value's depth.
-pub fn to_json(value: &Value) -> Result<String, String> {
-    let mut out = String::new();
-    write_json(&mut out, value, 0)?;
-    out.push('\n');
-    Ok(out)
+/// Why a value could not be written as text.
+#[derive(Debug)]
+pub enum Fail {
+    /// The format has no form for a part of the value. The text says why.
+    No(String),
+    /// The text would be longer than the cap.
+    TooBig,
+}
+
+/// JSON text, with record keys in their order: pretty (two spaces to a
+/// level, as Nushell's `to json`) or compact (`--raw`, one line with no
+/// spaces). No line break at the end. The caller has checked the value's
+/// depth. It stops with [`Fail::TooBig`] once the text passes `cap` bytes,
+/// so the memory it uses is bounded.
+pub fn to_json(value: &Value, pretty: bool, cap: usize) -> Result<String, Fail> {
+    let mut out = JsonWriter {
+        out: String::new(),
+        pretty,
+        cap,
+    };
+    out.value(value, 0)?;
+    Ok(out.out)
 }
 
 fn quote(text: &str) -> String {
     Json::String(text.to_owned()).to_string()
 }
 
-fn write_json(out: &mut String, value: &Value, level: usize) -> Result<(), String> {
-    let pad = |n: usize| "  ".repeat(n);
-    match value {
-        Value::Nothing => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Int(n) | Value::Filesize(n) | Value::Duration(n) => {
-            let _ = write!(out, "{n}");
-        }
-        Value::Float(f) if f.is_finite() => {
-            let _ = write!(out, "{f:?}");
-        }
-        Value::Float(f) => return Err(format!("JSON has no form for the float {f}")),
-        Value::String(s) => out.push_str(&quote(s)),
-        Value::Datetime(t) => out.push_str(&quote(&clock::rfc3339(*t))),
-        Value::List(items) => {
-            if items.is_empty() {
-                out.push_str("[]");
-                return Ok(());
-            }
-            out.push_str("[\n");
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(",\n");
-                }
-                out.push_str(&pad(level + 1));
-                write_json(out, item, level + 1)?;
-            }
-            let _ = write!(out, "\n{}]", pad(level));
-        }
-        Value::Record(fields) => write_object(out, fields.iter().map(|(k, v)| (k, v)), level)?,
-        Value::Table { columns, rows } => {
-            out.push_str("[\n");
-            for (i, row) in rows.iter().enumerate() {
-                if i > 0 {
-                    out.push_str(",\n");
-                }
-                out.push_str(&pad(level + 1));
-                write_object(out, columns.iter().zip(row), level + 1)?;
-            }
-            let _ = write!(out, "\n{}]", pad(level));
-        }
-    }
-    Ok(())
+/// The JSON writer's state.
+struct JsonWriter {
+    out: String,
+    pretty: bool,
+    cap: usize,
 }
 
-fn write_object<'v>(
-    out: &mut String,
-    fields: impl ExactSizeIterator<Item = (&'v String, &'v Value)>,
-    level: usize,
-) -> Result<(), String> {
-    if fields.len() == 0 {
-        out.push_str("{}");
-        return Ok(());
-    }
-    out.push_str("{\n");
-    for (i, (key, value)) in fields.enumerate() {
-        if i > 0 {
-            out.push_str(",\n");
+impl JsonWriter {
+    fn check(&self) -> Result<(), Fail> {
+        if self.out.len() > self.cap {
+            return Err(Fail::TooBig);
         }
-        let _ = write!(out, "{}{}: ", "  ".repeat(level + 1), quote(key));
-        write_json(out, value, level + 1)?;
+        Ok(())
     }
-    let _ = write!(out, "\n{}}}", "  ".repeat(level));
-    Ok(())
+
+    /// A line break and the padding of `level`, when pretty.
+    fn newline(&mut self, level: usize) -> Result<(), Fail> {
+        if self.pretty {
+            self.out.push('\n');
+            for _ in 0..level {
+                self.out.push_str("  ");
+            }
+        }
+        self.check()
+    }
+
+    fn value(&mut self, value: &Value, level: usize) -> Result<(), Fail> {
+        self.check()?;
+        match value {
+            Value::Nothing => self.out.push_str("null"),
+            Value::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
+            Value::Int(n) | Value::Filesize(n) | Value::Duration(n) => {
+                let _ = write!(self.out, "{n}");
+            }
+            Value::Float(f) if f.is_finite() => {
+                let _ = write!(self.out, "{f:?}");
+            }
+            Value::Float(f) => return Err(Fail::No(format!("JSON has no form for the float {f}"))),
+            Value::String(s) => {
+                if s.len() > self.cap {
+                    return Err(Fail::TooBig);
+                }
+                self.out.push_str(&quote(s));
+            }
+            Value::Datetime(t) => self.out.push_str(&quote(&clock::rfc3339(*t))),
+            Value::List(items) => {
+                if items.is_empty() {
+                    self.out.push_str("[]");
+                    return Ok(());
+                }
+                self.out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push(',');
+                    }
+                    self.newline(level + 1)?;
+                    self.value(item, level + 1)?;
+                }
+                self.newline(level)?;
+                self.out.push(']');
+            }
+            Value::Record(fields) => self.object(fields.iter().map(|(k, v)| (k, v)), level)?,
+            Value::Table { columns, rows } => {
+                self.out.push('[');
+                for (i, row) in rows.iter().enumerate() {
+                    if i > 0 {
+                        self.out.push(',');
+                    }
+                    self.newline(level + 1)?;
+                    self.object(columns.iter().zip(row), level + 1)?;
+                }
+                self.newline(level)?;
+                self.out.push(']');
+            }
+        }
+        self.check()
+    }
+
+    fn object<'v>(
+        &mut self,
+        fields: impl ExactSizeIterator<Item = (&'v String, &'v Value)>,
+        level: usize,
+    ) -> Result<(), Fail> {
+        if fields.len() == 0 {
+            self.out.push_str("{}");
+            return Ok(());
+        }
+        self.out.push('{');
+        for (i, (key, value)) in fields.enumerate() {
+            if i > 0 {
+                self.out.push(',');
+            }
+            self.newline(level + 1)?;
+            if key.len() > self.cap {
+                return Err(Fail::TooBig);
+            }
+            self.out.push_str(&quote(key));
+            self.out.push_str(if self.pretty { ": " } else { ":" });
+            self.value(value, level + 1)?;
+        }
+        self.newline(level)?;
+        self.out.push('}');
+        Ok(())
+    }
 }
 
 /// Read TOML text. `Err` is the parser's message.
@@ -198,17 +253,64 @@ fn toml_table(table: &toml::Table) -> Value {
 }
 
 /// TOML text. The value must be a record, as TOML's top level is a table.
-pub fn to_toml(value: &Value) -> Result<String, String> {
+/// Each nested table gets a header with its whole path, so the text can be
+/// far longer than the value: its size is bounded before it is made, and
+/// [`Fail::TooBig`] if it could pass `cap` bytes.
+pub fn to_toml(value: &Value, cap: usize) -> Result<String, Fail> {
     let Value::Record(_) = value else {
-        return Err(format!(
+        return Err(Fail::No(format!(
             "TOML needs a record at the top, not {}",
             value.type_name()
-        ));
+        )));
     };
-    let toml::Value::Table(table) = value_toml(value)? else {
-        return Err("TOML needs a record at the top".to_owned());
+    if toml_bound(value) > cap {
+        return Err(Fail::TooBig);
+    }
+    let toml::Value::Table(table) = value_toml(value).map_err(Fail::No)? else {
+        return Err(Fail::No("TOML needs a record at the top".to_owned()));
     };
-    toml::to_string(&table).map_err(|e| e.to_string())
+    let text = toml::to_string(&table).map_err(|e| Fail::No(e.to_string()))?;
+    if text.len() > cap {
+        return Err(Fail::TooBig);
+    }
+    Ok(text)
+}
+
+/// A bound on the length of the TOML text of `value`: every part written
+/// with room for quotes and escapes, and for each record or row, the whole
+/// path above it again (its header). A walk with a stack.
+fn toml_bound(value: &Value) -> usize {
+    let text = |s: &str| s.len().saturating_mul(6).saturating_add(8);
+    let mut total: usize = 0;
+    // A value, and the length of the path of keys above it.
+    let mut stack = vec![(value, 0usize)];
+    while let Some((v, path)) = stack.pop() {
+        total = total.saturating_add(match v {
+            Value::String(s) => path.saturating_add(text(s)),
+            Value::Record(fields) => {
+                for (k, v) in fields {
+                    stack.push((v, path.saturating_add(text(k))));
+                }
+                path.saturating_add(8)
+            }
+            Value::List(items) => {
+                for v in items {
+                    stack.push((v, path));
+                }
+                8
+            }
+            Value::Table { columns, rows } => {
+                for row in rows {
+                    for (c, v) in columns.iter().zip(row) {
+                        stack.push((v, path.saturating_add(text(c))));
+                    }
+                }
+                path.saturating_add(8).saturating_mul(rows.len().max(1))
+            }
+            _ => path.saturating_add(48),
+        });
+    }
+    total
 }
 
 fn value_toml(value: &Value) -> Result<toml::Value, String> {

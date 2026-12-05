@@ -11,6 +11,8 @@ pub enum Family {
     Files,
     Filters,
     Text,
+    Formats,
+    Math,
     System,
 }
 
@@ -20,6 +22,8 @@ impl Family {
             Family::Files => "files",
             Family::Filters => "filters",
             Family::Text => "text",
+            Family::Formats => "formats",
+            Family::Math => "math",
             Family::System => "system",
         }
     }
@@ -78,7 +82,7 @@ const fn block(mut b: Builtin) -> Builtin {
     b
 }
 
-use Family::{Files, Filters, System, Text};
+use Family::{Files, Filters, Formats, Math, System, Text};
 
 /// Every builtin, by family.
 pub const ALL: &[Builtin] = &[
@@ -211,12 +215,441 @@ pub const ALL: &[Builtin] = &[
         ),
         "a list or a table",
     ),
+    input(
+        b(
+            "select",
+            Filters,
+            "Keep only the named columns",
+            "<table> | select <column>...",
+            (
+                "ls | select name size",
+                "give the names and sizes of the files",
+            ),
+        ),
+        "a record or a table",
+    ),
+    input(
+        b(
+            "reject",
+            Filters,
+            "Remove the named columns",
+            "<table> | reject <column>...",
+            ("ls | reject modified", "give the files without their times"),
+        ),
+        "a record or a table",
+    ),
+    input(
+        b(
+            "get",
+            Filters,
+            "Give the value at a cell path, like items.0.name",
+            "<value> | get <path>",
+            (
+                "open data.json | get items",
+                "give the field items of data.json",
+            ),
+        ),
+        "a record, a list or a table",
+    ),
+    input(
+        flags(
+            b(
+                "sort-by",
+                Filters,
+                "Sort the rows by the values of columns",
+                "<table> | sort-by [--reverse] <column>...",
+                ("ls | sort-by size", "sort the files, smallest first"),
+            ),
+            &[("reverse", "sort largest first")],
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "first",
+            Filters,
+            "Give the first row, or a list of the first n rows",
+            "<list> | first [n]",
+            ("ls | first 3", "give the first three files"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "last",
+            Filters,
+            "Give the last row, or a list of the last n rows",
+            "<list> | last [n]",
+            ("ls | last", "give the last file"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "skip",
+            Filters,
+            "Leave out the first n rows (with no n, the first row)",
+            "<list> | skip [n]",
+            ("ls | skip 2", "give the files after the first two"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "length",
+            Filters,
+            "Give the number of rows",
+            "<list> | length",
+            ("ls | length", "give the number of files"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "reverse",
+            Filters,
+            "Give the rows in reverse order",
+            "<list> | reverse",
+            ("[1, 2, 3] | reverse", "give [3, 2, 1]"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "uniq",
+            Filters,
+            "Leave out each row that is the same as an earlier row",
+            "<list> | uniq",
+            ("[1, 2, 1] | uniq", "give [1, 2]"),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "group-by",
+            Filters,
+            "Group the rows by the value of a column, as a record of tables",
+            "<table> | group-by [column]",
+            (
+                "ls | group-by type",
+                "give a table of dirs and a table of files",
+            ),
+        ),
+        "a list or a table",
+    ),
+    input(
+        b(
+            "flatten",
+            Filters,
+            "Lift nested lists and records up one level",
+            "<value> | flatten",
+            ("[[1, 2], [3]] | flatten", "give [1, 2, 3]"),
+        ),
+        "a list, a table or a record",
+    ),
+    input(
+        b(
+            "columns",
+            Filters,
+            "Give the column names of a table or a record",
+            "<table> | columns",
+            ("ls | columns", "give [name, type, size, modified]"),
+        ),
+        "a record or a table",
+    ),
+    input(
+        block(b(
+            "insert",
+            Filters,
+            "Add a column, with a value or a block's value for each row",
+            "<table> | insert <column> <value | { |row| … }>",
+            (
+                "ls | insert big { |f| $f.size > 1kb }",
+                "add the column big to each file",
+            ),
+        )),
+        "a record or a table",
+    ),
+    input(
+        block(b(
+            "update",
+            Filters,
+            "Change a column, to a value or a block's value for each row",
+            "<table> | update <column> <value | { |row| … }>",
+            (
+                "ls | update name { |f| $f.name | str upcase }",
+                "give the names in capitals",
+            ),
+        )),
+        "a record or a table",
+    ),
     b(
         "echo",
         Text,
-        "Give its argument, or the texts of its arguments joined by spaces",
+        "Give its argument, or a list of its arguments",
         "echo [value]...",
-        ("echo hello dream", "give the text hello dream"),
+        ("echo a b", "give the list [a, b]"),
+    ),
+    input(
+        b(
+            "lines",
+            Text,
+            "Split text into a list of its lines",
+            "<string> | lines",
+            ("cat notes.txt | lines", "give the lines of notes.txt"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "split row",
+            Text,
+            "Split text at each separator, into a list",
+            "<string> | split row <separator>",
+            ("\"a,b\" | split row \",\"", "give [a, b]"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "split chars",
+            Text,
+            "Split text into a list of its characters",
+            "<string> | split chars",
+            ("\"abc\" | split chars", "give [a, b, c]"),
+        ),
+        "a string",
+    ),
+    input(
+        b(
+            "split words",
+            Text,
+            "Split text into a list of its words",
+            "<string> | split words",
+            ("\"hi, you\" | split words", "give [hi, you]"),
+        ),
+        "a string",
+    ),
+    input(
+        b(
+            "str upcase",
+            Text,
+            "Give text in capital letters",
+            "<string> | str upcase",
+            ("\"hi\" | str upcase", "give HI"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "str downcase",
+            Text,
+            "Give text in small letters",
+            "<string> | str downcase",
+            ("\"Hi\" | str downcase", "give hi"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        flags(
+            b(
+                "str contains",
+                Text,
+                "Tell if text contains a substring",
+                "<string> | str contains [--ignore-case] <substring>",
+                ("\"dream\" | str contains ea", "give true"),
+            ),
+            &[("ignore-case", "match capital and small letters alike")],
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "str trim",
+            Text,
+            "Remove the spaces and line breaks at both ends of text",
+            "<string> | str trim",
+            ("\"  hi  \" | str trim", "give hi"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        flags(
+            b(
+                "str replace",
+                Text,
+                "Replace the first match of a text (or each, with --all)",
+                "<string> | str replace [--all] <find> <replace>",
+                ("\"a-b-c\" | str replace --all \"-\" \"+\"", "give a+b+c"),
+            ),
+            &[("all", "replace each match, not only the first")],
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "str length",
+            Text,
+            "Give the length of text in bytes",
+            "<string> | str length",
+            ("\"dream\" | str length", "give 5"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "str starts-with",
+            Text,
+            "Tell if text starts with a prefix",
+            "<string> | str starts-with <prefix>",
+            ("\"dream\" | str starts-with dr", "give true"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        b(
+            "str ends-with",
+            Text,
+            "Tell if text ends with a suffix",
+            "<string> | str ends-with <suffix>",
+            ("\"notes.txt\" | str ends-with .txt", "give true"),
+        ),
+        "a string, or a list of strings",
+    ),
+    input(
+        flags(
+            b(
+                "grep",
+                Text,
+                "Keep the lines or rows that contain a text (not a pattern)",
+                "<string | list> | grep [--ignore-case] <text>",
+                (
+                    "cat notes.txt | lines | grep todo",
+                    "give the lines with todo",
+                ),
+            ),
+            &[("ignore-case", "match capital and small letters alike")],
+        ),
+        "a string, a list or a table",
+    ),
+    input(
+        b(
+            "wrap",
+            Text,
+            "Put a value in a record with one column (each row, for a list)",
+            "<value> | wrap <column>",
+            ("[1, 2] | wrap n", "give a table with the column n"),
+        ),
+        "any value",
+    ),
+    input(
+        flags(
+            b(
+                "to json",
+                Formats,
+                "Give a value as JSON text",
+                "<value> | to json [--raw]",
+                ("ls | to json", "give the files as JSON"),
+            ),
+            &[("raw", "give compact JSON, on one line")],
+        ),
+        "any value",
+    ),
+    input(
+        b(
+            "from json",
+            Formats,
+            "Read JSON text as a value",
+            "<string> | from json",
+            ("cat data.json | from json", "read data.json as a value"),
+        ),
+        "a string",
+    ),
+    input(
+        b(
+            "to toml",
+            Formats,
+            "Give a record as TOML text",
+            "<record> | to toml",
+            ("{a: 1} | to toml", "give the text a = 1"),
+        ),
+        "a record",
+    ),
+    input(
+        b(
+            "from toml",
+            Formats,
+            "Read TOML text as a record",
+            "<string> | from toml",
+            (
+                "cat config.toml | from toml",
+                "read config.toml as a record",
+            ),
+        ),
+        "a string",
+    ),
+    input(
+        b(
+            "to text",
+            Formats,
+            "Give a value as plain text: a list as one line for each item",
+            "<value> | to text",
+            ("[a, b] | to text", "give the two lines a and b"),
+        ),
+        "any value",
+    ),
+    input(
+        b(
+            "table",
+            Formats,
+            "Draw a value as a table, as text",
+            "<value> | table",
+            ("ls | table", "give the drawn table of files as text"),
+        ),
+        "any value",
+    ),
+    input(
+        b(
+            "math sum",
+            Math,
+            "Add the numbers, filesizes or durations of a list",
+            "<list> | math sum",
+            ("ls | get size | math sum", "give the size of all files"),
+        ),
+        "a list",
+    ),
+    input(
+        b(
+            "math avg",
+            Math,
+            "Give the average of the numbers, filesizes or durations of a list",
+            "<list> | math avg",
+            ("[1, 2] | math avg", "give 1.5"),
+        ),
+        "a list",
+    ),
+    input(
+        b(
+            "math min",
+            Math,
+            "Give the smallest value of a list",
+            "<list> | math min",
+            ("[3, 1, 2] | math min", "give 1"),
+        ),
+        "a list",
+    ),
+    input(
+        b(
+            "math max",
+            Math,
+            "Give the largest value of a list",
+            "<list> | math max",
+            (
+                "ls | get size | math max",
+                "give the size of the biggest file",
+            ),
+        ),
+        "a list",
     ),
     b(
         "help",

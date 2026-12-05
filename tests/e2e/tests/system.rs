@@ -35,8 +35,8 @@ fn fails(term: &mut Terminal, line: &str, name: &str, message: &str) -> Result<S
     Ok(got)
 }
 
-/// Every builtin of the Files and System families, with its usage line.
-const BUILTINS: [(&str, &str); 23] = [
+/// Every builtin, with its usage line.
+const BUILTINS: [(&str, &str); 65] = [
     ("ls", "ls [path]"),
     ("cd", "cd [path]"),
     ("pwd", "pwd"),
@@ -50,6 +50,54 @@ const BUILTINS: [(&str, &str); 23] = [
     ("cat", "cat <path>..."),
     ("find", "find [pattern | { |it| condition }]"),
     ("du", "du [path]..."),
+    ("where", "<list> | where <condition>"),
+    ("each", "<list> | each [--keep-empty] { |it| … }"),
+    ("select", "<table> | select <column>..."),
+    ("reject", "<table> | reject <column>..."),
+    ("get", "<value> | get <path>"),
+    ("sort-by", "<table> | sort-by [--reverse] <column>..."),
+    ("first", "<list> | first [n]"),
+    ("last", "<list> | last [n]"),
+    ("skip", "<list> | skip [n]"),
+    ("length", "<list> | length"),
+    ("reverse", "<list> | reverse"),
+    ("uniq", "<list> | uniq"),
+    ("group-by", "<table> | group-by [column]"),
+    ("flatten", "<value> | flatten"),
+    ("columns", "<table> | columns"),
+    ("insert", "<table> | insert <column> <value | { |row| … }>"),
+    ("update", "<table> | update <column> <value | { |row| … }>"),
+    ("echo", "echo [value]..."),
+    ("lines", "<string> | lines"),
+    ("split row", "<string> | split row <separator>"),
+    ("split chars", "<string> | split chars"),
+    ("split words", "<string> | split words"),
+    ("str upcase", "<string> | str upcase"),
+    ("str downcase", "<string> | str downcase"),
+    (
+        "str contains",
+        "<string> | str contains [--ignore-case] <substring>",
+    ),
+    ("str trim", "<string> | str trim"),
+    (
+        "str replace",
+        "<string> | str replace [--all] <find> <replace>",
+    ),
+    ("str length", "<string> | str length"),
+    ("str starts-with", "<string> | str starts-with <prefix>"),
+    ("str ends-with", "<string> | str ends-with <suffix>"),
+    ("grep", "<string | list> | grep [--ignore-case] <text>"),
+    ("wrap", "<value> | wrap <column>"),
+    ("to json", "<value> | to json [--raw]"),
+    ("from json", "<string> | from json"),
+    ("to toml", "<record> | to toml"),
+    ("from toml", "<string> | from toml"),
+    ("to text", "<value> | to text"),
+    ("table", "<value> | table"),
+    ("math sum", "<list> | math sum"),
+    ("math avg", "<list> | math avg"),
+    ("math min", "<list> | math min"),
+    ("math max", "<list> | math max"),
     ("help", "help [command]"),
     ("history", "history"),
     ("clear", "clear"),
@@ -70,23 +118,29 @@ fn help_lists_the_commands_by_family() -> Result<(), Error> {
     let rows: Vec<&str> = got.lines().collect();
     assert_eq!(
         rows[1],
-        "│  # │   name   │ family  │                            description                            │"
+        "│  # │      name       │ family  │                            description                            │"
     );
     for row in [
-        "│  0 │ ls       │ files   │ List the files and folders in a folder, as a table                │",
-        "│ 12 │ du       │ files   │ Give the size of each path, with everything in it                 │",
-        "│ 13 │ where    │ filters │ Keep the rows for which a condition is true                       │",
-        "│ 15 │ echo     │ text    │ Give its argument, or the texts of its arguments joined by spaces │",
-        "│ 16 │ help     │ system  │ List the commands, or show the help of one                        │",
-        "│ 22 │ date now │ system  │ Give the current date and time                                    │",
+        "│  0 │ ls              │ files   │ List the files and folders in a folder, as a table                │",
+        "│ 12 │ du              │ files   │ Give the size of each path, with everything in it                 │",
+        "│ 13 │ where           │ filters │ Keep the rows for which a condition is true                       │",
+        "│ 29 │ update          │ filters │ Change a column, to a value or a block's value for each row       │",
+        "│ 30 │ echo            │ text    │ Give its argument, or a list of its arguments                     │",
+        "│ 41 │ str starts-with │ text    │ Tell if text starts with a prefix                                 │",
+        "│ 45 │ to json         │ formats │ Give a value as JSON text                                         │",
+        "│ 50 │ table           │ formats │ Draw a value as a table, as text                                  │",
+        "│ 51 │ math sum        │ math    │ Add the numbers, filesizes or durations of a list                 │",
+        "│ 54 │ math max        │ math    │ Give the largest value of a list                                  │",
+        "│ 55 │ help            │ system  │ List the commands, or show the help of one                        │",
+        "│ 61 │ date now        │ system  │ Give the current date and time                                    │",
     ] {
         assert!(rows.contains(&row), "{row} in\n{got}");
     }
     // A table value: its columns and one row for each builtin.
     ok(
         &mut term,
-        "echo got (help).0",
-        "got {name: \"ls\", family: \"files\", description: \"List the files and folders in a folder, as a table\"}",
+        "[(help).0] | to text",
+        "{name: \"ls\", family: \"files\", description: \"List the files and folders in a folder, as a table\"}",
     )?;
     for (name, _) in BUILTINS {
         let line = format!("(help | where name == \"{name}\").0.name");
@@ -170,8 +224,8 @@ fn history_gives_the_sessions_lines_as_a_table() -> Result<(), Error> {
     let mut other = session(&dream)?;
     ok(
         &mut other,
-        "echo got (history).command",
-        "got [\"echo got (history).command\"]",
+        "[(history).command] | to text",
+        "[\"[(history).command] | to text\"]",
     )?;
     fails(
         &mut term,
@@ -215,8 +269,8 @@ fn ps_lists_the_open_sessions() -> Result<(), Error> {
     assert_eq!(rows.len(), 6, "a header and two sessions: {got}");
     ok(
         &mut one,
-        "echo got (ps).id (ps).kind",
-        "got [1, 2] [\"browser\", \"browser\"]",
+        "[(ps).id (ps).kind] | to text",
+        "[1, 2]\n[\"browser\", \"browser\"]",
     )?;
     ok(&mut one, "(ps).0.started | describe", "datetime")?;
     ok(&mut one, "(ps).0.idle | describe", "duration")?;
@@ -239,12 +293,12 @@ fn kill_ends_another_session_but_not_your_own() -> Result<(), Error> {
     // The killed session leaves the list.
     let mut ids = String::new();
     for _ in 0..50 {
-        ids = out(&mut one, "echo got (ps).id")?;
-        if ids == "got [1]" {
+        ids = out(&mut one, "[(ps).id] | to text")?;
+        if ids == "[1]" {
             break;
         }
     }
-    assert_eq!(ids, "got [1]");
+    assert_eq!(ids, "[1]");
     let got = fails(
         &mut one,
         "kill 1",
@@ -338,11 +392,11 @@ fn sys_gives_a_record_about_the_computer() -> Result<(), Error> {
     ok(&mut term, "(sys).version", "0.1.0")?;
     ok(&mut term, "(sys).uptime | describe", "duration")?;
     ok(&mut term, "(sys).sessions", "1")?;
-    ok(&mut term, "echo got (sys).cols (sys).rows", "got 120 40")?;
+    ok(&mut term, "[(sys).cols (sys).rows] | to text", "120\n40")?;
     let _other = session(&dream)?;
     ok(&mut term, "(sys).sessions", "2")?;
     term.resize(100, 30)?;
-    ok(&mut term, "echo got (sys).cols (sys).rows", "got 100 30")?;
+    ok(&mut term, "[(sys).cols (sys).rows] | to text", "100\n30")?;
     let got = out(&mut term, "sys")?;
     assert!(got.starts_with("╭──────────┬"), "{got}");
     assert!(got.contains("│ version  │ 0.1.0 "), "{got}");

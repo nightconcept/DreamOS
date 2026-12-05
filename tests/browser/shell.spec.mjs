@@ -86,7 +86,7 @@ for (const scheme of ["dark", "light"]) {
     expect(await screen(page)).toMatch(/^\S  DreamOS 0\.1\.0( \(\d{4}-\d\d-\d\d [0-9a-f]{7}\))?\n/u);
     expect(await promptSymbolColor(page)).toEqual(["❯", 2]);
 
-    await page.keyboard.type("echo hello from drsh");
+    await page.keyboard.type('echo "hello from drsh"');
     await page.keyboard.press("Enter");
     await expect.poll(() => screen(page)).toMatch(/\nhello from drsh\n/);
     await expect.poll(() => promptSymbolColor(page)).toEqual(["❯", 2]);
@@ -98,7 +98,7 @@ for (const scheme of ["dark", "light"]) {
     expect(await colorOf(page, "Error:")).toBe(1);
 
     // Scrollback `❯`: green on the successful line, red on the failed one.
-    expect(await symbolColorOfLine(page, "echo hello from drsh")).toBe(2);
+    expect(await symbolColorOfLine(page, 'echo "hello from drsh"')).toBe(2);
     expect(await symbolColorOfLine(page, "hello")).toBe(1);
 
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));

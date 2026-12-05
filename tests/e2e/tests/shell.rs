@@ -462,8 +462,8 @@ fn shell_toml_turns_prompt_segments_off() -> Result<(), Error> {
 fn typed_text_runs_on_enter() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    term.send("echo hello dream")?;
-    term.expect("echo hello dream", WAIT)?;
+    term.send("echo \"hello dream\"")?;
+    term.expect("echo \"hello dream\"", WAIT)?;
     term.send("\r")?;
     term.expect("\r\nhello dream\r\n", WAIT)?;
     Ok(())

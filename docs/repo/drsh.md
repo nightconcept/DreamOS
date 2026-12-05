@@ -37,9 +37,11 @@ The MVP grammar:
 - **Row conditions:** `where` takes a condition with comparison (`==`, `!=`,
   `<`, `<=`, `>`, `>=`), boolean (`and`, `or`, `not`) and arithmetic (`+`,
   `-`, `*`, `/`) operators. A bare identifier is a column of the current row
-  (`where size > 1kb`). A variable is always written `$name`. So a column and
-  a variable can never have the same spelling, and no rule picks one over the
-  other.
+  (`where size > 1kb`), except right after a comparison operator, where it is
+  a string, as in Nushell (`where type == dir`). To compare two columns,
+  write the right one as `$it.name`. A variable is always written `$name`.
+  So a column and a variable can never have the same spelling, and no rule
+  picks one over the other.
 - **Blocks:** `each { |it| … }` runs the block once for each row, with the row
   bound to `$it`.
 

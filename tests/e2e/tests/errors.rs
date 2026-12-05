@@ -217,16 +217,16 @@ fn an_unknown_command_suggests_help_and_the_closest_builtin() -> Result<(), Erro
 fn a_long_line_is_cut_around_the_span() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let line = format!("echo {} | frob {}", "x".repeat(30), "y".repeat(100));
+    let line = format!("echo {} | qxqx {}", "x".repeat(30), "y".repeat(100));
     fails(
         &mut term,
         &line,
         &format!(
             concat!(
                 "Error: drsh::parser::unknown_command\n",
-                "  × unknown command `frob`\n",
+                "  × unknown command `qxqx`\n",
                 "   ╭─[input:1:39]\n",
-                " 1 │ echo {} | frob {}…\n",
+                " 1 │ echo {} | qxqx {}…\n",
                 "   ·                                       ──┬─\n",
                 "   ·                                         ╰── unknown command\n",
                 "   ╰────\n",
@@ -236,16 +236,16 @@ fn a_long_line_is_cut_around_the_span() -> Result<(), Error> {
             "y".repeat(31)
         ),
     )?;
-    let line = format!("echo {} | frob", "x".repeat(100));
+    let line = format!("echo {} | qxqx", "x".repeat(100));
     fails(
         &mut term,
         &line,
         &format!(
             concat!(
                 "Error: drsh::parser::unknown_command\n",
-                "  × unknown command `frob`\n",
+                "  × unknown command `qxqx`\n",
                 "   ╭─[input:1:109]\n",
-                " 1 │ …{} | frob\n",
+                " 1 │ …{} | qxqx\n",
                 "   ·                          ──┬─\n",
                 "   ·                            ╰── unknown command\n",
                 "   ╰────\n",
