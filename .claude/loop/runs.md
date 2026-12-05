@@ -122,3 +122,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 09:04 | F2-07 | fixer | sonnet | item/F2-07 | started r1
 - 2026-12-05 09:05 | F2-04 | fixer | sonnet | item/F2-04 | done 5f3597e
 - 2026-12-05 09:05 | F2-04 | reviewer | opus | item/F2-04 | started r3
+- 2026-12-05 09:06 | F2-07 | fixer | sonnet | item/F2-07 | done 201721a
+- 2026-12-05 09:06 | F2-07 | reviewer | opus | item/F2-07 | started r2
