@@ -1,7 +1,8 @@
-//! Listening sockets for `localhost`: one on `127.0.0.1` and one on `[::1]`.
+//! Listening sockets. By default for `localhost`: one on `127.0.0.1` and one
+//! on `[::1]`. With `--host <addr>`: one on exactly that address.
 
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 use socket2::{Domain, Socket, Type};
@@ -53,10 +54,41 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The sockets Dream listens on, and the port they share.
 pub struct Listeners {
-    pub v4: TcpListener,
-    /// `None` when the host has no IPv6 loopback.
-    pub v6: Option<TcpListener>,
+    /// `127.0.0.1` by default, or the `--host` address.
+    pub first: TcpListener,
+    /// `[::1]` by default. `None` with `--host`, or when the host has no IPv6
+    /// loopback.
+    pub second: Option<TcpListener>,
     pub port: u16,
+}
+
+/// Listen on exactly `host:<port>` (the `--host` flag), or on the next free
+/// port if it is taken. Port 0 lets the OS pick. The strict bind and the
+/// probe work as for loopback (see the comment at the top); a wildcard
+/// address is probed on the loopback address of its family.
+pub async fn bind_host(host: IpAddr, port: u16) -> Result<Listeners, String> {
+    let mut candidate = port;
+    loop {
+        let retry = candidate != 0 && candidate < u16::MAX;
+        let addr = SocketAddr::new(host, candidate);
+        let first = match listen(addr) {
+            Ok(listener) => listener,
+            Err(e) if retry && taken(&e) => {
+                candidate += 1;
+                continue;
+            }
+            Err(e) => return Err(format!("cannot listen on {addr} (asked for {port}): {e}")),
+        };
+        let port = first
+            .local_addr()
+            .map_err(|e| format!("cannot read the listening address: {e}"))?
+            .port();
+        return Ok(Listeners {
+            first,
+            second: None,
+            port,
+        });
+    }
 }
 
 /// Listen on `localhost:<port>`, or on the next free port if it is taken.
@@ -93,7 +125,11 @@ pub async fn bind(port: u16) -> Result<Listeners, String> {
             // taken): serve on IPv4 only.
             Err(_) => None,
         };
-        return Ok(Listeners { v4, v6, port: got });
+        return Ok(Listeners {
+            first: v4,
+            second: v6,
+            port: got,
+        });
     }
 }
 
@@ -119,6 +155,17 @@ fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
 /// counts as a listener: the port stays taken. Only probe an address dream
 /// itself does not listen on yet (see the comment at the top).
 fn has_listener(addr: SocketAddr) -> bool {
+    // A wildcard address cannot be connected to everywhere (Windows refuses
+    // it): ask its family's loopback, which a wildcard listener accepts on.
+    let addr = match addr.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => {
+            SocketAddr::from((Ipv4Addr::LOCALHOST, addr.port()))
+        }
+        IpAddr::V6(ip) if ip.is_unspecified() => {
+            SocketAddr::from((Ipv6Addr::LOCALHOST, addr.port()))
+        }
+        _ => addr,
+    };
     match TcpStream::connect_timeout(&addr, PROBE_TIMEOUT) {
         Ok(_) => true,
         // Refused: nothing accepted.

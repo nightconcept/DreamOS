@@ -1,0 +1,9 @@
+# Build context for docker/Dockerfile: sources, web/ (embedded) and the lockfile.
+target/
+**/node_modules/
+.git/
+.claude/
+.playwright-browsers/
+tests/browser/
+docs/
+.env

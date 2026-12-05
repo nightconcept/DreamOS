@@ -1,4 +1,5 @@
-# Build and run the e2e suite (protocol + browser) on Linux and Windows.
+# Build and run the e2e suite (protocol + browser) on Linux and Windows, and
+# build the container image and run its e2e tests on Linux.
 # Policy (docs/repo/ci.md): build and test only. Never add lint or format steps.
 name: ci
 
@@ -89,3 +90,63 @@ jobs:
       - name: Nothing to build yet
         if: steps.has.outputs.rust != 'true'
         run: echo "No Cargo.toml yet (ROADMAP F1-01)."
+
+  # The Alpine image (docker/Dockerfile) and its container e2e tests.
+  container:
+    name: container
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      # Only what `just docker-test` needs: cargo builds the harness, just runs it.
+      - uses: jdx/mise-action@v3
+        with:
+          install_args: "rust just"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: container
+          cache-on-failure: true
+
+      - name: Build info
+        id: build
+        run: |
+          echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Layers (including the cargo-chef dependency layer) cache in GitHub Actions.
+      - name: Build image (dream:dev)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: dream:dev
+          load: true
+          build-args: |
+            DREAM_BUILD_SHA=${{ steps.build.outputs.sha }}
+            DREAM_BUILD_DATE=${{ steps.build.outputs.date }}
+          cache-from: type=gha,scope=dream-image
+          cache-to: type=gha,scope=dream-image,mode=max
+
+      - name: Image size
+        run: |
+          bytes=$(docker image inspect dream:dev --format '{{.Size}}')
+          mb=$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1000000 }')
+          if [ "$bytes" -lt 30000000 ]; then verdict="under the 30 MB target"; else verdict="OVER the 30 MB target"; fi
+          echo "dream:dev is $mb MB ($bytes bytes), $verdict."
+          {
+            echo "### Container image"
+            echo
+            echo "| Image | Size | Target |"
+            echo "|---|---|---|"
+            echo "| \`dream:dev\` | $mb MB ($bytes bytes) | under 30 MB: $verdict |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test (container e2e)
+        run: just docker-test

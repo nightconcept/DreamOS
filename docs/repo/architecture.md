@@ -47,6 +47,7 @@ PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
 crates/dream/        binary
 crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
 web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/
+docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
@@ -62,8 +63,8 @@ target/              every build and test output (gitignored)
   windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE`).
   - `dream --version` prints `dream 0.1.0`.
   - `dream` with no command is `dream up`, and takes the same flags.
-  - `dream up [--port <n>] [--no-open] [--ready-json] [--dev]` serves on
-    `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
+  - `dream up [--port <n>] [--host <addr>] [--no-open] [--ready-json] [--dev]`
+    serves on `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
     either address is in use, or a wildcard address holds the port, it uses
     the next free port. A port held only by TIME_WAIT leftovers from an earlier
     run is not in use: a restarted `dream up` keeps its port, for clients that
@@ -80,6 +81,15 @@ target/              every build and test output (gitignored)
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
     `NO_COLOR` turns them off. It opens the default browser unless
     `--no-open` is set or `open_browser = false` is in `config.toml`.
+  - `--host <addr>` (an IP address) listens on exactly that address, with
+    one socket, instead of the two loopback ones. A taken port moves to the
+    next one in the same way. With a wildcard address (`0.0.0.0` or `::`,
+    which is IPv6 only) the banner shows `➜  Local:   http://localhost:<port>/`
+    and then `➜  Network: http://<address>:<port>/`, where the address is the
+    source address of the default route (or the wildcard address if there is
+    none). A loopback address shows only `Local:` with that address. Any
+    other address shows only `Network:`. The `--ready-json` URL is the
+    address dream listens on, or its family's loopback for a wildcard.
   - It reads `config.toml` in `DREAM_HOME` for `port`, `open_browser`,
     `theme` (`"auto"`, `"tokyo-night-dark"` or `"tokyo-night-light"`) and
     `screen_reader` (bool, default `false`; `true` turns on xterm screen
@@ -110,10 +120,45 @@ target/              every build and test output (gitignored)
 - `crates/drsh`: the shell library. `build.rs` generates `drsh::theme` (the
   `Role` enum and both palettes) from `web/theme/tokyo-night.json`. The `dream`
   banner takes its colors from `Role`.
-- `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`) and the tests.
+- `tests/e2e` (crate `dream-e2e`): the harness (`src/lib.rs`, and
+  `src/container.rs` for `Dream::container()`) and the tests.
   Dependencies: tempfile, tungstenite, ureq, serde_json.
+- `docker/Dockerfile`: the container image. See [Container image](#container-image).
 - `tests/browser`: Playwright tests (`*.spec.mjs`, `playwright.config.mjs`).
   `dream.mjs` starts the binary with a temp `DREAM_HOME`.
+
+## Container image
+
+`just docker` builds `dream:dev` from `docker/Dockerfile` (build context: the
+repo root, filtered by `.dockerignore`).
+
+- A `rust:1.100.1-alpine` stage builds a static musl `dream` (release,
+  stripped). cargo-chef builds the dependencies in their own layer, so a
+  source change rebuilds only the workspace crates. The build fails if the
+  binary is not static.
+- The final image is `alpine:3.24.4` with only `/usr/local/bin/dream`. It
+  runs as the user `dream` (uid and gid 10001), with `DREAM_HOME=/data` as a
+  volume, and exposes 7777. Its command is
+  `dream up --host 0.0.0.0 --no-open`, and `dream` is PID 1.
+- `HEALTHCHECK` runs busybox `wget` on `http://127.0.0.1:7777/` every 10 s.
+- `STOPSIGNAL SIGINT`: `docker stop` shuts dream down cleanly (exit code 0).
+- Build info: the context has no `.git`, so the build args
+  `DREAM_BUILD_SHA` (short hash) and `DREAM_BUILD_DATE` (commit date, UTC)
+  become environment variables for the cargo build, for
+  `crates/dream/build.rs` to read. `just docker` and CI pass them from git.
+- The image is about 7 MB (target: under 30 MB). CI reports the size in the
+  job summary.
+
+`just docker-test` runs the container e2e tests (`tests/e2e/tests/container.rs`)
+against `dream:dev` (or `DREAM_IMAGE`). `Dream::container()` creates a temp
+named volume, runs the image with `--publish 127.0.0.1::7777`, reads the
+banner's `Local:` line from `docker logs`, maps it to the published host
+port, and waits until `/` answers. It gives the same `get()` and
+`terminal()` as `Dream`, plus `exec()`, `logs()` and `restart()` (a new
+container on the same volume). Dropping it removes the container and the
+volume. The tests skip with a printed reason unless `DREAM_CONTAINER_TESTS=1`
+(set by `just docker-test`), when `DREAM_SKIP_CONTAINER=1`, or when Docker
+is not available. Locally, colima provides Docker (`mise exec -- colima start`).
 
 ## Dream's filesystem (inside the OS)
 

@@ -40,6 +40,20 @@ let status = dream.wait_exit(Duration::from_secs(5))?;
   `dream.pid()` the process id. Test functions can return
   `Result<(), dream_e2e::Error>`.
 
+## Container tests
+
+`tests/e2e/tests/container.rs` runs the `dream:dev` image. Build it with
+`just docker`, then run `just docker-test`. `just test` skips them (they
+print why). See [architecture.md](architecture.md#container-image).
+
+```rust
+if dream_e2e::skip_container() { return Ok(()); }  // prints the reason
+let dream = Dream::container()?;        // temp volume at /data, free host port
+dream.get("/")?; dream.terminal()?;     // same API as Dream
+dream.exec(&["cat", "/data/config.toml"])?;
+let dream = dream.restart()?;           // new container, same volume
+```
+
 ## Seeing the page
 
 To see the page, use the `dream-screenshot` skill (`.claude/skills/dream-screenshot/`).

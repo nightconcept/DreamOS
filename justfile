@@ -25,6 +25,17 @@ test:
     if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked --no-tests=pass; else cargo test --workspace --locked; fi
     if [ -f tests/browser/package.json ]; then cd tests/browser && npm ci --silent && npx playwright test --pass-with-no-tests --output ../../target/browser/test-results; fi
 
+# build the container image dream:dev (docker/Dockerfile: static musl dream on Alpine)
+docker:
+    docker build -f docker/Dockerfile -t dream:dev \
+        --build-arg DREAM_BUILD_SHA="$(git rev-parse --short=7 HEAD)" \
+        --build-arg DREAM_BUILD_DATE="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" \
+        .
+
+# container e2e tests against the dream:dev image (build it first with `just docker`)
+docker-test:
+    DREAM_CONTAINER_TESTS=1 cargo test -p dream-e2e --test container --locked -- --nocapture
+
 # screenshot a page so an agent can see it (prints the PNG path; see .claude/skills/dream-screenshot)
 [positional-arguments]
 screenshot url *args:

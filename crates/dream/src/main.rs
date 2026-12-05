@@ -6,6 +6,7 @@ mod listen;
 mod web;
 
 use std::io::Write;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Instant;
@@ -36,7 +37,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start the Dream server on localhost (the default command)
+    /// Start the Dream server (on localhost unless --host is given; the default command)
     Up(UpArgs),
 }
 
@@ -55,6 +56,10 @@ struct UpArgs {
     /// Serve web/ from the source tree and reload the page when a file in it changes
     #[arg(long)]
     dev: bool,
+    /// Address to listen on, for example 0.0.0.0 for every interface (default:
+    /// 127.0.0.1 and [::1], loopback only)
+    #[arg(long, value_name = "ADDR")]
+    host: Option<IpAddr>,
 }
 
 fn main() -> ExitCode {
@@ -96,16 +101,22 @@ async fn serve(
     // Flags win over config.toml, which wins over the built-in defaults.
     let wanted = args.port.or(config.port).unwrap_or(7777);
     let open_browser = !args.no_open && config.open_browser.unwrap_or(true);
-    let listen::Listeners { v4, v6, port } = listen::bind(wanted).await?;
+    let listen::Listeners {
+        first,
+        second,
+        port,
+    } = match args.host {
+        Some(host) => listen::bind_host(host, wanted).await?,
+        None => listen::bind(wanted).await?,
+    };
+    let (ready, urls) = addresses(args.host, port);
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
-        let url = format!("http://127.0.0.1:{port}");
-        writeln!(out, "{}", serde_json::json!({ "url": url }))
+        writeln!(out, "{}", serde_json::json!({ "url": ready }))
             .map_err(|e| format!("cannot write the ready line: {e}"))?;
     }
-    let local = format!("http://localhost:{port}/");
-    banner::write(&mut out, started.elapsed().as_millis(), &local, home)
+    banner::write(&mut out, started.elapsed().as_millis(), &urls, home)
         .map_err(|e| format!("cannot write the banner: {e}"))?;
     // println! flushes on the newline only for a terminal; a pipe (the e2e
     // harness) needs an explicit flush.
@@ -113,7 +124,8 @@ async fn serve(
         .map_err(|e| format!("cannot write the banner: {e}"))?;
     drop(out);
 
-    if open_browser && let Err(e) = open::that_detached(&local) {
+    let (banner::Url::Local(first_url) | banner::Url::Network(first_url)) = &urls[0];
+    if open_browser && let Err(e) = open::that_detached(first_url) {
         eprintln!("dream: cannot open a browser: {e}");
     }
 
@@ -137,20 +149,58 @@ async fn serve(
     let wait = |mut stopped: watch::Receiver<bool>| async move {
         let _ = stopped.wait_for(|stop| *stop).await;
     };
-    let on_v4 = axum::serve(v4, app.clone()).with_graceful_shutdown(wait(stopped.clone()));
-    let on_v6 = async {
-        match v6 {
-            Some(v6) => {
-                axum::serve(v6, app)
+    let on_first = axum::serve(first, app.clone()).with_graceful_shutdown(wait(stopped.clone()));
+    let on_second = async {
+        match second {
+            Some(second) => {
+                axum::serve(second, app)
                     .with_graceful_shutdown(wait(stopped))
                     .await
             }
             None => Ok(()),
         }
     };
-    tokio::try_join!(on_v4, on_v6)
+    tokio::try_join!(on_first, on_second)
         .map(|_| ())
         .map_err(|e| format!("server stopped: {e}"))
+}
+
+/// The ready URL (`--ready-json`) and the banner URLs for where dream listens.
+/// The first banner URL is the one the browser opens; it is never empty.
+fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {
+    let at = |ip: IpAddr| format!("http://{}", SocketAddr::new(ip, port));
+    let localhost = || banner::Url::Local(format!("http://localhost:{port}/"));
+    match host {
+        None => (at(Ipv4Addr::LOCALHOST.into()), vec![localhost()]),
+        Some(ip) if ip.is_unspecified() => {
+            let loopback = match ip {
+                IpAddr::V4(_) => IpAddr::from(Ipv4Addr::LOCALHOST),
+                IpAddr::V6(_) => IpAddr::from(Ipv6Addr::LOCALHOST),
+            };
+            let network = format!("{}/", at(lan_address(ip).unwrap_or(ip)));
+            (
+                at(loopback),
+                vec![localhost(), banner::Url::Network(network)],
+            )
+        }
+        Some(ip) if ip.is_loopback() => (at(ip), vec![banner::Url::Local(format!("{}/", at(ip)))]),
+        Some(ip) => (at(ip), vec![banner::Url::Network(format!("{}/", at(ip)))]),
+    }
+}
+
+/// The address other machines reach this one on: the source address of the
+/// default route for the family of `wildcard`. Connecting a UDP socket sends
+/// nothing. `None` when there is no such route.
+fn lan_address(wildcard: IpAddr) -> Option<IpAddr> {
+    // Documentation addresses (RFC 5737, RFC 3849): never contacted.
+    let probe: SocketAddr = match wildcard {
+        IpAddr::V4(_) => (Ipv4Addr::new(192, 0, 2, 1), 9).into(),
+        IpAddr::V6(_) => (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 9).into(),
+    };
+    let socket = UdpSocket::bind(SocketAddr::new(wildcard, 0)).ok()?;
+    socket.connect(probe).ok()?;
+    let ip = socket.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
 /// Resolve when the user presses Ctrl-C (or Ctrl-Break on Windows).

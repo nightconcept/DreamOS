@@ -1,0 +1,91 @@
+//! The container image (`docker/Dockerfile`): run it as a user would.
+//!
+//! Slow, so only `just docker-test` runs these (`DREAM_CONTAINER_TESTS=1`).
+//! Otherwise, or without Docker, each test prints why it skipped. Build the
+//! image first with `just docker`.
+
+use std::time::Duration;
+
+use dream_e2e::{Dream, Error, skip_container};
+
+#[test]
+fn container_serves_the_page() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    let dream = Dream::container()?;
+    let page = dream.get("/")?;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("<title>Dream</title>"), "{}", page.body);
+    let logs = dream.logs();
+    assert!(
+        logs.contains("➜  Local:   http://localhost:7777/"),
+        "no Local line:\n{logs}"
+    );
+    Ok(())
+}
+
+#[test]
+fn container_terminal_round_trips() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    let dream = Dream::container()?;
+    let mut term = dream.terminal()?;
+    term.send("hello container")?;
+    term.expect("hello container", Duration::from_secs(10))?;
+    Ok(())
+}
+
+#[test]
+fn container_data_persists_in_the_volume_across_a_restart() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    let dream = Dream::container()?;
+    // dream made its home in the volume on the first start.
+    let config = dream.exec(&["cat", "/data/config.toml"])?;
+    assert!(
+        config.contains("theme"),
+        "no defaults in config.toml:\n{config}"
+    );
+    dream.exec(&[
+        "sh",
+        "-c",
+        "echo 'theme = \"tokyo-night-light\"' >> /data/config.toml",
+    ])?;
+    assert!(dream.get("/api/config")?.body.contains("\"auto\""));
+
+    // A new container on the same volume reads the edited file.
+    let dream = dream.restart()?;
+    let body = dream.get("/api/config")?.body;
+    assert_eq!(body, r#"{"theme":"tokyo-night-light"}"#);
+    let config = dream.exec(&["cat", "/data/config.toml"])?;
+    assert!(
+        config.ends_with("theme = \"tokyo-night-light\"\n"),
+        "edit lost:\n{config}"
+    );
+    let computers = dream.exec(&["ls", "/data/computers"])?;
+    assert_eq!(computers.trim(), "default");
+    Ok(())
+}
+
+#[test]
+fn container_runs_dream_as_a_non_root_user() -> Result<(), Error> {
+    if skip_container() {
+        return Ok(());
+    }
+    let dream = Dream::container()?;
+    // PID 1 is dream itself (the image runs it directly).
+    let cmdline = dream.exec(&["cat", "/proc/1/cmdline"])?;
+    assert!(cmdline.starts_with("dream\0up\0"), "PID 1 is {cmdline:?}");
+    let status = dream.exec(&["cat", "/proc/1/status"])?;
+    let uid = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Uid:"))
+        .unwrap_or_else(|| panic!("no Uid line:\n{status}"));
+    // Real, effective, saved and filesystem uid: all the image's `dream` user.
+    let ids: Vec<&str> = uid.split_whitespace().collect();
+    assert_eq!(ids, ["10001"; 4], "uid line {uid:?}");
+    Ok(())
+}

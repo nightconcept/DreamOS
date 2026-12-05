@@ -8,6 +8,9 @@
 //!   ➜  Data:    ~/.config/dream
 //!
 //! ```
+//!
+//! With `--host 0.0.0.0` a `➜  Network: http://<address>:7777/` line follows
+//! the `Local:` line.
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{MAIN_SEPARATOR, Path};
@@ -16,9 +19,17 @@ use drsh::theme::Role;
 
 use crate::home::user_home;
 
+/// A labelled URL line of the banner.
+pub enum Url {
+    /// `➜  Local:   <url>`: reachable from this machine.
+    Local(String),
+    /// `➜  Network: <url>`: reachable from other machines.
+    Network(String),
+}
+
 /// Write the banner. Colors only go to a terminal, and never when
 /// `NO_COLOR` is set to a non-empty value.
-pub fn write(out: &mut impl Write, ready_ms: u128, local: &str, home: &Path) -> io::Result<()> {
+pub fn write(out: &mut impl Write, ready_ms: u128, urls: &[Url], home: &Path) -> io::Result<()> {
     let color =
         io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     let paint = |role: Role, text: &str| {
@@ -46,12 +57,20 @@ pub fn write(out: &mut impl Write, ready_ms: u128, local: &str, home: &Path) -> 
     writeln!(out)?;
     writeln!(out, "  {title}  {ready}")?;
     writeln!(out)?;
-    writeln!(
-        out,
-        "  {arrow}  {}   {}",
-        paint(Role::BannerLabel, "Local:"),
-        url(local, &paint)
-    )?;
+    for line in urls {
+        let (label, address) = match line {
+            Url::Local(address) => ("Local:", address),
+            Url::Network(address) => ("Network:", address),
+        };
+        // Labels pad to the width of `Network:`, like vite.
+        let pad = " ".repeat("Network:".len() - label.len() + 1);
+        writeln!(
+            out,
+            "  {arrow}  {}{pad}{}",
+            paint(Role::BannerLabel, label),
+            url(address, &paint)
+        )?;
+    }
     writeln!(
         out,
         "  {arrow}  {}    {}",

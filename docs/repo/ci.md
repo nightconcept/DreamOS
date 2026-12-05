@@ -13,6 +13,16 @@ limited.
 3. Install `cargo-nextest`.
 4. Run `just build`, then `just test` (protocol and browser e2e tests).
 
+The `container` job runs on `ubuntu-latest` only:
+
+1. Install rust and just from `mise.toml`, and restore the cargo cache.
+2. Build `dream:dev` from `docker/Dockerfile` with
+   `docker/build-push-action`. Layers cache in GitHub Actions
+   (`type=gha`). It passes `DREAM_BUILD_SHA` (short commit hash) and
+   `DREAM_BUILD_DATE` (commit date, UTC) as build args.
+3. Write the image size to the job summary. The target is under 30 MB.
+4. Run `just docker-test` (the container e2e tests).
+
 ## Rules
 
 - CI builds and runs e2e tests. Nothing else gates.

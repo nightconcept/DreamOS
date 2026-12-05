@@ -27,6 +27,9 @@ use std::time::{Duration, Instant};
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket};
 
+mod container;
+pub use container::{Container, container_skip_reason, image, skip_container};
+
 /// How long `Dream::start` waits for the ready line.
 const START_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -147,6 +150,13 @@ impl Dream {
     /// `DREAM_HOME`, and wait for its ready line.
     pub fn start() -> Result<Dream, Error> {
         Dream::launch()?.start()
+    }
+
+    /// Run the `dream` image (`DREAM_IMAGE`, default `dream:dev`) with a
+    /// fresh temp volume at `/data` and a free host port, and wait for the
+    /// ready line in its logs. Call [`skip_container`] first.
+    pub fn container() -> Result<Container, Error> {
+        Container::start()
     }
 
     /// Prepare a launch with a fresh temp dir, to change its arguments or
