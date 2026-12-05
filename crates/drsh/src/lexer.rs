@@ -5,6 +5,8 @@
 //! parser decides what a word means. Operators are words too, so they need
 //! spaces around them (`size > 1kb`), as in Nushell.
 
+use crate::error::{Error, Span, name};
+
 /// One part of a column path: `.name` or `.0`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Member {
@@ -36,6 +38,13 @@ pub enum Tok {
     Pipe,
 }
 
+/// A token and where it is in the line.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub span: Span,
+}
+
 /// Characters that end a bare word.
 fn is_delimiter(c: char) -> bool {
     c.is_whitespace()
@@ -50,9 +59,19 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-pub fn lex(line: &str) -> Result<Vec<Tok>, String> {
-    let chars: Vec<char> = line.chars().collect();
+pub fn lex(line: &str) -> Result<Vec<Token>, Error> {
+    let indices: Vec<(usize, char)> = line.char_indices().collect();
+    let chars: Vec<char> = indices.iter().map(|&(_, c)| c).collect();
+    // The byte offset of character `i`, or the line's end.
+    let byte = |i: usize| indices.get(i).map_or(line.len(), |&(b, _)| b);
+    let span = |from: usize, to: usize| Span::new(byte(from), byte(to));
     let mut toks = Vec::new();
+    let mut push = |tok: Tok, from: usize, to: usize| {
+        toks.push(Token {
+            tok,
+            span: span(from, to),
+        });
+    };
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
@@ -72,59 +91,75 @@ pub fn lex(line: &str) -> Result<Vec<Tok>, String> {
             _ => None,
         };
         if let Some(tok) = single {
-            toks.push(tok);
+            push(tok, i, i + 1);
             i += 1;
             continue;
         }
+        let start = i;
         match c {
             ')' => {
-                toks.push(Tok::RParen);
+                push(Tok::RParen, i, i + 1);
                 i += 1;
                 if chars.get(i) == Some(&'.') {
-                    let path = lex_path(&chars, &mut i)?;
-                    toks.push(Tok::PathTail(path));
+                    let from = i;
+                    let path =
+                        lex_path(&chars, &mut i).map_err(|(e, at)| e.at(span(at, at + 1)))?;
+                    push(Tok::PathTail(path), from, i);
                 }
             }
-            '"' | '\'' => toks.push(Tok::Str(lex_string(&chars, &mut i)?)),
+            '"' | '\'' => {
+                let text =
+                    lex_string(&chars, &mut i).map_err(|(e, from, to)| e.at(span(from, to)))?;
+                push(Tok::Str(text), start, i);
+            }
             '$' => {
                 i += 1;
-                let start = i;
                 while i < chars.len() && is_name_char(chars[i]) {
                     i += 1;
                 }
-                if start == i {
-                    return Err("`$` needs a variable name, like `$x`".to_owned());
+                if start + 1 == i {
+                    return Err(
+                        Error::new(name::SYNTAX, "`$` needs a variable name, like `$x`")
+                            .label("no name")
+                            .at(span(start, start + 1)),
+                    );
                 }
-                let name: String = chars[start..i].iter().collect();
+                let var: String = chars[start + 1..i].iter().collect();
                 let path = if chars.get(i) == Some(&'.') {
-                    lex_path(&chars, &mut i)?
+                    lex_path(&chars, &mut i).map_err(|(e, at)| e.at(span(at, at + 1)))?
                 } else {
                     Vec::new()
                 };
                 if i < chars.len() && !is_delimiter(chars[i]) {
-                    return Err(format!(
-                        "`{}` is not a variable name",
-                        crate::eval::shown(&format!("${name}{}", chars[i]))
-                    ));
+                    return Err(Error::new(
+                        name::SYNTAX,
+                        format!(
+                            "`{}` is not a variable name",
+                            crate::eval::shown(&format!("${var}{}", chars[i]))
+                        ),
+                    )
+                    .label("not a variable name")
+                    .at(span(start, i + 1)));
                 }
-                toks.push(Tok::Var { name, path });
+                push(Tok::Var { name: var, path }, start, i);
             }
             _ => {
-                let start = i;
                 while i < chars.len() && !is_delimiter(chars[i]) {
                     i += 1;
                 }
-                toks.push(Tok::Word(chars[start..i].iter().collect()));
+                push(Tok::Word(chars[start..i].iter().collect()), start, i);
             }
         }
     }
     Ok(toks)
 }
 
-/// A column path that starts at `chars[*i] == '.'`: `.name.0`.
-fn lex_path(chars: &[char], i: &mut usize) -> Result<Vec<Member>, String> {
+/// A column path that starts at `chars[*i] == '.'`: `.name.0`. An error
+/// comes with the character index of the bad `.`.
+fn lex_path(chars: &[char], i: &mut usize) -> Result<Vec<Member>, (Error, usize)> {
     let mut path = Vec::new();
     while chars.get(*i) == Some(&'.') {
+        let dot = *i;
         *i += 1;
         let start = *i;
         while *i < chars.len() && !is_delimiter(chars[*i]) && chars[*i] != '.' {
@@ -132,7 +167,14 @@ fn lex_path(chars: &[char], i: &mut usize) -> Result<Vec<Member>, String> {
         }
         let member: String = chars[start..*i].iter().collect();
         if member.is_empty() {
-            return Err("a column path needs a name or a number after `.`".to_owned());
+            return Err((
+                Error::new(
+                    name::SYNTAX,
+                    "a column path needs a name or a number after `.`",
+                )
+                .label("nothing after this `.`"),
+                dot,
+            ));
         }
         path.push(match member.parse::<usize>() {
             Ok(n) if member.bytes().all(|b| b.is_ascii_digit()) => Member::Index(n),
@@ -143,8 +185,10 @@ fn lex_path(chars: &[char], i: &mut usize) -> Result<Vec<Member>, String> {
 }
 
 /// A string that starts at `chars[*i]`, a quote. Double quotes take the
-/// escapes `\"`, `\\`, `\n`, `\t` and `\r`. Single quotes take none.
-fn lex_string(chars: &[char], i: &mut usize) -> Result<String, String> {
+/// escapes `\"`, `\\`, `\n`, `\t` and `\r`. Single quotes take none. An
+/// error comes with the character range it is about.
+fn lex_string(chars: &[char], i: &mut usize) -> Result<String, (Error, usize, usize)> {
+    let open = *i;
     let quote = chars[*i];
     *i += 1;
     let mut out = String::new();
@@ -163,9 +207,17 @@ fn lex_string(chars: &[char], i: &mut usize) -> Result<String, String> {
                 Some('t') => '\t',
                 Some('r') => '\r',
                 Some(other) => {
-                    return Err(format!(
-                        "`\\{}` is not an escape; use `\\\"`, `\\\\`, `\\n`, `\\t` or `\\r`",
-                        crate::eval::shown(&other.to_string())
+                    return Err((
+                        Error::new(
+                            name::SYNTAX,
+                            format!(
+                                "`\\{}` is not an escape; use `\\\"`, `\\\\`, `\\n`, `\\t` or `\\r`",
+                                crate::eval::shown(&other.to_string())
+                            ),
+                        )
+                        .label("not an escape"),
+                        *i - 2,
+                        *i,
                     ));
                 }
                 None => break,
@@ -174,5 +226,10 @@ fn lex_string(chars: &[char], i: &mut usize) -> Result<String, String> {
             out.push(c);
         }
     }
-    Err(format!("a string has no closing `{quote}`"))
+    Err((
+        Error::new(name::UNCLOSED, format!("a string has no closing `{quote}`"))
+            .label("this string is not closed"),
+        open,
+        open + 1,
+    ))
 }

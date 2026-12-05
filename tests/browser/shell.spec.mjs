@@ -92,7 +92,7 @@ for (const scheme of ["dark", "light"]) {
 
     await page.keyboard.type("hello");
     await page.keyboard.press("Enter");
-    await expect.poll(() => screen(page)).toContain("Error: unknown command `hello`");
+    await expect.poll(() => screen(page)).toContain("Error: drsh::parser::unknown_command\n  × unknown command `hello`");
     await expect.poll(() => promptSymbolColor(page)).toEqual(["❯", 1]);
     expect(await colorOf(page, "Error:")).toBe(1);
 

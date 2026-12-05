@@ -301,9 +301,10 @@ fn prompt_is_green_after_success_and_red_after_failure() -> Result<(), Error> {
     assert_eq!(next_prompt(&mut term)?.1, OK);
     term.send("nope\r")?;
     term.expect(
-        "\r\n\x1b[1;31mError:\x1b[0m \x1b[31munknown command `nope`\x1b[0m\r\n",
+        "\r\n\x1b[1;31mError:\x1b[0m \x1b[31mdrsh::parser::unknown_command\x1b[0m\r\n",
         WAIT,
     )?;
+    term.expect("\x1b[31m× unknown command `nope`\x1b[0m\r\n", WAIT)?;
     assert!(
         term.matched().contains("\x1b[31m❯\x1b[0m nope\r\n"),
         "{:?}",

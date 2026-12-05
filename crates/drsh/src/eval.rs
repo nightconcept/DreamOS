@@ -29,8 +29,9 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::error::{Error, Span, name};
 use crate::lexer::{self, Member};
-use crate::parser::{self, Block, Call, Element, Expr, Line, Op, Pipeline};
+use crate::parser::{self, Block, Call, Element, Expr, Kind, Line, Op, Pipeline};
 use crate::render;
 use crate::value::Value;
 
@@ -59,21 +60,25 @@ pub struct Success {
     pub bind: Option<(String, Value)>,
 }
 
-/// Run one line. `Err` is a one-line message for `Error:`. The session
-/// variables are only read: a line that fails, or panics, changes nothing.
-pub fn run(line: &str, vars: &Vars, cols: u16) -> Result<Success, String> {
+/// Run one line, for a terminal `cols` wide. The session variables are only
+/// read: a line that fails, or panics, changes nothing.
+pub fn run(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
     catch_unwind(AssertUnwindSafe(|| run_line(line, vars, cols))).unwrap_or_else(|_| {
-        Err("something went wrong inside the shell; the line was stopped".to_owned())
+        Err(Error::whole(
+            name::INTERNAL,
+            "something went wrong inside the shell; the line was stopped",
+        ))
     })
 }
 
-fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, String> {
+fn run_line(line: &str, vars: &Vars, cols: u16) -> Result<Success, Error> {
     if line.len() > MAX_INPUT {
-        return Err(format!(
-            "the line is too long (the limit is {MAX_INPUT} bytes)"
+        return Err(Error::whole(
+            name::TOO_LONG,
+            format!("the line is too long (the limit is {MAX_INPUT} bytes)"),
         ));
     }
-    let parsed = parser::parse(lexer::lex(line)?)?;
+    let parsed = parser::parse(lexer::lex(line)?, line.len())?;
     let mut eval = Eval {
         vars,
         scope: Vec::new(),
@@ -135,55 +140,54 @@ struct Eval<'v> {
 }
 
 impl Eval<'_> {
-    fn charge(&mut self, steps: u64) -> Result<(), String> {
+    fn charge(&mut self, steps: u64) -> Result<(), Error> {
         charge(&mut self.steps, steps)
     }
 
     /// Charge for a copy of `value` (see [`charge_copy`]).
-    fn charge_copy(&mut self, value: &Value) -> Result<(), String> {
+    fn charge_copy(&mut self, value: &Value) -> Result<(), Error> {
         charge_copy(&mut self.steps, value)
     }
 
     /// Charge for walking `value`, and fail if it nests too deep. Run after
     /// each step of a pipeline.
-    fn check(&mut self, value: &Value) -> Result<(), String> {
+    fn check(&mut self, value: &Value) -> Result<(), Error> {
         charge_copy(&mut self.steps, value)
     }
 
     /// The text of a value, at most [`MAX_OUTPUT`] bytes, charged by length.
-    fn render(&mut self, value: &Value) -> Result<String, String> {
-        let text = value
-            .render(MAX_OUTPUT)
-            .ok_or_else(|| format!("the output is too big (the limit is {MAX_OUTPUT} bytes)"))?;
+    fn render(&mut self, value: &Value) -> Result<String, Error> {
+        let text = value.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
         self.charge(1 + text.len() as u64 / 16)?;
         Ok(text)
     }
 
-    fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, String> {
+    fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, Error> {
         let mut value = input;
         for element in &pipeline.0 {
             self.charge(1)?;
             value = match element {
                 Element::Expr(expr) => self.expr(expr)?,
-                Element::Call(call) => self.call(call, value)?,
+                Element::Call(call, at) => self.call(call, *at, value)?,
             };
             self.check(&value)?;
         }
         Ok(value)
     }
 
-    fn call(&mut self, call: &Call, input: Value) -> Result<Value, String> {
+    /// Run a call, whose command name is at `at`.
+    fn call(&mut self, call: &Call, at: Span, input: Value) -> Result<Value, Error> {
         match call {
             Call::Echo(args) => self.echo(args),
-            Call::Sleep(args) => self.sleep(args),
-            Call::Where(cond) => self.filter(cond, input),
-            Call::Each { block, keep_empty } => self.each(block, *keep_empty, input),
+            Call::Sleep(args) => self.sleep(args, at),
+            Call::Where(cond) => self.filter(cond, at, input),
+            Call::Each { block, keep_empty } => self.each(block, *keep_empty, at, input),
         }
     }
 
     /// `echo`: no argument gives nothing, one gives its value, and more give
     /// their texts joined by spaces.
-    fn echo(&mut self, args: &[Expr]) -> Result<Value, String> {
+    fn echo(&mut self, args: &[Expr]) -> Result<Value, Error> {
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
             values.push(self.expr(arg)?);
@@ -198,52 +202,73 @@ impl Eval<'_> {
             }
             text.push_str(&self.render(value)?);
             if text.len() > MAX_OUTPUT {
-                return Err(format!(
-                    "the output is too big (the limit is {MAX_OUTPUT} bytes)"
-                ));
+                return Err(output_too_big());
             }
         }
         Ok(Value::String(text))
     }
 
-    /// `sleep <duration>`: add to the line's wait.
-    fn sleep(&mut self, args: &[Expr]) -> Result<Value, String> {
-        let usage = || "sleep needs one duration, like `sleep 2sec`".to_owned();
-        let [arg] = args else {
-            return Err(usage());
+    /// `sleep <duration>`, whose name is at `at`: add to the line's wait.
+    fn sleep(&mut self, args: &[Expr], at: Span) -> Result<Value, Error> {
+        let usage = || {
+            Error::new(
+                name::BAD_ARGUMENT,
+                "sleep needs one duration, like `sleep 2sec`",
+            )
         };
-        let Value::Duration(ns) = self.expr(arg)? else {
-            return Err(usage());
+        let [arg] = args else {
+            return Err(usage().label("expected one duration").at(at));
+        };
+        let value = self.expr(arg)?;
+        let Value::Duration(ns) = value else {
+            return Err(usage()
+                .label(format!("{}, not a duration", value.type_name()))
+                .at(arg.span));
         };
         if ns < 0 {
-            return Err("sleep needs a duration that is not negative".to_owned());
+            return Err(Error::new(
+                name::BAD_ARGUMENT,
+                "sleep needs a duration that is not negative",
+            )
+            .label("negative")
+            .at(arg.span));
         }
         let ms = u64::try_from(ns).unwrap_or(u64::MAX).div_ceil(1_000_000);
         self.wait_ms = self.wait_ms.saturating_add(ms);
         if self.wait_ms > MAX_WAIT_MS {
-            return Err("sleep can wait at most 1day in one line".to_owned());
+            return Err(Error::new(
+                name::BAD_ARGUMENT,
+                "sleep can wait at most 1day in one line",
+            )
+            .label("too long a wait")
+            .at(arg.span));
         }
         Ok(Value::Nothing)
     }
 
-    /// The rows of a list or table input, for `cmd`.
-    fn rows(&mut self, cmd: &str, input: Value) -> Result<Vec<Value>, String> {
+    /// The rows of a list or table input, for `cmd` (its name at `at`).
+    fn rows(&mut self, cmd: &str, at: Span, input: Value) -> Result<Vec<Value>, Error> {
         let kind = input.type_name();
         if let Value::Table { columns, rows } = &input {
             // Each row becomes a record with its own copy of the column names.
             let names: u64 = columns.iter().map(|c| 1 + c.len() as u64 / 16).sum();
             self.charge(names.saturating_mul(rows.len() as u64))?;
         }
-        input
-            .into_rows()
-            .ok_or_else(|| format!("`{cmd}` needs a list or a table as its input, not {kind}"))
+        input.into_rows().ok_or_else(|| {
+            Error::new(
+                name::TYPE_MISMATCH,
+                format!("`{cmd}` needs a list or a table as its input, not {kind}"),
+            )
+            .label(format!("the input is {kind}"))
+            .at(at)
+        })
     }
 
     /// `where <condition>`: the rows for which the condition is true. The row
     /// is also `$it`.
-    fn filter(&mut self, cond: &Expr, input: Value) -> Result<Value, String> {
+    fn filter(&mut self, cond: &Expr, at: Span, input: Value) -> Result<Value, Error> {
         let mut kept = Vec::new();
-        for row in self.rows("where", input)? {
+        for row in self.rows("where", at, input)? {
             self.charge(1)?;
             self.rows.push(self.scope.len());
             self.scope.push(("it".to_owned(), row));
@@ -255,10 +280,15 @@ impl Eval<'_> {
                 Value::Bool(true) => kept.push(row),
                 Value::Bool(false) => {}
                 other => {
-                    return Err(format!(
-                        "the condition of `where` must be true or false, not {}",
-                        other.type_name()
-                    ));
+                    return Err(Error::new(
+                        name::TYPE_MISMATCH,
+                        format!(
+                            "the condition of `where` must be true or false, not {}",
+                            other.type_name()
+                        ),
+                    )
+                    .label(format!("this is {}", other.type_name()))
+                    .at(cond.span));
                 }
             }
         }
@@ -267,9 +297,15 @@ impl Eval<'_> {
 
     /// `each { |x| … }`: the block's value for each row. A block that gives
     /// nothing adds nothing, unless `--keep-empty` is set.
-    fn each(&mut self, block: &Block, keep_empty: bool, input: Value) -> Result<Value, String> {
+    fn each(
+        &mut self,
+        block: &Block,
+        keep_empty: bool,
+        at: Span,
+        input: Value,
+    ) -> Result<Value, Error> {
         let mut out = Vec::new();
-        for row in self.rows("each", input)? {
+        for row in self.rows("each", at, input)? {
             self.charge(1)?;
             self.charge_copy(&row)?;
             self.scope.push((block.param.clone(), row.clone()));
@@ -285,48 +321,62 @@ impl Eval<'_> {
 
     /// Evaluate an expression. A bare column name reads the row of the
     /// innermost `where`. Each kind has its own function, so the frame that
-    /// recurses stays small.
-    fn expr(&mut self, expr: &Expr) -> Result<Value, String> {
+    /// recurses stays small. An error points at this expression, unless an
+    /// inner one already points at its own place.
+    fn expr(&mut self, expr: &Expr) -> Result<Value, Error> {
         self.charge(1)?;
-        match expr {
-            Expr::Lit(value) => {
+        match &expr.kind {
+            Kind::Lit(value) => {
                 self.charge_copy(value)?;
                 Ok(value.clone())
             }
-            Expr::Var { name, path } => self.var(name, path),
-            Expr::Column(path) => self.column(path),
-            Expr::Sub { pipeline, path } => self.sub(pipeline, path),
-            Expr::List(items) => self.list(items),
-            Expr::Record(fields) => self.record(fields),
-            Expr::Not(inner) => self.not(inner),
-            Expr::Binary(op @ (Op::And | Op::Or), left, right) => self.logic(*op, left, right),
-            Expr::Binary(op, left, right) => self.binary(*op, left, right),
+            Kind::Var { name, path } => self.var(name, path),
+            Kind::Column(path) => self.column(path),
+            Kind::Sub { pipeline, path } => self.sub(pipeline, path),
+            Kind::List(items) => self.list(items),
+            Kind::Record(fields) => self.record(fields),
+            Kind::Not(inner) => self.not(inner),
+            Kind::Binary(op @ (Op::And | Op::Or), left, right) => self.logic(*op, left, right),
+            Kind::Binary(op, left, right) => self.binary(*op, left, right),
         }
+        .map_err(|e| e.at(expr.span))
     }
 
-    fn var(&mut self, name: &str, path: &[Member]) -> Result<Value, String> {
+    fn var(&mut self, var: &str, path: &[Member]) -> Result<Value, Error> {
         let value = self
             .scope
             .iter()
             .rev()
-            .find(|(n, _)| n == name)
+            .find(|(n, _)| n == var)
             .map(|(_, v)| v)
-            .or_else(|| self.vars.get(name))
-            .ok_or_else(|| format!("the variable `${}` is not defined", shown(name)))?;
+            .or_else(|| self.vars.get(var))
+            .ok_or_else(|| {
+                Error::new(
+                    name::VARIABLE_NOT_FOUND,
+                    format!("the variable `${}` is not defined", shown(var)),
+                )
+                .label("not defined")
+                .help("`let` defines a variable, like `let x = 1`")
+            })?;
         follow(&mut self.steps, value, path)
     }
 
-    fn column(&mut self, path: &[Member]) -> Result<Value, String> {
+    fn column(&mut self, path: &[Member]) -> Result<Value, Error> {
         let row = self
             .rows
             .last()
             .and_then(|&at| self.scope.get(at))
             .map(|(_, row)| row)
-            .ok_or("a bare word is a column only in the condition of `where`")?;
+            .ok_or_else(|| {
+                Error::new(
+                    name::SYNTAX,
+                    "a bare word is a column only in the condition of `where`",
+                )
+            })?;
         follow(&mut self.steps, row, path)
     }
 
-    fn sub(&mut self, pipeline: &Pipeline, path: &[Member]) -> Result<Value, String> {
+    fn sub(&mut self, pipeline: &Pipeline, path: &[Member]) -> Result<Value, Error> {
         let value = self.pipeline(pipeline, Value::Nothing)?;
         if path.is_empty() {
             return Ok(value);
@@ -334,7 +384,7 @@ impl Eval<'_> {
         follow(&mut self.steps, &value, path)
     }
 
-    fn list(&mut self, items: &[Expr]) -> Result<Value, String> {
+    fn list(&mut self, items: &[Expr]) -> Result<Value, Error> {
         let mut values = Vec::with_capacity(items.len());
         for item in items {
             values.push(self.expr(item)?);
@@ -342,7 +392,7 @@ impl Eval<'_> {
         Ok(Value::list(values))
     }
 
-    fn record(&mut self, fields: &[(String, Expr)]) -> Result<Value, String> {
+    fn record(&mut self, fields: &[(String, Expr)]) -> Result<Value, Error> {
         let mut values = Vec::with_capacity(fields.len());
         for (key, value) in fields {
             self.charge(key.len() as u64 / 16)?;
@@ -351,15 +401,20 @@ impl Eval<'_> {
         Ok(Value::Record(values))
     }
 
-    fn not(&mut self, inner: &Expr) -> Result<Value, String> {
+    fn not(&mut self, inner: &Expr) -> Result<Value, Error> {
         match self.expr(inner)? {
             Value::Bool(b) => Ok(Value::Bool(!b)),
-            other => Err(format!("`not` needs a bool, not {}", other.type_name())),
+            other => Err(Error::new(
+                name::TYPE_MISMATCH,
+                format!("`not` needs a bool, not {}", other.type_name()),
+            )
+            .label(format!("this is {}", other.type_name()))
+            .at(inner.span)),
         }
     }
 
     /// `and` and `or`. They skip the right side when the left decides.
-    fn logic(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<Value, String> {
+    fn logic(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<Value, Error> {
         let left = self.bool_operand(op, left)?;
         if left == (op == Op::Or) {
             return Ok(Value::Bool(left));
@@ -367,7 +422,7 @@ impl Eval<'_> {
         Ok(Value::Bool(self.bool_operand(op, right)?))
     }
 
-    fn binary(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<Value, String> {
+    fn binary(&mut self, op: Op, left: &Expr, right: &Expr) -> Result<Value, Error> {
         let left = self.expr(left)?;
         let right = self.expr(right)?;
         let value = binary(op, &left, &right)?;
@@ -375,27 +430,41 @@ impl Eval<'_> {
         Ok(value)
     }
 
-    fn bool_operand(&mut self, op: Op, expr: &Expr) -> Result<bool, String> {
+    fn bool_operand(&mut self, op: Op, expr: &Expr) -> Result<bool, Error> {
         match self.expr(expr)? {
             Value::Bool(b) => Ok(b),
-            other => Err(format!(
-                "`{}` needs bools, not {}",
-                if op == Op::And { "and" } else { "or" },
-                other.type_name()
-            )),
+            other => Err(Error::new(
+                name::TYPE_MISMATCH,
+                format!(
+                    "`{}` needs bools, not {}",
+                    if op == Op::And { "and" } else { "or" },
+                    other.type_name()
+                ),
+            )
+            .label(format!("this is {}", other.type_name()))
+            .at(expr.span)),
         }
     }
 }
 
 /// Charge for `steps` of work.
-pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), String> {
+pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), Error> {
     *total = total.saturating_add(steps);
     if *total > MAX_STEPS {
-        return Err(format!(
-            "the line does too much work (the limit is {MAX_STEPS} steps)"
+        return Err(Error::whole(
+            name::TOO_MUCH_WORK,
+            format!("the line does too much work (the limit is {MAX_STEPS} steps)"),
         ));
     }
     Ok(())
+}
+
+/// The error for output past [`MAX_OUTPUT`].
+pub(crate) fn output_too_big() -> Error {
+    Error::whole(
+        name::OUTPUT_TOO_BIG,
+        format!("the output is too big (the limit is {MAX_OUTPUT} bytes)"),
+    )
 }
 
 /// Charge for a copy (or the creation) of `value`: one step per part (a
@@ -403,10 +472,14 @@ pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), String> {
 /// keys and column names included. It also fails when the value nests deeper
 /// than [`MAX_VALUE_DEPTH`]. The walk uses a stack, not recursion, and stops
 /// as soon as the budget runs out. Call it before the copy is made.
-fn charge_copy(total: &mut u64, value: &Value) -> Result<(), String> {
+fn charge_copy(total: &mut u64, value: &Value) -> Result<(), Error> {
     let text = |s: &str| 1 + s.len() as u64 / 16;
-    let too_deep =
-        || format!("the value is nested too deep (the limit is {MAX_VALUE_DEPTH} levels)");
+    let too_deep = || {
+        Error::whole(
+            name::VALUE_TOO_DEEP,
+            format!("the value is nested too deep (the limit is {MAX_VALUE_DEPTH} levels)"),
+        )
+    };
     let mut stack = vec![(value, 1usize)];
     while let Some((v, level)) = stack.pop() {
         if level > MAX_VALUE_DEPTH {
@@ -442,7 +515,7 @@ fn charge_copy(total: &mut u64, value: &Value) -> Result<(), String> {
 /// Follow a column path: `.name` reads a field (or a column of a table or a
 /// list of records), and `.0` reads a row or an item. A loop, not recursion.
 /// What it copies is charged before it is copied.
-fn follow(total: &mut u64, value: &Value, path: &[Member]) -> Result<Value, String> {
+fn follow(total: &mut u64, value: &Value, path: &[Member]) -> Result<Value, Error> {
     let mut current: Cow<Value> = Cow::Borrowed(value);
     for member in path {
         let next = match &current {
@@ -468,13 +541,23 @@ fn follow(total: &mut u64, value: &Value, path: &[Member]) -> Result<Value, Stri
 
 /// One member of a column path. A value that already exists is borrowed.
 /// A value that is made (a table row, a column) is charged as it is made.
-fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a, Value>, String> {
-    let no_column = |name: &str| format!("there is no column `{}`", shown(name));
-    let out_of_range = |i: usize, len: usize| {
-        format!(
-            "there is no row {i}: the {} has {len} rows",
-            value.type_name()
+fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a, Value>, Error> {
+    let no_column = |column: &str| {
+        Error::new(
+            name::COLUMN_NOT_FOUND,
+            format!("there is no column `{}`", shown(column)),
         )
+        .label(format!("no column `{}`", shown(column)))
+    };
+    let out_of_range = |i: usize, len: usize| {
+        Error::new(
+            name::ROW_NOT_FOUND,
+            format!(
+                "there is no row {i}: the {} has {len} rows",
+                value.type_name()
+            ),
+        )
+        .label(format!("no row {i}"))
     };
     match (value, member) {
         (Value::Record(fields), Member::Name(name)) => fields
@@ -519,14 +602,18 @@ fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a
             }
             Ok(Cow::Owned(Value::list(out)))
         }
-        (other, member) => Err(format!(
-            "cannot read `.{}` of {}",
-            match member {
-                Member::Name(name) => shown(name),
-                Member::Index(i) => i.to_string(),
-            },
-            other.type_name()
-        )),
+        (other, member) => Err(Error::new(
+            name::ROW_NOT_FOUND,
+            format!(
+                "cannot read `.{}` of {}",
+                match member {
+                    Member::Name(name) => shown(name),
+                    Member::Index(i) => i.to_string(),
+                },
+                other.type_name()
+            ),
+        )
+        .label(format!("this is {}", other.type_name()))),
     }
 }
 
@@ -573,9 +660,9 @@ fn compare_int_float(n: i64, f: f64) -> Option<Ordering> {
 }
 
 /// Apply a comparison or arithmetic operator.
-fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
+fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error> {
     use Value::{Duration, Filesize, Float, Int};
-    let overflow = || "the result is too big".to_owned();
+    let overflow = || Error::new(name::OVERFLOW, "the result is too big").label("too big");
     let mismatch = || {
         let verb = match op {
             Op::Add => "add",
@@ -584,11 +671,15 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
             Op::Div => "divide",
             _ => "compare",
         };
-        format!(
-            "cannot {verb} {} and {}",
-            left.type_name(),
-            right.type_name()
+        Error::new(
+            name::TYPE_MISMATCH,
+            format!(
+                "cannot {verb} {} and {}",
+                left.type_name(),
+                right.type_name()
+            ),
         )
+        .label(format!("{} and {}", left.type_name(), right.type_name()))
     };
     match op {
         Op::Eq | Op::Ne => {
@@ -661,7 +752,7 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
                 || matches!(right, Float(f) if *f == 0.0)
                 || matches!(right, Filesize(0) | Duration(0))
             {
-                return Err("division by zero".to_owned());
+                return Err(Error::new(name::DIVISION_BY_ZERO, "division by zero"));
             }
             match (left, right) {
                 (Int(a), Int(b)) => match a.checked_rem(*b) {

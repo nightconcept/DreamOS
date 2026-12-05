@@ -8,13 +8,20 @@
 //! 0), and [`lift`] fails any node that is higher than [`MAX_DEPTH`]. An
 //! operator chain like `1 + 1 + 1 + …` is a deep tree even though it has no
 //! brackets, so the height is what the evaluator's recursion depends on. The grammar is in "The pipeline language" in `docs/repo/drsh.md`.
+//!
+//! Every node keeps its [`Span`] in the line, and every error points at the
+//! token it is about, so errors can underline the place.
 
+use crate::error::{Error, Span, name};
 use crate::eval::shown;
-use crate::lexer::{Member, Tok};
+use crate::lexer::{Member, Tok, Token};
 use crate::value::Value;
 
 /// The deepest nesting a line may have.
 pub const MAX_DEPTH: usize = 128;
+
+/// The builtins that the parser knows, for the "did you mean" hint.
+const COMMANDS: [&str; 4] = ["echo", "sleep", "where", "each"];
 
 /// A whole line.
 #[derive(Debug)]
@@ -36,7 +43,8 @@ pub struct Pipeline(pub Vec<Element>);
 pub enum Element {
     /// A value, as in `$x | …` or `[1, 2] | …`.
     Expr(Expr),
-    Call(Call),
+    /// A call, and the span of the command's name.
+    Call(Call, Span),
 }
 
 /// A call to a builtin.
@@ -55,8 +63,15 @@ pub struct Block {
     pub body: Pipeline,
 }
 
+/// An expression and its place in the line.
 #[derive(Debug)]
-pub enum Expr {
+pub struct Expr {
+    pub kind: Kind,
+    pub span: Span,
+}
+
+#[derive(Debug)]
+pub enum Kind {
     Lit(Value),
     Var {
         name: String,
@@ -123,27 +138,40 @@ enum Mode {
     Row,
 }
 
-pub fn parse(toks: Vec<Tok>) -> Result<Line, String> {
+/// Parse the tokens of a line that is `len` bytes long.
+pub fn parse(toks: Vec<Token>, len: usize) -> Result<Line, Error> {
     let mut p = Parser {
         toks,
         pos: 0,
         depth: 0,
+        end: Span::new(len, len),
     };
     if p.toks.is_empty() {
         return Ok(Line::Empty);
     }
     let line = if matches!(p.peek(), Some(Tok::Word(w)) if w == "let") {
         p.pos += 1;
+        let at = p.here();
         let name = match p.next() {
             Some(Tok::Word(w)) if is_identifier(&w) => w,
-            _ => return Err("`let` needs a name, like `let x = 1`".to_owned()),
+            _ => {
+                return Err(
+                    Error::new(name::SYNTAX, "`let` needs a name, like `let x = 1`")
+                        .label("expected a name")
+                        .at(at),
+                );
+            }
         };
+        let at = p.here();
         match p.next() {
             Some(Tok::Word(w)) if w == "=" => {}
             _ => {
-                return Err(format!(
-                    "`let {name}` needs `=` and a value, like `let {name} = 1`"
-                ));
+                return Err(Error::new(
+                    name::SYNTAX,
+                    format!("`let {name}` needs `=` and a value, like `let {name} = 1`"),
+                )
+                .label("expected `=`")
+                .at(at));
             }
         }
         Line::Let {
@@ -155,7 +183,7 @@ pub fn parse(toks: Vec<Tok>) -> Result<Line, String> {
     };
     match p.peek() {
         None => Ok(line),
-        Some(tok) => Err(format!("unexpected {}", describe(tok))),
+        Some(tok) => Err(p.unexpected(&format!("unexpected {}", describe(tok)))),
     }
 }
 
@@ -187,21 +215,76 @@ fn describe(tok: &Tok) -> String {
     }
 }
 
+/// The number of single-character edits from `a` to `b`.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let next = (prev + usize::from(ca != cb))
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            prev = row[j + 1];
+            row[j + 1] = next;
+        }
+    }
+    row[b.len()]
+}
+
+/// The builtin closest to a mistyped name, if one is close.
+fn closest(word: &str) -> Option<&'static str> {
+    // Only short names: a long one is never a typo of a builtin.
+    if word.chars().count() > 16 {
+        return None;
+    }
+    let most = if word.chars().count() <= 4 { 1 } else { 2 };
+    // The fewest edits win, then the longest shared start (`ech` is `echo`).
+    let shared = |c: &str| {
+        word.chars()
+            .zip(c.chars())
+            .take_while(|(a, b)| a == b)
+            .count()
+    };
+    COMMANDS
+        .into_iter()
+        .map(|c| (distance(word, c), std::cmp::Reverse(shared(c)), c))
+        .filter(|&(d, ..)| d <= most)
+        .min()
+        .map(|(.., c)| c)
+}
+
 struct Parser {
-    toks: Vec<Tok>,
+    toks: Vec<Token>,
     pos: usize,
     depth: usize,
+    /// An empty span at the end of the line.
+    end: Span,
 }
 
 impl Parser {
     fn peek(&self) -> Option<&Tok> {
-        self.toks.get(self.pos)
+        self.toks.get(self.pos).map(|t| &t.tok)
     }
 
     fn next(&mut self) -> Option<Tok> {
-        let tok = self.toks.get(self.pos).cloned();
+        let tok = self.toks.get(self.pos).map(|t| t.tok.clone());
         self.pos += 1;
         tok
+    }
+
+    /// The span of the next token, or the end of the line.
+    fn here(&self) -> Span {
+        self.toks.get(self.pos).map_or(self.end, |t| t.span)
+    }
+
+    /// The span of the token just taken.
+    fn last(&self) -> Span {
+        self.pos
+            .checked_sub(1)
+            .and_then(|i| self.toks.get(i))
+            .map_or(self.end, |t| t.span)
     }
 
     fn peek_word(&self) -> Option<&str> {
@@ -211,13 +294,18 @@ impl Parser {
         }
     }
 
+    /// An error about the next token.
+    fn unexpected(&self, message: &str) -> Error {
+        Error::new(name::UNEXPECTED, message)
+            .label("unexpected")
+            .at(self.here())
+    }
+
     /// Go one level deeper. Every caller undoes it with [`Parser::leave`].
-    fn enter(&mut self) -> Result<(), String> {
+    fn enter(&mut self) -> Result<(), Error> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(format!(
-                "the line is nested too deep (the limit is {MAX_DEPTH} levels)"
-            ));
+            return Err(too_deep());
         }
         Ok(())
     }
@@ -237,17 +325,24 @@ impl Parser {
     }
 
     /// A pipeline and its height.
-    fn pipeline(&mut self) -> Result<(Pipeline, usize), String> {
+    fn pipeline(&mut self) -> Result<(Pipeline, usize), Error> {
         let mut elements = Vec::new();
         let mut height = 0;
         loop {
             if self.at_element_end() {
+                let pipe = self.last();
                 return Err(match self.peek() {
                     Some(Tok::Pipe) | None if !elements.is_empty() => {
-                        "`|` needs a command after it".to_owned()
+                        Error::new(name::MISSING, "`|` needs a command after it")
+                            .label("nothing after this `|`")
+                            .at(pipe)
                     }
-                    Some(Tok::Pipe) => "`|` needs a command before it".to_owned(),
-                    _ => "expected a command or a value".to_owned(),
+                    Some(Tok::Pipe) => Error::new(name::MISSING, "`|` needs a command before it")
+                        .label("nothing before this `|`")
+                        .at(self.here()),
+                    _ => Error::new(name::MISSING, "expected a command or a value")
+                        .label("expected a command or a value here")
+                        .at(self.here()),
                 });
             }
             let (element, h) = self.element()?;
@@ -260,30 +355,34 @@ impl Parser {
         }
         if !self.at_pipeline_end() {
             let tok = self.peek().map(describe).unwrap_or_default();
-            return Err(format!("unexpected {tok}"));
+            return Err(self.unexpected(&format!("unexpected {tok}")));
         }
         Ok((Pipeline(elements), height))
     }
 
-    fn element(&mut self) -> Result<(Element, usize), String> {
-        if let Some(word) = self.peek_word()
-            && literal(word)?.is_none()
-            && word != "not"
-        {
-            let name = word.to_owned();
-            self.pos += 1;
-            let (call, h) = self.call(&name)?;
-            return Ok((Element::Call(call), h));
+    fn element(&mut self) -> Result<(Element, usize), Error> {
+        if let Some(word) = self.peek_word() {
+            let is_literal = literal(word)
+                .map_err(|e| Error::new(name::BAD_NUMBER, e).at(self.here()))?
+                .is_some();
+            if !is_literal && word != "not" {
+                let name = word.to_owned();
+                let at = self.here();
+                self.pos += 1;
+                let (call, h) = self.call(&name, at)?;
+                return Ok((Element::Call(call, at), h));
+            }
         }
         let (expr, height) = self.expr(Mode::Normal)?;
         if !self.at_element_end() {
             let tok = self.peek().map(describe).unwrap_or_default();
-            return Err(format!("unexpected {tok} after a value"));
+            return Err(self.unexpected(&format!("unexpected {tok} after a value")));
         }
         Ok((Element::Expr(expr), height))
     }
 
-    fn call(&mut self, name: &str) -> Result<(Call, usize), String> {
+    /// A call to `name`, whose word is at `at`.
+    fn call(&mut self, name: &str, at: Span) -> Result<(Call, usize), Error> {
         match name {
             "echo" => {
                 let (args, _, h) = self.args(name, &[])?;
@@ -295,22 +394,40 @@ impl Parser {
             }
             "where" => {
                 if self.at_element_end() {
-                    return Err("`where` needs a condition, like `where size > 1kb`".to_owned());
+                    return Err(Error::new(
+                        name::MISSING,
+                        "`where` needs a condition, like `where size > 1kb`",
+                    )
+                    .label("no condition")
+                    .at(at));
                 }
                 let (cond, h) = self.expr(Mode::Row)?;
                 if !self.at_element_end() {
                     let tok = self.peek().map(describe).unwrap_or_default();
-                    return Err(format!("unexpected {tok} in the condition of `where`"));
+                    return Err(
+                        self.unexpected(&format!("unexpected {tok} in the condition of `where`"))
+                    );
                 }
                 Ok((Call::Where(cond), lift(h)?))
             }
-            "each" => self.each(),
-            other => Err(format!("unknown command `{}`", shown(other))),
+            "each" => self.each(at),
+            other => {
+                let error = Error::new(
+                    name::UNKNOWN_COMMAND,
+                    format!("unknown command `{}`", shown(other)),
+                )
+                .help("run `help` to see the commands")
+                .at(at);
+                Err(match closest(other) {
+                    Some(near) => error.label(format!("did you mean `{near}`?")),
+                    None => error.label("unknown command"),
+                })
+            }
         }
     }
 
-    /// `each [--keep-empty] { |it| … }`, after `each`.
-    fn each(&mut self) -> Result<(Call, usize), String> {
+    /// `each [--keep-empty] { |it| … }`, after `each` (at `at`).
+    fn each(&mut self, at: Span) -> Result<(Call, usize), Error> {
         let mut keep_empty = false;
         let mut block = None;
         let mut height = 0;
@@ -323,18 +440,23 @@ impl Parser {
                 block = Some(b);
             } else {
                 let tok = self.peek().map(describe).unwrap_or_default();
-                return Err(format!("`each` takes one block, not {tok}"));
+                return Err(self.unexpected(&format!("`each` takes one block, not {tok}")));
             }
         }
         match block {
             Some(block) => Ok((Call::Each { block, keep_empty }, lift(height)?)),
-            None => Err("`each` needs a block, like `each { |it| $it }`".to_owned()),
+            None => Err(Error::new(
+                name::MISSING,
+                "`each` needs a block, like `each { |it| $it }`",
+            )
+            .label("no block")
+            .at(at)),
         }
     }
 
     /// If the next token is a flag (`--name`), take it and return its name.
     /// A flag that `cmd` does not have is an error.
-    fn flag(&mut self, cmd: &str, flags: &[&str]) -> Result<Option<String>, String> {
+    fn flag(&mut self, cmd: &str, flags: &[&str]) -> Result<Option<String>, Error> {
         let Some(name) = self.peek_word().and_then(|w| w.strip_prefix("--")) else {
             return Ok(None);
         };
@@ -342,7 +464,12 @@ impl Parser {
             return Ok(None);
         }
         if !flags.contains(&name) {
-            return Err(format!("`{cmd}` has no flag `--{}`", shown(name)));
+            return Err(Error::new(
+                name::BAD_FLAG,
+                format!("`{cmd}` has no flag `--{}`", shown(name)),
+            )
+            .label("unknown flag")
+            .at(self.here()));
         }
         let name = name.to_owned();
         self.pos += 1;
@@ -354,7 +481,7 @@ impl Parser {
         &mut self,
         cmd: &str,
         flags: &[&str],
-    ) -> Result<(Vec<Expr>, Vec<String>, usize), String> {
+    ) -> Result<(Vec<Expr>, Vec<String>, usize), Error> {
         let mut args = Vec::new();
         let mut height = 0;
         let mut set = Vec::new();
@@ -372,18 +499,30 @@ impl Parser {
     }
 
     /// A block and the height of its body.
-    fn block(&mut self) -> Result<(Block, usize), String> {
+    fn block(&mut self) -> Result<(Block, usize), Error> {
         // The caller saw `{`.
+        let open = self.here();
         self.pos += 1;
         self.enter()?;
         let param = match (self.next(), self.next(), self.next()) {
             (Some(Tok::Pipe), Some(Tok::Word(w)), Some(Tok::Pipe)) if is_identifier(&w) => w,
-            _ => return Err("a block starts with a parameter, like `{ |it| $it }`".to_owned()),
+            _ => {
+                return Err(Error::new(
+                    name::SYNTAX,
+                    "a block starts with a parameter, like `{ |it| $it }`",
+                )
+                .label("expected `|name|` after this `{`")
+                .at(open));
+            }
         };
         let (body, height) = self.pipeline()?;
         match self.next() {
             Some(Tok::RBrace) => {}
-            _ => return Err("a block has no closing `}`".to_owned()),
+            _ => {
+                return Err(Error::new(name::UNCLOSED, "a block has no closing `}`")
+                    .label("this `{` is not closed")
+                    .at(open));
+            }
         }
         self.leave(1);
         Ok((Block { param, body }, height))
@@ -394,68 +533,88 @@ impl Parser {
     /// (shunting yard), so only the values in it recurse. Each operator is
     /// one level of depth, because it is one level of the tree. Every value
     /// on the stack carries its height, so a left-nested chain is counted.
-    fn expr(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
+    fn expr(&mut self, mode: Mode) -> Result<(Expr, usize), Error> {
         let start_depth = self.depth;
         let mut values: Vec<(Expr, usize)> = Vec::new();
-        // `None` is a prefix `not`.
-        let mut ops: Vec<Option<Op>> = Vec::new();
+        // `None` is a prefix `not`, with the span of the word.
+        let mut ops: Vec<(Option<Op>, Span)> = Vec::new();
         loop {
             // A value, after any number of `not`.
             while self.peek_word() == Some("not") {
+                ops.push((None, self.here()));
                 self.pos += 1;
                 self.enter()?;
-                ops.push(None);
             }
             values.push(self.term(mode)?);
             let Some(op) = self.peek_word().and_then(Op::from_word) else {
                 break;
             };
-            while let Some(&top) = ops.last() {
+            while let Some(&(top, at)) = ops.last() {
                 if precedence(top) < precedence(Some(op)) {
                     break;
                 }
                 if top.is_some_and(Op::is_comparison) && op.is_comparison() {
-                    return Err(
-                        "comparisons do not chain; use `and`, like `a < b and b < c`".to_owned(),
-                    );
+                    return Err(Error::new(
+                        name::SYNTAX,
+                        "comparisons do not chain; use `and`, like `a < b and b < c`",
+                    )
+                    .label("a second comparison")
+                    .at(self.here()));
                 }
                 ops.pop();
-                reduce(top, &mut values)?;
+                reduce(top, at, &mut values)?;
             }
+            ops.push((Some(op), self.here()));
             self.pos += 1;
             self.enter()?;
-            ops.push(Some(op));
         }
-        while let Some(top) = ops.pop() {
-            reduce(top, &mut values)?;
+        while let Some((top, at)) = ops.pop() {
+            reduce(top, at, &mut values)?;
         }
         self.depth = start_depth;
         // Each operator took its operands and left one value.
-        values.pop().ok_or_else(|| "expected a value".to_owned())
+        values.pop().ok_or_else(|| {
+            Error::new(name::MISSING, "expected a value")
+                .label("expected a value here")
+                .at(self.here())
+        })
     }
 
     /// One value with no operators around it. Each kind of value has its own
     /// function, so the frame that recurses stays small.
-    fn term(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
+    fn term(&mut self, mode: Mode) -> Result<(Expr, usize), Error> {
+        let at = self.here();
+        let leaf = |kind: Kind| Ok((Expr { kind, span: at }, 0));
         match self.next() {
-            None => Err("expected a value at the end of the line".to_owned()),
-            Some(Tok::Str(s)) => Ok((Expr::Lit(Value::String(s)), 0)),
-            Some(Tok::Var { name, path }) => Ok((Expr::Var { name, path }, 0)),
-            Some(Tok::Word(w)) => word(w, mode).map(|e| (e, 0)),
-            Some(Tok::LParen) => self.sub(),
-            Some(Tok::LBracket) => self.list(mode),
-            Some(Tok::LBrace) => self.record(mode),
-            Some(other) => Err(format!("expected a value, found {}", describe(&other))),
+            None => Err(
+                Error::new(name::MISSING, "expected a value at the end of the line")
+                    .label("expected a value")
+                    .at(at),
+            ),
+            Some(Tok::Str(s)) => leaf(Kind::Lit(Value::String(s))),
+            Some(Tok::Var { name, path }) => leaf(Kind::Var { name, path }),
+            Some(Tok::Word(w)) => word(w, mode, at).map(|e| (e, 0)),
+            Some(Tok::LParen) => self.sub(at),
+            Some(Tok::LBracket) => self.list(mode, at),
+            Some(Tok::LBrace) => self.record(mode, at),
+            Some(other) => Err(Error::new(
+                name::UNEXPECTED,
+                format!("expected a value, found {}", describe(&other)),
+            )
+            .label("expected a value")
+            .at(at)),
         }
     }
 
-    /// `( … )`, after the `(`.
-    fn sub(&mut self) -> Result<(Expr, usize), String> {
+    /// `( … )`, after the `(` at `open`.
+    fn sub(&mut self, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
         let (pipeline, height) = self.pipeline()?;
         let pipeline = Box::new(pipeline);
         if self.next() != Some(Tok::RParen) {
-            return Err("a `(` has no closing `)`".to_owned());
+            return Err(Error::new(name::UNCLOSED, "a `(` has no closing `)`")
+                .label("this `(` is not closed")
+                .at(open));
         }
         let path = match self.peek() {
             Some(Tok::PathTail(path)) => {
@@ -466,18 +625,29 @@ impl Parser {
             _ => Vec::new(),
         };
         self.leave(1);
-        Ok((Expr::Sub { pipeline, path }, lift(height)?))
+        let kind = Kind::Sub { pipeline, path };
+        Ok((
+            Expr {
+                kind,
+                span: open.to(self.last()),
+            },
+            lift(height)?,
+        ))
     }
 
-    /// `[a, b]`, after the `[`.
-    fn list(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
+    /// `[a, b]`, after the `[` at `open`.
+    fn list(&mut self, mode: Mode, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
         let mut items = Vec::new();
         let mut height = 0;
         loop {
             match self.peek() {
                 Some(Tok::RBracket) => break,
-                None => return Err("a `[` has no closing `]`".to_owned()),
+                None => {
+                    return Err(Error::new(name::UNCLOSED, "a `[` has no closing `]`")
+                        .label("this `[` is not closed")
+                        .at(open));
+                }
                 Some(Tok::Comma) if !items.is_empty() => self.pos += 1,
                 _ => {
                     let (item, h) = self.term(mode)?;
@@ -488,59 +658,98 @@ impl Parser {
         }
         self.pos += 1;
         self.leave(1);
-        Ok((Expr::List(items), lift(height)?))
+        let span = open.to(self.last());
+        Ok((
+            Expr {
+                kind: Kind::List(items),
+                span,
+            },
+            lift(height)?,
+        ))
     }
 
-    /// `{key: value}`, after the `{`.
-    fn record(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
+    /// `{key: value}`, after the `{` at `open`.
+    fn record(&mut self, mode: Mode, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
         let mut fields: Vec<(String, Expr)> = Vec::new();
         let mut height = 0;
         loop {
+            let at = self.here();
             let key = match self.next() {
                 Some(Tok::RBrace) => break,
-                None => return Err("a `{` has no closing `}`".to_owned()),
+                None => {
+                    return Err(Error::new(name::UNCLOSED, "a `{` has no closing `}`")
+                        .label("this `{` is not closed")
+                        .at(open));
+                }
                 Some(Tok::Comma) if !fields.is_empty() => continue,
                 Some(Tok::Word(w) | Tok::Str(w)) => w,
-                Some(tok) => return Err(bad_key(&tok)),
+                Some(tok) => {
+                    return Err(Error::new(
+                        name::SYNTAX,
+                        format!(
+                            "a record key must be a word or a string, not {}",
+                            describe(&tok)
+                        ),
+                    )
+                    .label("not a key")
+                    .at(at));
+                }
             };
             if self.next() != Some(Tok::Colon) {
-                return Err(format!(
-                    "the record key `{}` needs `:` and a value",
-                    shown(&key)
-                ));
+                return Err(Error::new(
+                    name::SYNTAX,
+                    format!("the record key `{}` needs `:` and a value", shown(&key)),
+                )
+                .label("expected `:` after this key")
+                .at(at));
             }
             if fields.iter().any(|(k, _)| *k == key) {
-                return Err(format!("the record has the key `{}` twice", shown(&key)));
+                return Err(Error::new(
+                    name::SYNTAX,
+                    format!("the record has the key `{}` twice", shown(&key)),
+                )
+                .label("this key is already in the record")
+                .at(at));
             }
             let (value, h) = self.term(mode)?;
             height = height.max(h);
             fields.push((key, value));
         }
         self.leave(1);
-        Ok((Expr::Record(fields), lift(height)?))
+        let span = open.to(self.last());
+        Ok((
+            Expr {
+                kind: Kind::Record(fields),
+                span,
+            },
+            lift(height)?,
+        ))
     }
 }
 
-fn bad_key(tok: &Tok) -> String {
-    format!(
-        "a record key must be a word or a string, not {}",
-        describe(tok)
-    )
-}
-
-/// A bare word in a value position: a literal, or else a string (or, in a
-/// row condition, a column).
-fn word(w: String, mode: Mode) -> Result<Expr, String> {
-    if let Some(value) = literal(&w)? {
-        return Ok(Expr::Lit(value));
+/// A bare word at `at` in a value position: a literal, or else a string (or,
+/// in a row condition, a column).
+fn word(w: String, mode: Mode, at: Span) -> Result<Expr, Error> {
+    let expr = |kind: Kind| Expr { kind, span: at };
+    if let Some(value) =
+        literal(&w).map_err(|e| Error::new(name::BAD_NUMBER, e).label("too big").at(at))?
+    {
+        return Ok(expr(Kind::Lit(value)));
     }
     if Op::from_word(&w).is_some() || w == "not" {
-        return Err(format!("expected a value, found `{}`", shown(&w)));
+        return Err(Error::new(
+            name::UNEXPECTED,
+            format!("expected a value, found `{}`", shown(&w)),
+        )
+        .label("expected a value")
+        .at(at));
     }
     match mode {
-        Mode::Normal => Ok(Expr::Lit(Value::String(w))),
-        Mode::Row => column(&w).map(Expr::Column),
+        Mode::Normal => Ok(expr(Kind::Lit(Value::String(w)))),
+        Mode::Row => column(&w)
+            .map(|path| expr(Kind::Column(path)))
+            .map_err(|e| e.at(at)),
     }
 }
 
@@ -556,27 +765,48 @@ fn precedence(op: Option<Op>) -> u8 {
     }
 }
 
+fn too_deep() -> Error {
+    Error::whole(
+        name::TOO_DEEP,
+        format!("the line is nested too deep (the limit is {MAX_DEPTH} levels)"),
+    )
+}
+
 /// A node whose children are `children` high is one higher. Past
 /// [`MAX_DEPTH`] the line is too deep: this is what bounds the tree.
-fn lift(children: usize) -> Result<usize, String> {
+fn lift(children: usize) -> Result<usize, Error> {
     if children >= MAX_DEPTH {
-        return Err(format!(
-            "the line is nested too deep (the limit is {MAX_DEPTH} levels)"
-        ));
+        return Err(too_deep());
     }
     Ok(children + 1)
 }
 
-/// Apply the operator on top of the stack to the values on top of theirs.
-fn reduce(op: Option<Op>, values: &mut Vec<(Expr, usize)>) -> Result<(), String> {
+/// Apply the operator on top of the stack (its word at `at`) to the values
+/// on top of theirs.
+fn reduce(op: Option<Op>, at: Span, values: &mut Vec<(Expr, usize)>) -> Result<(), Error> {
     let right = values.pop();
     let node = match (op, right) {
-        (None, Some((inner, h))) => (Expr::Not(Box::new(inner)), lift(h)?),
+        (None, Some((inner, h))) => {
+            let span = at.to(inner.span);
+            (
+                Expr {
+                    kind: Kind::Not(Box::new(inner)),
+                    span,
+                },
+                lift(h)?,
+            )
+        }
         (Some(op), Some((right, rh))) => match values.pop() {
-            Some((left, lh)) => (
-                Expr::Binary(op, Box::new(left), Box::new(right)),
-                lift(lh.max(rh))?,
-            ),
+            Some((left, lh)) => {
+                let span = left.span.to(right.span);
+                (
+                    Expr {
+                        kind: Kind::Binary(op, Box::new(left), Box::new(right)),
+                        span,
+                    },
+                    lift(lh.max(rh))?,
+                )
+            }
             // An infix operator always follows a value, so there is a left.
             None => (right, rh),
         },
@@ -589,20 +819,28 @@ fn reduce(op: Option<Op>, values: &mut Vec<(Expr, usize)>) -> Result<(), String>
 
 /// A row condition's bare identifier, with an optional path: `size`,
 /// `meta.tags.0`.
-fn column(word: &str) -> Result<Vec<Member>, String> {
+fn column(word: &str) -> Result<Vec<Member>, Error> {
     let mut parts = word.split('.');
     let first = parts.next().unwrap_or_default();
     if !is_identifier(first) {
-        return Err(format!(
-            "`{}` is not a column name; quote a string, like \"{}\"",
-            shown(word),
-            shown(word)
-        ));
+        return Err(Error::new(
+            name::SYNTAX,
+            format!(
+                "`{}` is not a column name; quote a string, like \"{}\"",
+                shown(word),
+                shown(word)
+            ),
+        )
+        .label("not a column name"));
     }
     let mut path = vec![Member::Name(first.to_owned())];
     for part in parts {
         if part.is_empty() {
-            return Err(format!("`{}` is not a column path", shown(word)));
+            return Err(Error::new(
+                name::SYNTAX,
+                format!("`{}` is not a column path", shown(word)),
+            )
+            .label("not a column path"));
         }
         path.push(match part.parse::<usize>() {
             Ok(n) if part.bytes().all(|b| b.is_ascii_digit()) => Member::Index(n),

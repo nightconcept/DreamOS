@@ -26,7 +26,8 @@
 use unicode_width::UnicodeWidthChar;
 
 use crate::clock;
-use crate::eval::{MAX_OUTPUT, charge};
+use crate::error::Error;
+use crate::eval::{MAX_OUTPUT, charge, output_too_big};
 use crate::theme::Role;
 use crate::value::{Value, duration_display, filesize_display, float_display};
 
@@ -86,21 +87,17 @@ impl Column {
 
 /// The text for the value at the end of a line, for a terminal `cols`
 /// wide. `Err` is the one-line message for a line that goes past a limit.
-pub fn display(value: &Value, cols: u16, steps: &mut u64) -> Result<String, String> {
+pub fn display(value: &Value, cols: u16, steps: &mut u64) -> Result<String, Error> {
     let text = draw(value, usize::from(cols.max(1)), steps)?;
     // A table stops adding rows before the limit, but a frame alone (on a
     // terminal thousands of columns wide) can still pass it.
     if text.len() > MAX_OUTPUT {
-        return Err(too_big());
+        return Err(output_too_big());
     }
     Ok(text)
 }
 
-fn too_big() -> String {
-    format!("the output is too big (the limit is {MAX_OUTPUT} bytes)")
-}
-
-fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, String> {
+fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
     match value {
         Value::Nothing => Ok(String::new()),
         Value::List(items) if items.is_empty() => Ok(empty_box("empty list")),
@@ -171,7 +168,7 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, String> 
             Ok(grid(out, avail, hidden, 2, rows.len(), ("row", "rows")))
         }
         other => {
-            let text = other.render(MAX_OUTPUT).ok_or_else(too_big)?;
+            let text = other.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
             charge(steps, 1 + text.len() as u64 / 16)?;
             Ok(text)
         }
@@ -217,7 +214,7 @@ fn text_cell(
     role: Role,
     align: Align,
     steps: &mut u64,
-) -> Result<Cell, String> {
+) -> Result<Cell, Error> {
     let mut out = String::new();
     let mut width = 0;
     for c in text.chars() {
@@ -245,7 +242,7 @@ fn text_cell(
 }
 
 /// The cell for a value inside a table, a list or a record.
-fn value_cell(value: &Value, limit: usize, steps: &mut u64) -> Result<Cell, String> {
+fn value_cell(value: &Value, limit: usize, steps: &mut u64) -> Result<Cell, Error> {
     let (text, role, align) = match value {
         Value::Nothing => (String::new(), Role::Null, Align::Left),
         Value::Bool(b) => (b.to_string(), Role::Bool, Align::Left),

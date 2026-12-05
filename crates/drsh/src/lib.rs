@@ -17,6 +17,7 @@
 mod clock;
 mod config;
 mod editor;
+mod error;
 mod eval;
 mod keys;
 mod lexer;
@@ -356,13 +357,8 @@ impl State {
                 self.complete(done, out);
                 self.finish(false, started, host, out);
             }
-            Err(message) => {
-                let _ = write!(
-                    out.text,
-                    "{} {}\r\n",
-                    Role::ErrorTitle.paint("Error:"),
-                    Role::ErrorMessage.paint(&message)
-                );
+            Err(error) => {
+                out.text.push_str(&error.render(&line, cols));
                 self.finish(true, started, host, out);
             }
         }

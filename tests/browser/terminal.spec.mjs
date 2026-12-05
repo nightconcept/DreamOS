@@ -72,7 +72,7 @@ for (const [scheme, theme] of [["dark", DARK], ["light", LIGHT]]) {
     await expectScreen(page, "❯ hello");
     await page.keyboard.press("Enter");
     await page.keyboard.type("echo from dream: wide 🥺, nerd  , no ligatures -> != ===");
-    await expectScreen(page, "❯ hello\nError: unknown command `hello`");
+    await expectScreen(page, "❯ hello\nError: drsh::parser::unknown_command\n  × unknown command `hello`");
     await expectScreen(page, "❯ echo from dream");
 
     expect(await backgrounds(page)).toEqual({

@@ -34,13 +34,11 @@ fn quiet(term: &mut Terminal, line: &str) -> Result<(), Error> {
     term.expect("❯", WAIT)
 }
 
-/// Run a line that fails with this one-line error.
+/// Run a line that fails with this error message.
 fn fails(term: &mut Terminal, line: &str, message: &str) -> Result<(), Error> {
     term.send(&format!("{line}\r"))?;
-    term.expect(
-        &format!("\r\n\x1b[1;31mError:\x1b[0m \x1b[31m{message}\x1b[0m\r\n"),
-        WAIT,
-    )
+    term.expect("\r\n\x1b[1;31mError:\x1b[0m \x1b[31mdrsh::", WAIT)?;
+    term.expect(&format!("\r\n  \x1b[31m× {message}\x1b[0m\r\n"), WAIT)
 }
 
 /// The session still answers, and another session on the same computer
