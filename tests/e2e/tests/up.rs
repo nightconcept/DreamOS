@@ -479,3 +479,46 @@ fn dream_writes_the_port_it_listens_on_to_home_port() -> Result<(), Error> {
     assert_eq!(written.trim(), port);
     Ok(())
 }
+
+#[test]
+fn dream_replaces_an_old_port_file_and_leaves_no_temp_file() -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let home = launch.temp_path().join("old-port");
+    fs::create_dir_all(&home)?;
+    fs::write(home.join("port"), "1")?;
+    let dream = launch.env("DREAM_HOME", &home).start()?;
+    let written = fs::read_to_string(home.join("port"))?;
+    assert_eq!(written, port_of(dream.url()).to_string());
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&home)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    assert!(
+        !names.iter().any(|n| n.starts_with("port.")),
+        "a temp file stayed in DREAM_HOME: {names:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn dream_says_so_on_stderr_when_it_cannot_write_the_port_file_and_still_runs() -> Result<(), Error>
+{
+    let launch = Dream::launch()?;
+    let home = launch.temp_path().join("port-is-a-folder");
+    // A folder named `port` cannot be replaced by a file.
+    fs::create_dir_all(home.join("port"))?;
+    let dream = launch.env("DREAM_HOME", &home).start()?;
+    dream.expect_stderr("dream: cannot write the port file", WAIT)?;
+    let mut term = dream.terminal()?;
+    let out = term.output_of("echo still-here", WAIT)?;
+    assert!(out.contains("still-here"), "{out:?}");
+    let mut names = Vec::new();
+    for entry in fs::read_dir(&home)? {
+        names.push(entry?.file_name().to_string_lossy().into_owned());
+    }
+    assert!(
+        !names.iter().any(|n| n.starts_with("port.")),
+        "a temp file stayed in DREAM_HOME: {names:?}"
+    );
+    Ok(())
+}

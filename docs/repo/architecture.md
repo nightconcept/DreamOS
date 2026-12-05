@@ -359,7 +359,10 @@ repo root, filtered by `.dockerignore`).
 - `HEALTHCHECK` runs busybox `wget` every 10 s on `http://127.0.0.1:<port>/`.
   `dream up` writes the port it listens on to `$DREAM_HOME/port`, and the
   check reads it, so `--port`, `port` in `config.toml` and the next-free-port
-  fallback all work (7777 if the file is missing).
+  fallback all work (7777 if the file is missing). Dream writes a temp file
+  and renames it, so the check never reads a half-written port. If it cannot
+  write the file, it prints one `dream: cannot write the port file` line on
+  stderr and runs on.
 - `STOPSIGNAL SIGINT`: `docker stop` shuts dream down cleanly (exit code 0).
 - Build info: the context has no `.git`, so the build args
   `DREAM_BUILD_SHA` (short hash) and `DREAM_BUILD_DATE` (commit date, UTC)

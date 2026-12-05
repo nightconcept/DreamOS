@@ -174,6 +174,8 @@ pub struct Dream {
     url: String,
     home: PathBuf,
     stdout: String,
+    /// All stderr received so far, filled by a reader thread.
+    stderr: Arc<Mutex<String>>,
     lines: mpsc::Receiver<String>,
     // Kept so the temp dir lives as long as the process (and across restarts).
     // `None` only while `restart` moves it to the next `Dream`.
@@ -286,6 +288,7 @@ impl Dream {
             url: String::new(),
             home,
             stdout: String::new(),
+            stderr: Arc::clone(&stderr),
             lines,
             launch: Some(launch),
         };
@@ -352,6 +355,24 @@ impl Dream {
     /// All stdout lines received so far, each ending in a newline.
     pub fn stdout(&self) -> &str {
         &self.stdout
+    }
+
+    /// Wait until `text` appears in stderr. On timeout, the error shows all
+    /// stderr received so far.
+    pub fn expect_stderr(&self, text: &str, timeout: Duration) -> Result<(), Error> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let seen = self.stderr.lock().map(|s| s.clone()).unwrap_or_default();
+            if seen.contains(text) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(Error::new(format!(
+                    "stderr: did not see {text:?} within {timeout:?}\n--- stderr ---\n{seen}--- end stderr ---"
+                )));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// Wait until `text` appears in stdout. On timeout, the error shows all

@@ -335,6 +335,10 @@ struct Running {
     /// rows up to the `❯` come from this and the width at the repaint, so a
     /// resize while the line waits does not move the repaint.
     cells: usize,
+    /// The line ended exactly in the last column, so the editor moved to the
+    /// start of a new row before the break. That row is not part of the
+    /// wrapped line, so it stays one row at any width.
+    exact_fit: bool,
     /// The line's output and its `let` binding, kept until the wait ends.
     done: eval::Success,
 }
@@ -618,6 +622,7 @@ impl State {
         out.text.push_str(&self.editor.flush_full(role, cols));
         // The cursor is on the last row of the line; the break goes one lower.
         let cells = self.editor.cells();
+        let exact_fit = cells.is_multiple_of(usize::from(cols.max(1)));
         out.text.push_str("\r\n");
         self.editor = Editor::default();
         match outcome {
@@ -628,6 +633,7 @@ impl State {
                     timer: self.next_timer,
                     started,
                     cells,
+                    exact_fit,
                     done,
                 });
             }
@@ -666,11 +672,14 @@ impl State {
     /// one row below the line's last row. It saves and restores the cursor.
     fn restore_symbol(running: &Running, failed: bool, host: &mut dyn Host, out: &mut Out) {
         // The cursor is one row below the line's last row. A resize while the
-        // line waited reflowed the wrapped line, so count the rows at the
-        // width now. If the `❯` row has scrolled off the screen, there is
-        // nothing to repaint.
+        // line waited reflowed the wrapped line, so count its rows at the
+        // width now: `ceil(cells / cols)`. A line that ended exactly in the
+        // last column when it was entered has one more row, an empty one
+        // that does not reflow. If the `❯` row has scrolled off the screen,
+        // there is nothing to repaint.
         let size = host.term_size();
-        let up = running.cells / usize::from(size.cols.max(1)) + 1;
+        let up = running.cells.div_ceil(usize::from(size.cols.max(1))).max(1)
+            + usize::from(running.exact_fit);
         if up >= usize::from(size.rows.max(1)) {
             return;
         }

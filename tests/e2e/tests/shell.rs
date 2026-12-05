@@ -436,9 +436,13 @@ fn the_prompt_follows_a_resize() -> Result<(), Error> {
     Ok(())
 }
 
-/// A waiting line that takes 52 cells with its `❯`: two rows at 40 columns,
+/// A waiting line that takes 51 cells with its `❯ `: two rows at 40 columns,
 /// one at 80, three at 20.
 const LONG_WAIT: &str = "sleep                                          1s";
+
+/// A waiting line that takes 52 cells with its `❯ `: exactly two rows at 26
+/// columns.
+const EXACT_WAIT: &str = "sleep                                           1s";
 
 #[test]
 fn the_green_mark_lands_on_the_right_row_after_a_resize_that_unwraps_the_line() -> Result<(), Error>
@@ -468,6 +472,46 @@ fn the_green_mark_lands_on_the_right_row_after_a_resize_that_wraps_the_line() ->
     term.send(&format!("{LONG_WAIT}\r"))?;
     term.expect("1s\r\n", WAIT)?;
     term.resize(20, 24)?;
+    assert_eq!(next_prompt(&mut term)?.1, OK);
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[3A\r\x1b[32m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_green_mark_lands_on_the_right_row_when_the_new_width_divides_the_line() -> Result<(), Error>
+{
+    let dream = Dream::start()?;
+    let mut term = dream.terminal_sized(40, 24)?;
+    next_prompt(&mut term)?;
+    term.send(&format!("{EXACT_WAIT}\r"))?;
+    term.expect("1s\r\n", WAIT)?;
+    // 52 cells fill exactly two rows at 26 columns, with no third row.
+    term.resize(26, 24)?;
+    assert_eq!(next_prompt(&mut term)?.1, OK);
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[2A\r\x1b[32m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_green_mark_lands_on_the_right_row_when_the_line_filled_its_last_row() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = dream.terminal_sized(26, 24)?;
+    next_prompt(&mut term)?;
+    term.send(&format!("{EXACT_WAIT}\r"))?;
+    term.expect("1s\r\n", WAIT)?;
+    // At 26 columns the line filled two rows exactly, so the shell moved to
+    // a third, empty row. That row stays when the line reflows to two rows.
+    term.resize(40, 24)?;
     assert_eq!(next_prompt(&mut term)?.1, OK);
     assert!(
         term.matched()

@@ -124,8 +124,13 @@ async fn serve(
     let (ready, urls) = addresses(args.host, port);
     // The container healthcheck reads the port from here, whatever chose it
     // (`--port`, `port` in config.toml, or the next free port). Dream runs
-    // fine without it, so a failure to write it is not an error.
-    let _ = std::fs::write(home.join("port"), port.to_string());
+    // fine without it, so a failure to write it is a warning, not an error.
+    if let Err(e) = write_port(home, port) {
+        eprintln!(
+            "dream: cannot write the port file {}: {e}",
+            home.join("port").display()
+        );
+    }
 
     let mut out = std::io::stdout().lock();
     if args.ready_json {
@@ -192,6 +197,21 @@ async fn serve(
 
 /// The ready URL (`--ready-json`) and the banner URLs for where dream listens.
 /// The first banner URL is the one the browser opens; it is never empty.
+/// Write `port` to `<home>/port` in one step: write a temp file in the same
+/// folder, then rename it over the old file. A reader sees the old port or
+/// the new one, never an empty file. The rename replaces the file on Windows
+/// too.
+fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
+    let temp = home.join(format!("port.{}.tmp", std::process::id()));
+    let result = std::fs::write(&temp, port.to_string())
+        .and_then(|()| std::fs::rename(&temp, home.join("port")));
+    if result.is_err() {
+        // The temp file may be there or not; either way it must not stay.
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
 fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {
     let at = |ip: IpAddr| format!("http://{}", SocketAddr::new(ip, port));
     let localhost = || banner::Url::Local(format!("http://localhost:{port}/"));
