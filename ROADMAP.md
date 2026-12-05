@@ -100,7 +100,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The image size is reported in the job summary. The target is under 30 MB.
 
 ### F1-07 · Terminal feel and accessibility basics
-- status: reviewing
+- status: done
 - deps: F1-04
 - model: sonnet
 - done when:
@@ -116,7 +116,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
 [docs/repo/drsh.md](docs/repo/drsh.md). Every item below must match it.
 
 ### F2-01 · drsh crate, line editor and session
-- status: todo
+- status: implementing
 - deps: F1-04
 - model: opus
 - done when:
