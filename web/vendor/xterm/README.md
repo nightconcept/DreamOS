@@ -9,6 +9,7 @@ they are. Each package keeps its license next to it.
 | `addon-fit.mjs` | `@xterm/addon-fit` | 0.11.0 | `LICENSE-addon-fit` |
 | `addon-unicode11.mjs` | `@xterm/addon-unicode11` | 0.9.0 | `LICENSE-addon-unicode11` |
 | `addon-web-links.mjs` | `@xterm/addon-web-links` | 0.12.0 | `LICENSE-addon-web-links` |
+| `addon-webgl.mjs` | `@xterm/addon-webgl` | 0.19.0 | `LICENSE-addon-webgl` |
 
 Source: `npm pack <package>@<version>`, then the `lib/*.mjs` file (and `css/xterm.css`).
 

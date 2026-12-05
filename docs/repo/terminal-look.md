@@ -8,8 +8,9 @@ greeting and a blinking cursor. Colors stay in
 [design.md](design.md) (binding). The greeting and prompt text stay in
 [drsh.md](drsh.md#session-start-and-prompt).
 
-Status: study done, not implemented. The [checklist](#implementation-checklist)
-is written so it can become a ROADMAP item.
+Status: direction A is built (ROADMAP F1-09). The
+[checklist](#implementation-checklist) below was written for B and is kept as
+the record of the study.
 
 ## 1. What makes a terminal feel premium
 

@@ -32,11 +32,20 @@ body {
   color: var(--fg);
 }
 
+/* Direction A, "Ghostty clean" (docs/repo/terminal-look.md): no chrome, a
+ * solid bg and generous padding. */
 #screen {
   position: fixed;
   inset: 0;
   box-sizing: border-box;
-  padding: 8px 4px 8px 12px;
+  padding: 24px 28px 20px 28px;
+}
+
+/* A phone. terminal.js uses the same query for the 13 px font. */
+@media (width < 600px) {
+  #screen {
+    padding: 14px 12px 12px 14px;
+  }
 }
 
 #terminal {
@@ -53,7 +62,7 @@ body {
 /* xterm.css hard-codes #000 and #FFF in a few places. Override each with a
  * token so no vendored color can show (a browser test checks this). */
 .xterm {
-  --vscode-scrollbar-shadow: var(--border);
+  --vscode-scrollbar-shadow: transparent;
 }
 
 .xterm .composition-view {
@@ -63,6 +72,25 @@ body {
 
 .xterm .xterm-viewport {
   background-color: var(--bg);
+}
+
+/* The overlay scrollbar: a thin slider, 4 px wide and 6 px on hover. Its
+ * colors come from the tokens in terminal.js (the xterm theme). xterm sets the
+ * sizes inline, so these need !important. */
+.xterm .xterm-scrollable-element > .scrollbar.vertical {
+  width: 10px !important;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider {
+  width: 4px !important;
+  left: 3px !important;
+  border-radius: 2px;
+}
+
+.xterm .xterm-scrollable-element > .scrollbar.vertical:hover > .slider,
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider.active {
+  width: 6px !important;
+  left: 2px !important;
 }
 
 #status {

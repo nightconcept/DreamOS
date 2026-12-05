@@ -86,6 +86,8 @@ fn page_assets_xterm_fonts_and_theme_are_served() -> Result<(), Error> {
         "/vendor/xterm/xterm.css",
         "/vendor/xterm/addon-fit.mjs",
         "/vendor/xterm/addon-unicode11.mjs",
+        "/vendor/xterm/addon-webgl.mjs",
+        "/vendor/xterm/LICENSE-addon-webgl",
         "/vendor/xterm/LICENSE",
         "/fonts/JetBrainsMono/OFL.txt",
         "/fonts/SymbolsNerdFont/LICENSE",

@@ -11,6 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
+import { GL_ARGS } from "./playwright.config.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const WAIT_MS = 10_000;
@@ -48,13 +49,22 @@ function parseArgs(argv) {
   return opts;
 }
 
-// Runs in the page: xterm rows if present, else the body text.
+// Runs in the page: the rows on the terminal screen if present, else the body
+// text. The WebGL renderer draws to a canvas, so read the xterm buffer.
 // With `want`, returns whether that text is visible.
 function visibleText(want) {
-  const rows = document.querySelector(".xterm-rows");
-  const text = rows
-    ? [...rows.children].map((r) => r.textContent.replace(/\s+$/, "")).join("\n")
-    : document.body ? document.body.innerText : "";
+  const term = window.dreamTerminal;
+  let text;
+  if (term) {
+    const buffer = term.buffer.active;
+    const lines = [];
+    for (let y = buffer.viewportY; y < buffer.viewportY + term.rows; y++) {
+      lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
+    }
+    text = lines.join("\n").replace(/\n+$/, "");
+  } else {
+    text = document.body ? document.body.innerText : "";
+  }
   return want === undefined ? text : text.includes(want);
 }
 
@@ -85,7 +95,7 @@ async function main() {
 
   let browser;
   try {
-    browser = await chromium.launch();
+    browser = await chromium.launch({ args: GL_ARGS });
   } catch (e) {
     const msg = String(e.message || e);
     if (/Executable doesn't exist|playwright install/i.test(msg)) fail(`chromium is not installed; ${INSTALL_HINT}`);

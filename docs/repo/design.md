@@ -350,11 +350,39 @@ Large text and UI parts need 3:1.
   prompt clock, the greeting's build stamp and last login, the index column in surfaces, placeholders with a
   label, disabled text. Error help, tab labels, input values and banner labels
   use `fg`. The web terminal sets xterm's `minimumContrastRatio` to 4.5, so
-  it draws muted text a little lighter where it would miss 4.5:1.
+  it draws muted text a little lighter where it would miss 4.5:1. See
+  [Terminal minimum contrast](#terminal-minimum-contrast).
 - **`fg-subtle` and ANSI 8 (2.00:1 dark, 2.35:1 light).** Decoration only:
   table borders and separators. Cell text keeps its own color.
 - **ANSI 0, 18 and 19.** These are background shades. Do not use them for
   text.
+
+### Terminal minimum contrast
+
+Decision (F1-09): the web terminal keeps `minimumContrastRatio: 4.5`. The
+muted role stays base04 (`38;5;20`).
+
+Evidence, measured on screenshots of the WebGL renderer with the same text at
+1 and at 4.5 (most common glyph pixel):
+
+| Theme | Text | At 1 | At 4.5 | Ratio on `bg` |
+|---|---|---|---|---|
+| dark | muted `38;5;20` (clock, build stamp, last login) | `#787c99` | `#868aa4` | 4.18 → 5.03 |
+| dark | table border `90` (`│`, `─`) | `#444b6a` | `#444b6a` | 2.00 (unchanged) |
+| light | muted `38;5;20` | `#4c505e` | `#4c505e` | 6.63 (unchanged) |
+| light | table border `90` | `#9699a3` | `#9699a3` | 2.35 (unchanged) |
+
+- xterm.js skips box drawing and block glyphs (U+2500–U+259F) and Powerline
+  glyphs when it applies the minimum contrast, in both renderers. So the
+  decoration-only table borders keep their Tokyo Night color. A browser test
+  checks that a WebGL table border is exactly ANSI 8.
+- The only visible change is the dark muted text, a little lighter. No
+  official slot lies between base04 and base05 that passes 4.5:1, so raising
+  the muted role would make it `fg` and lose the hierarchy.
+- axe cannot check the terminal text: the WebGL rows are a canvas, and the DOM
+  rows are `aria-hidden`. The 4.5 floor is what keeps the terminal text at
+  WCAG AA. axe still scans the page, the status badge, and the page in DOM
+  renderer and `screen_reader` mode, in both themes.
 
 ### Table
 

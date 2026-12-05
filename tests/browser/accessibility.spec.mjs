@@ -43,7 +43,10 @@ test("the page has a language, a title and a named terminal", async ({ page }) =
   dream = await startDream({ home });
   await openTerminal(page, dream.url);
   expect(await page.evaluate(() => document.documentElement.lang)).toBe("en");
-  expect(await page.title()).toBe("Dream");
+  // The page's own title is "Dream". Since F1-09 the shell's OSC 2 title
+  // replaces it (look.spec.mjs checks how it follows OSC 0 and 2).
+  expect(await (await page.request.get(dream.url)).text()).toContain("<title>Dream</title>");
+  await expect(page).toHaveTitle("dream — ~");
   await expect(page.getByRole("group", { name: "Dream terminal" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /terminal input/i })).toBeAttached();
 });

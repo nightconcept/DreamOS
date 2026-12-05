@@ -163,7 +163,7 @@ for (const [scheme, theme] of [["dark", DARK], ["light", LIGHT]]) {
       compositionBackground: rgb(theme.tokens["bg-alt"]),
       compositionColor: rgb(theme.tokens.fg),
       viewport: rgb(theme.tokens.bg),
-      shadow: theme.tokens.border,
+      shadow: "transparent",
     });
   });
 }
@@ -240,7 +240,9 @@ test("the font stack is JetBrains Mono, then Nerd Font symbols, then emoji, with
     italic: document.fonts.check('italic 15px "JetBrains Mono"'),
     symbols: document.fonts.check('15px "Symbols Nerd Font Mono"', ""),
     family: window.dreamTerminal.options.fontFamily,
-    features: getComputedStyle(document.querySelector(".xterm-rows")).fontFeatureSettings,
+    // On .xterm, so both renderers get it: the DOM rows inherit it, and the
+    // WebGL renderer draws each cell on its own (no ligature can form).
+    features: getComputedStyle(document.querySelector(".xterm")).fontFeatureSettings,
   }));
   expect(fonts.regular).toBe(true);
   expect(fonts.italic).toBe(true);

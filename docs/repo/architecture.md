@@ -125,8 +125,12 @@ target/              every build and test output (gitignored)
     `Input::Keys`, and a timer that drsh asked for comes back as
     `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
-  modules in `web/vendor/xterm/`, with the fit, unicode11 and web-links
-  addons) on `/ws/terminal`. It loads the xterm theme from
+  modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
+  webgl addons) on `/ws/terminal`. It draws with the WebGL renderer, and falls
+  back to the DOM renderer if WebGL cannot start or its context is lost
+  (`data-renderer` on `<body>` is `webgl` or `dom`). The page title follows
+  the shell's OSC 0 and 2, and is `Dream` when empty. The look is direction A
+  in [terminal-look.md](terminal-look.md). It loads the xterm theme from
   `theme/tokyo-night.json`, sets `data-theme` on `<html>` from `/api/config`,
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries

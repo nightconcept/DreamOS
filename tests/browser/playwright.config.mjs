@@ -1,6 +1,10 @@
 // Playwright browser tests for the Dream page. Every output goes under target/browser/.
 import { defineConfig, devices } from "@playwright/test";
 
+// Software WebGL (SwiftShader), so the WebGL renderer also runs on CI machines
+// with no GPU (Linux and Windows).
+export const GL_ARGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"];
+
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.mjs",
@@ -11,6 +15,7 @@ export default defineConfig({
   use: {
     ...devices["Desktop Chrome"],
     viewport: { width: 1280, height: 800 },
+    launchOptions: { args: GL_ARGS },
   },
   projects: [{ name: "chromium" }],
 });
