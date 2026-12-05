@@ -45,6 +45,7 @@ Dream keeps its data in `~/.config/dream/` (`%APPDATA%\dream\` on Windows). Set 
 - [xterm.js](https://xtermjs.org) (MIT): the terminal in the browser, in `web/vendor/xterm`.
 - [JetBrains Mono](https://www.jetbrains.com/lp/mono/) (SIL OFL 1.1): the terminal font, in `web/fonts`.
 - [Nerd Fonts](https://www.nerdfonts.com) Symbols Nerd Font Mono (MIT): icon glyphs, in `web/fonts`.
+- [Tokyo Night](https://github.com/enkia/tokyo-night-vscode-theme) by enkia (MIT), via the [tinted-theming](https://github.com/tinted-theming/schemes) schemes by Michaël Ball (MIT): the default colors, in `web/theme`.
 - [QuickJS](https://bellard.org/quickjs/) (MIT): runs drsh and its TypeScript.
 - [oxc](https://oxc.rs) (MIT): strips TypeScript types.
 - PICO-8, Elm, Erlang, Smalltalk and microkernels: the ideas behind Dream.

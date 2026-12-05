@@ -46,7 +46,7 @@ PRD actor model in a small form. Later, a TypeScript actor on QuickJS replaces
 ```text
 crates/dream/        binary
 crates/drsh/         the shell: editor, rewrite, QuickJS runtime, stdlib/*.ts
-web/                 index.html (served at /), terminal.js, style.css, vendor/xterm/, fonts/JetBrainsMono/
+web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/JetBrainsMono/
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
