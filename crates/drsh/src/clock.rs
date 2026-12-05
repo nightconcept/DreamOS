@@ -10,6 +10,7 @@ const MONTHS: [&str; 12] = [
 
 /// A local date and time of day.
 struct Local {
+    year: i64,
     month: usize,
     day: i64,
     weekday: usize,
@@ -32,7 +33,9 @@ fn local(t: Time) -> Local {
     let mp = (5 * doy + 2) / 153;
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 2 } else { mp - 10 };
+    let year = yoe + z.div_euclid(146_097) * 400 + i64::from(month < 2);
     Local {
+        year,
         month: usize::try_from(month).unwrap_or(0),
         day,
         weekday,
@@ -53,6 +56,24 @@ pub fn login(t: Time) -> String {
     format!(
         "{} {} {} {:02}:{:02}",
         WEEKDAYS[l.weekday], MONTHS[l.month], l.day, l.hour, l.minute
+    )
+}
+
+/// `2026-12-04T20:14:05-08:00`: the local time with its UTC offset.
+pub fn rfc3339(t: Time) -> String {
+    let l = local(t);
+    let second = t.unix_ms.div_euclid(1000).rem_euclid(60);
+    let sign = if t.offset_min < 0 { '-' } else { '+' };
+    let offset = t.offset_min.unsigned_abs();
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{second:02}{sign}{:02}:{:02}",
+        l.year,
+        l.month + 1,
+        l.day,
+        l.hour,
+        l.minute,
+        offset / 60,
+        offset % 60
     )
 }
 

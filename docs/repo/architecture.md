@@ -147,8 +147,10 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`) and
-  unicode-width (cell widths). No tokio, rusqlite, `std::fs` or `std::net`.
+- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`),
+  unicode-width (cell widths) and serde_json (the JSON form of `Value`). No
+  tokio, rusqlite, `std::fs` or `std::net`. It builds for
+  `wasm32-unknown-unknown` (`just wasm-check`, run in CI on Linux).
   - `Drsh::init() -> State` and
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
     `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
@@ -161,11 +163,14 @@ target/              every build and test output (gitignored)
   - The greeting and the two-line prompt from [drsh.md](drsh.md), flush
     left. The session starts in `/home`. drsh sets the terminal title to
     `dream — <folder>` (OSC 2).
-  - **The interim evaluator** (`eval.rs`) runs a line until the native
-    pipeline evaluator (F2-02) replaces it. An empty line succeeds.
-    `echo <text>` prints the text. `sleep <n><unit>` (`ms`, `s`, `sec`,
-    `min`) waits through a host timer. Any other line fails with
-    `Error: unknown command `<name>``.
+  - **The pipeline language** (F2-02): `lexer.rs` splits a line into
+    tokens, `parser.rs` builds the syntax tree by recursive descent with a
+    depth limit, and `eval.rs` runs it against the session variables.
+    `value.rs` is `Value`. The builtins so far are `echo`, `sleep`, `where`
+    and `each`. The grammar and the limits are in [drsh.md](drsh.md). A line
+    that fails prints `Error: <message>` on one line, such as
+    `Error: unknown command `<name>``. `sleep` waits through a host timer
+    after the line has run.
   - `build.rs` generates `drsh::theme` (the `Role` enum and both palettes)
     from `web/theme/tokyo-night.json`. The `dream` banner takes its colors
     from `Role`.

@@ -79,6 +79,11 @@ jobs:
         if: steps.has.outputs.rust == 'true'
         run: just test
 
+      # drsh must build for the browser (wasm32): it has no host I/O.
+      - name: Build drsh for wasm32
+        if: steps.has.outputs.rust == 'true' && runner.os == 'Linux'
+        run: just wasm-check
+
       - name: Upload screenshots
         if: always() && steps.has.outputs.browser == 'true'
         uses: actions/upload-artifact@v4

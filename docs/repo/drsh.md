@@ -47,6 +47,63 @@ The parser has explicit limits on nesting depth and on input size. A line that
 goes past a limit fails with a clear error. A crafted line never crashes the
 process.
 
+Details of the grammar as built (F2-02):
+
+- Words are split by spaces, so operators need spaces around them:
+  `size > 1kb`, not `size>1kb`. A bare word in an argument, a list or a
+  record is a string. Strings take double quotes (with the escapes `\"`,
+  `\\`, `\n`, `\t` and `\r`) or single quotes (no escapes).
+- List items and record fields are separated by commas, spaces or both:
+  `[1, 2]` and `[1 2]` are the same. They hold values, not operators: write
+  `[(1 + 2)]`.
+- Units: filesizes `b`, `kb`, `mb`, `gb`, `tb`, `pb`, `eb` (powers of 1000)
+  and `kib` … `eib` (powers of 1024), in any case. Durations `ns`, `us`, `µs`,
+  `ms`, `s` (the same as `sec`), `sec`, `min`, `hr`, `day`, `wk`.
+- Arithmetic: an int divided by an int is an int when it divides evenly,
+  else a float. Mixed ints and floats give a float. `+` joins two strings.
+  Filesizes and durations add to their own kind and scale by a number.
+  Division by zero and an int overflow are errors.
+- `==` and `!=` compare any two values (ints and floats by number). `<`,
+  `<=`, `>`, `>=` compare numbers, strings, filesizes, durations or
+  datetimes of one kind. Comparisons do not chain: `a < b < c` is an error.
+  `not` binds looser than comparisons: `not a == b` is `not (a == b)`.
+- In `where`, `$it` is also the current row, for lists of plain values:
+  `[1, 2, 3] | where $it > 1`. A subexpression inside a condition is a normal
+  pipeline, so it reads the row through `$it`: `where not ($it.age > 30)`.
+- `each { |x| … }` gives a list of the block's values (a table if they are
+  records with the same columns). A block that gives `null` adds nothing,
+  unless `--keep-empty` is set. The row is the block's parameter and also
+  its pipeline input.
+- A column path reads a record field (`.name`), a list item or a table row
+  (`.0`), or a column of a table or of a list of records (`.name`).
+- `echo` with no argument gives nothing, with one gives that value, and with
+  more gives their texts joined by spaces (`echo hello dream`).
+- `sleep <duration>` gives nothing. drsh waits after the line has run, then
+  prints its output. Ctrl-C stops the wait, and the line changes nothing.
+- A value at the end of a line renders as plain text: a string as it is,
+  anything else in a compact form like `[{name: "ada", age: 36}]`. F2-03
+  brings Nushell tables and colors.
+
+### Limits
+
+Each line has these limits. A line past one fails with one line, such as
+`Error: the line is nested too deep (the limit is 128 levels)`. It changes no
+variable, and the session keeps working.
+
+| Limit | Value | Counts |
+|---|---|---|
+| Input size | 64 KiB (65,536 bytes) | The bytes of the line, before it is parsed |
+| Nesting depth | 128 levels | Each `( … )`, `[ … ]`, `{ … }`, block, `not` and binary operator |
+| Work | 1,000,000 steps | Each expression, each row of `where` and `each`, and each part of a copied value (one per item or field, one per 16 bytes of text) |
+| Value depth | 128 levels | How deep the value of a line, or of a `let`, nests |
+| Wait | 1 day | The total `sleep` of one line |
+
+The parser and the evaluator recurse only along the syntax tree, so the depth
+limit bounds both. The work limit bounds the time and memory of a line, so a
+line cannot run for long: `each` over a huge list fails at the limit instead.
+It also stops a variable from doubling in size line after line. drsh has no
+wall-clock time budget, because the work limit already bounds a line.
+
 ## Builtins
 
 The coreutils are builtins: Rust functions inside `crates/drsh` that take and
@@ -71,7 +128,14 @@ not users, not agents, and not apps.
 
 `let` stores a session variable in Rust, as a `Value`. Variables persist
 between lines for the session. Nothing about a shell line touches the JS
-engine.
+engine. A line that fails, or that Ctrl-C stops, changes no variable. Each
+session has its own variables.
+
+`Value` (`crates/drsh/src/value.rs`) is nothing, bool, int, float, string,
+filesize, duration, datetime, list, record or table. A list of records with
+the same columns is always a table. Each value has one stable, tagged JSON
+form (`Value::to_json` and `Value::from_json`) for the app boundary in F2-06.
+The table of forms is at the top of `value.rs`.
 
 ## Apps
 

@@ -1,11 +1,12 @@
 [package]
 name = "drsh"
-description = "The drsh shell: Nushell-style syntax that runs TypeScript"
+description = "The drsh shell: a Nushell-style pipeline language"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde_json = "1.0.154"
 toml = "1.2.3"
 unicode-width = "0.2.3"
 

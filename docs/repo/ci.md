@@ -12,6 +12,8 @@ limited.
    Playwright browsers.
 3. Install `cargo-nextest`.
 4. Run `just build`, then `just test` (protocol and browser e2e tests).
+5. On Linux only, run `just wasm-check`: drsh must build for
+   `wasm32-unknown-unknown`, so it stays free of host I/O.
 
 The `container` job runs on `ubuntu-latest` only:
 

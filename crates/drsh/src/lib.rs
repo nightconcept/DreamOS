@@ -19,8 +19,11 @@ mod config;
 mod editor;
 mod eval;
 mod keys;
+mod lexer;
+mod parser;
 mod prompt;
 pub mod theme;
+mod value;
 
 use std::fmt::Write as _;
 
@@ -28,6 +31,7 @@ use config::ShellConfig;
 use editor::{Editor, History};
 use keys::Key;
 use theme::Role;
+pub use value::Value;
 
 /// The terminal size in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +150,8 @@ pub struct State {
     cwd: String,
     /// The terminal title last set.
     title: String,
+    /// The session variables, from `let`.
+    vars: eval::Vars,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -154,12 +160,14 @@ struct Outcome {
     took_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Running {
     timer: u64,
     started: Time,
     /// Rows from the cursor up to the row of the submitted line's `❯`.
     up: usize,
+    /// The line's output and its `let` binding, kept until the wait ends.
+    done: eval::Success,
 }
 
 /// The shell.
@@ -320,11 +328,11 @@ impl State {
         let line = self.editor.text();
         self.editor.end();
         let started = host.now();
-        let outcome = eval::run(&line);
+        let outcome = eval::run(&line, &self.vars);
         let role = match &outcome {
-            eval::Outcome::Done { ok: true, .. } => Role::PromptOk,
-            eval::Outcome::Done { ok: false, .. } => Role::PromptError,
-            eval::Outcome::Wait { .. } => Role::PromptRunning,
+            Ok(done) if done.wait_ms > 0 => Role::PromptRunning,
+            Ok(_) => Role::PromptOk,
+            Err(_) => Role::PromptError,
         };
         out.text.push_str(&self.editor.flush_full(role, cols));
         // The cursor is on the last row of the line; the break goes one lower.
@@ -333,26 +341,44 @@ impl State {
         self.editor = Editor::default();
         self.history.push(&line);
         match outcome {
-            eval::Outcome::Done { ok, output } => {
-                out.text.push_str(&output);
-                self.finish(!ok, started, host, out);
-            }
-            eval::Outcome::Wait { ms } => {
+            Ok(done) if done.wait_ms > 0 => {
                 self.next_timer += 1;
+                out.timer = Some((self.next_timer, done.wait_ms));
                 self.running = Some(Running {
                     timer: self.next_timer,
                     started,
                     up,
+                    done,
                 });
-                out.timer = Some((self.next_timer, ms));
             }
+            Ok(done) => {
+                self.complete(done, out);
+                self.finish(false, started, host, out);
+            }
+            Err(message) => {
+                let _ = write!(
+                    out.text,
+                    "{} {}\r\n",
+                    Role::ErrorTitle.paint("Error:"),
+                    Role::ErrorMessage.paint(&message)
+                );
+                self.finish(true, started, host, out);
+            }
+        }
+    }
+
+    /// A line ran to its end: print its output and keep its binding.
+    fn complete(&mut self, done: eval::Success, out: &mut Out) {
+        out.text.push_str(&done.output);
+        if let Some((name, value)) = done.bind {
+            self.vars.insert(name, value);
         }
     }
 
     /// Repaint the `❯` of a line that was running, now that it has ended.
     /// Call it before anything else is written, while the cursor is still
     /// `running.up` rows below the `❯`. It saves and restores the cursor.
-    fn restore_symbol(running: Running, failed: bool, out: &mut Out) {
+    fn restore_symbol(running: &Running, failed: bool, out: &mut Out) {
         let role = if failed {
             Role::PromptError
         } else {
@@ -367,20 +393,18 @@ impl State {
     }
 
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
-        match self.running {
-            Some(running) if running.timer == id => {
-                self.running = None;
-                Self::restore_symbol(running, false, out);
-                self.finish(false, running.started, host, out);
-            }
-            // A timer for a line that Ctrl-C already ended.
-            _ => {}
+        // A timer for a line that Ctrl-C already ended does nothing.
+        if let Some(running) = self.running.take_if(|r| r.timer == id) {
+            Self::restore_symbol(&running, false, out);
+            self.complete(running.done, out);
+            self.finish(false, running.started, host, out);
         }
     }
 
     fn interrupt(&mut self, host: &mut dyn Host, out: &mut Out) {
+        // The line's output and binding are dropped: it changes nothing.
         if let Some(running) = self.running.take() {
-            Self::restore_symbol(running, true, out);
+            Self::restore_symbol(&running, true, out);
             let _ = write!(out.text, "{}\r\n", Role::Muted.paint("^C"));
             self.finish(true, running.started, host, out);
         }
