@@ -110,7 +110,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
 ### F1-08 · Fix: Windows port fallback with a wildcard listener
-- status: reviewing
+- status: done
 - deps: F1-04
 - model: opus
 - done when:
@@ -120,7 +120,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The GitHub CI `test` job is green on `windows-latest` and `ubuntu-latest` for the fix commit. The implementer may push the item branch and start the workflow with `workflow_dispatch` on that ref to prove it, since Windows cannot run locally.
 
 ### F1-09 · Premium terminal look (direction A, "Ghostty clean")
-- status: reviewing
+- status: done
 - deps: F1-07
 - model: opus
 - done when:
@@ -135,6 +135,15 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - Table borders render as continuous lines with WebGL. A screenshot shows a Nushell-style table written into the terminal by the test.
   - Screenshots `terminal-dark.png`, `terminal-light.png` and `terminal-phone.png` (390×844) look like `look-a-dark.png` and `look-a-light.png` from the study. The reviewer views them.
   - `just test` passes, including the axe-core scan in both themes.
+
+### F1-10 · Fix: flaky start-error stderr in the e2e harness
+- status: implementing
+- deps: F1-08
+- model: sonnet
+- done when:
+  - `start_error` in `tests/e2e/src/lib.rs` waits for the stderr drain thread to finish, after the child exits or is killed, before it reads the stderr buffer. A test that expects dream to fail at startup always sees dream's full stderr.
+  - `bad_config_toml_gives_a_one_line_error_that_names_the_file` and every other start-error test pass 90 times out of 90 in a loop with 30 parallel copies. Before the fix, 24 of 90 failed (F1-08 review). The command for the loop is recorded in `docs/repo/testing.md`.
+  - The harness never blocks forever: the join has a timeout, and on timeout the error message says so.
 
 ## F2 · drsh, the Dream shell
 
@@ -156,7 +165,7 @@ TypeScript function in `drsh-stdlib.ts`. The full design is in
   - Build info follows "Build info" in `docs/repo/drsh.md`. The greeting, the `dream up` banner and `dream --version` all show the same string: `0.1.0 (YYYY-MM-DD <sha7>)` for a dev build, or `0.1.0` for a build from a release tag. e2e tests cover each place. The `dream --version` test changes because Danny changed the spec.
 
 ### F2-02 · TypeScript runtime and stdlib injection
-- status: todo
+- status: implementing
 - deps: F2-01
 - model: opus
 - done when:
