@@ -26,3 +26,5 @@ Every agent in this repo obeys these rules.
 LLM agent would most likely predict: Nushell first, then common POSIX and CLI
 conventions (decision 0006). State the choice in your report. The threat
 model and Danny's decision records always win.
+
+- Never run `docker image prune`, `docker system prune` or `docker rmi` on images you did not build. Only `just clean-old` prunes, from the orchestrator. Tag review and fix images uniquely (not `dream:dev`), point tests at them with `DREAM_IMAGE`, and remove only those tags.
