@@ -466,28 +466,46 @@ fn ctrl_c_stops_a_running_app() -> Result<(), Error> {
     Ok(())
 }
 
+/// One native built-in that cannot end within any test: n·m work for a
+/// 30 MB haystack and a 1 MB needle (days). Its thread is left when the
+/// call is stopped, and stays stuck until the test's dream is killed.
+const STUCK: &str = r#"export default command({
+  name: "stuck",
+  description: "Run one native built-in for days",
+  run() {
+    return "a".repeat(30000000).indexOf("a".repeat(1000000) + "b");
+  },
+});
+"#;
+
 #[test]
 fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
     let dream = Dream::start()?;
-    install(&dream, "slow", SLOW)?;
-    let mut term = session(&dream)?;
-    // Ctrl-C leaves each call's thread in its built-in.
+    install(&dream, "stuck", STUCK)?;
+    // Four sessions at once: each call reaches its time limit inside the
+    // built-in, so its thread is left, stuck for days. Waiting for the
+    // time limit (not a Ctrl-C after a pause) makes it certain that each
+    // call got stuck, on any machine.
+    let mut terms = Vec::new();
     for _ in 0..4 {
-        term.send("slow\r")?;
-        std::thread::sleep(Duration::from_millis(200));
-        term.send("\x03")?;
-        term.expect("drsh::app::interrupted", WAIT)?;
+        let mut term = session(&dream)?;
+        term.send("stuck\r")?;
+        terms.push(term);
+    }
+    for term in &mut terms {
+        term.expect("drsh::app::time_limit", WAIT)?;
         term.expect("\r\n\r\n", WAIT)?;
     }
+    let term = &mut terms[0];
     let started = Instant::now();
     fails(
-        &mut term,
-        "slow",
+        term,
+        "stuck",
         "drsh::app::busy",
-        "the app `slow` did not start: 4 app calls that ran past their time limit are still stuck in a long built-in function, and no more may run until one ends",
+        "the app `stuck` did not start: 4 app calls that were stopped (at their time limit or with Ctrl-C) are still stuck in a long built-in function, and no more may run until one ends",
     )?;
     assert!(started.elapsed() < Duration::from_secs(1));
-    still_works(&mut term)?;
+    still_works(term)?;
     Ok(())
 }
 
