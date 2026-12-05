@@ -62,7 +62,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests cover the banner fields, the port fallback, `DREAM_HOME` creation, and clean shutdown.
 
 ### F1-04 · Web terminal page
-- status: fixing
+- status: reviewing
 - deps: F1-03
 - model: opus
 - done when:
@@ -98,6 +98,16 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The tests skip with a clear message when Docker is not available. Locally, colima provides Docker.
   - CI has a `container` job on `ubuntu-latest` that builds the image (with layer caching) and runs `just docker-test`.
   - The image size is reported in the job summary. The target is under 30 MB.
+
+### F1-07 · Accessibility basics for the terminal page
+- status: todo
+- deps: F1-04
+- model: sonnet
+- done when:
+  - `screen_reader = false` in `config.toml` (commented default) turns on xterm.js `screenReaderMode` when set to `true`. The value reaches the page through `/api/config`.
+  - The page has `lang`, a meaningful `<title>`, and an accessible name on the terminal. The connection status badge is announced through an ARIA live region.
+  - `prefers-reduced-motion` turns off cursor blink and any animation.
+  - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
 ## F2 · drsh, the Dream shell
 
