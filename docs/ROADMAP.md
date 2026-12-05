@@ -300,6 +300,17 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
     - the stdio bridge
     - `dream run` in both modes, and when no instance is running
 
+### F4-03 · Chat box to an external Claude
+- status: todo
+- deps: F4-02
+- model: opus
+- done when:
+  - A decision record picks how the chat box reaches Claude outside Dream. It compares at least two options, for example a host bridge on the Claude Agent SDK, or a Claude Code session joined to Dream's MCP port. Danny accepts it before the build starts.
+  - The page has a chat box that is always available. It does not break look A: it is collapsed by default, and a key opens it. Messages go to the external Claude, and its replies stream back into the box.
+  - Claude acts on Dream only through Dream's port (MCP or RPC), with the same token and the same rules as any agent. The chat box itself has no extra authority.
+  - Speech to text and text to speech are not in scope. The box is built so that a voice input and output can be added later.
+  - e2e tests use a scripted stand-in for Claude. A message asks for a change, the stand-in calls `dream_run` over MCP, and the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
+
 ## F5 · Userland tools, built inside Dream
 
 A tool is a TypeScript app in `/apps`. drsh runs it with the app runtime from

@@ -115,6 +115,10 @@ Never pass the implementer's summary to the reviewer.
 
 ## Rules
 
+- When a choice is open and no decision record covers it, decide by the
+  principles in `docs/VISION.md`, in their order. Ask Danny only when they
+  still leave the choice open, and block only that item.
+
 - Never edit product code or tests yourself.
 - Never mark an item `done` without a reviewer `PASS` for its latest round.
 - Never change an item's "done when" text. If it is wrong, escalate.

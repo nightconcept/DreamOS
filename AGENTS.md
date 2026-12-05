@@ -4,9 +4,9 @@
 
 ## Intent
 
-Dream is an AI-native, hosted, functional virtual operating system, and Apollo
-is its first distribution. AI agents build it from `docs/ROADMAP.md` in a loop, and
-Danny steers the UX.
+DreamOS, "A Dream of Personal Computing": an experimental, AI-native fantasy OS built from a
+few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
+[docs/VISION.md](docs/VISION.md) first: its principles decide open choices.
 
 ## Stack
 
@@ -37,6 +37,7 @@ Danny steers the UX.
 
 ## Spoke Index
 
+- [Vision](docs/VISION.md): mission, vision and how we decide. Read this first.
 - [ROADMAP](docs/ROADMAP.md): the build queue and "done when" contracts.
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
 - [Threat model](docs/repo/threat-model.md): what blocks a review, and the hardening backlog.

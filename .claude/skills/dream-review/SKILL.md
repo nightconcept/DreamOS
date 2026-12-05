@@ -101,6 +101,9 @@ behalf.
 
 Never raise lint or formatting. They are never gates.
 
+When the specs, the threat model and decision 0006 do not settle a choice,
+use the principles in `docs/VISION.md` as the tie-breaker.
+
 Judge open UX choices by decision 0006: the option least surprising to an
 LLM wins (Nushell, then POSIX and CLI conventions). Do not return
 `NEEDS_DANNY` for a choice that this rule settles. Use it only when the

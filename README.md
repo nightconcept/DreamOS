@@ -4,6 +4,8 @@
 
 # DreamOS
 
+**A Dream of Personal Computing.**
+
 Dream is a computer inside your computer: a small, functional operating system that runs as one binary and opens
 in your browser.
 
