@@ -20,7 +20,7 @@
   --accent-fg: #1a1b26;
   --accent-alt: #bb9af7;
   --selection: #2f3549;
-  --cursor: #a9b1d6;
+  --cursor: #7aa2f7;
   --cursor-accent: #1a1b26;
   --link: #7aa2f7;
   --success: #9ece6a;
@@ -93,7 +93,7 @@
     --accent-fg: #f7f7f9;
     --accent-alt: #5a4a78;
     --selection: #cbccd1;
-    --cursor: #343b59;
+    --cursor: #34548a;
     --cursor-accent: #e9e9ed;
     --link: #34548a;
     --success: #485e30;
@@ -165,7 +165,7 @@
   --accent-fg: #f7f7f9;
   --accent-alt: #5a4a78;
   --selection: #cbccd1;
-  --cursor: #343b59;
+  --cursor: #34548a;
   --cursor-accent: #e9e9ed;
   --link: #34548a;
   --success: #485e30;

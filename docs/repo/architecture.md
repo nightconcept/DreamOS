@@ -80,8 +80,10 @@ target/              every build and test output (gitignored)
     `➜  Data:    <DREAM_HOME with ~>`). Colors only go to a terminal, and
     `NO_COLOR` turns them off. It opens the default browser unless
     `--no-open` is set or `open_browser = false` is in `config.toml`.
-  - It reads `config.toml` in `DREAM_HOME` for `port`, `open_browser` and
-    `theme` (`"auto"`, `"tokyo-night-dark"` or `"tokyo-night-light"`).
+  - It reads `config.toml` in `DREAM_HOME` for `port`, `open_browser`,
+    `theme` (`"auto"`, `"tokyo-night-dark"` or `"tokyo-night-light"`) and
+    `screen_reader` (bool, default `false`; `true` turns on xterm screen
+    reader mode, and a value of the wrong type is a one-line error).
     Precedence is flag, then file, then default. A bad file stops `dream up`
     with a one-line error that names the file.
   - `--ready-json` prints one line `{"url":"http://127.0.0.1:<port>"}` before
@@ -94,7 +96,7 @@ target/              every build and test output (gitignored)
     tree the binary was built from, adds a reload script to HTML pages, and
     sends `reload` on the WebSocket `/__dream/reload` when a file in `web/`
     changes.
-  - `GET /api/config` gives the page its settings: `{"theme":"auto"}`.
+  - `GET /api/config` gives the page its settings: `{"theme":"auto","screen_reader":false}`.
   - `/ws/terminal` is a WebSocket that echoes each text message back. Enter
     (`\r`) echoes as `\r\n` and Backspace (DEL) as `\b \b`. F2 replaces the
     echo with drsh.

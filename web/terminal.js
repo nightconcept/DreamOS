@@ -58,7 +58,7 @@ function xtermThemeFromCss() {
   const theme = {
     background: token("--bg"),
     foreground: token("--fg"),
-    cursor: token("--accent"),
+    cursor: token("--cursor"),
     cursorAccent: token("--cursor-accent"),
     selectionBackground: token("--selection"),
     selectionForeground: token("--fg"),
@@ -73,9 +73,7 @@ function xtermTheme() {
     configured === "auto"
       ? lightQuery.matches ? "tokyo-night-light" : "tokyo-night-dark"
       : configured;
-  // The cursor is the accent color (a token, not the fg-colored xterm default).
-  const { xterm, tokens } = palette.themes[name];
-  return { ...xterm, cursor: tokens.accent };
+  return palette.themes[name].xterm;
 }
 
 // xterm measures the cell size when it opens, so load the fonts first.
@@ -91,6 +89,7 @@ const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
 const term = new Terminal({
   allowProposedApi: true, // term.unicode (the unicode11 addon)
   cursorStyle: "bar",
+  cursorWidth: 2,
   cursorBlink: !motionQuery.matches,
   screenReaderMode: config?.screen_reader === true,
   fontFamily: FONT_FAMILY,

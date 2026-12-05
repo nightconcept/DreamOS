@@ -78,7 +78,7 @@ body {
 }
 
 #status::before {
-  content: "●";
+  content: "●" / "";
   margin-right: 6px;
   color: var(--warning);
 }

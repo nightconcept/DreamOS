@@ -177,7 +177,7 @@ same way (`#e6e7ed`).
 | `accent-fg` | Text on `accent` | base00 | `#1a1b26` | base11 | `#f7f7f9` |
 | `accent-alt` | Second accent: badges, the version | base0E | `#bb9af7` | base0E | `#5a4a78` |
 | `selection` | Selected text and selected row | base02 | `#2f3549` | base01 | `#cbccd1` |
-| `cursor` | Terminal and input caret | base05 | `#a9b1d6` | base05 | `#343b59` |
+| `cursor` | Terminal and input caret (the accent) | base0D | `#7aa2f7` | base0D | `#34548a` |
 | `cursor-accent` | Glyph under a block cursor | base00 | `#1a1b26` | base10 | `#e9e9ed` |
 | `link` | Links | base0D | `#7aa2f7` | base0D | `#34548a` |
 | `success` | Success | base0B | `#9ece6a` | base0B | `#485e30` |
