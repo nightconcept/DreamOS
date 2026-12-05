@@ -173,3 +173,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 14:49 | F3-03b | reviewer | opus | item/F3-03b | started r2
 - 2026-12-05 14:55 | F3-03b | reviewer | opus | item/F3-03b | PASS r2, merged; P2s to backlog
 - 2026-12-05 14:55 | F3-03d | implementer | sonnet | item/F3-03d | started
+- 2026-12-05 14:57 | F3-03c | reviewer | opus | item/F3-03c | CHANGES_REQUESTED r1 (4 P1: flag=$var, switch=bool, Ctrl-C case, merge conflict)
+- 2026-12-05 14:57 | F3-03c | fixer | opus | item/F3-03c | started r1 (+ SGR reset, monotonic 10 s budget)
