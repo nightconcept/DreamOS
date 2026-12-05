@@ -284,7 +284,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - At least: a cap on concurrent sessions with a clear message when full; a documented, bounded stack and memory cost per session; journal and history retention under an explicit policy (PRD D-05).
 
 ### F3-03c · Hardening: app runtime
-- status: implementing
+- status: reviewing
 - deps: F3-02
 - model: opus
 - area: every F2-06 and F2-06-pre row (stuck calls, counters, Ctrl-C paste, key handling, `eval`/`Function`, the deterministic time budget, host time zone, raw app output, error kinds, flags)
@@ -297,7 +297,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - status: todo
 - deps: F3-02
 - model: sonnet
-- area: the F1-06 (`--host ::` banner, healthcheck port), F1-09 (WebGL test skips on CI), F2-01 (prompt repaint after resize), F2-03 (device pixel ratio 2–3 test) and F3-02 (greeting after reconnect) rows
+- area: the F1-06 (`--host ::` banner, healthcheck port), F1-09 (WebGL test skips on CI), F2-01 (prompt repaint after resize), F2-03 (device pixel ratio 2–3 test) and F3-02 (greeting after reconnect) rows, plus the F2-06 r2 row "a session does not see `kill` until its queued keys have run" (the fix is in the session loop, `session.rs`)
 - done when:
   - For every backlog row in this item's area (the "Hardening backlog" table in `docs/repo/threat-model.md`), either fix it, or propose moving it past the MVP, with a one-line reason, under a `Proposed after MVP` list in the item's report. The orchestrator collects those proposals and asks Danny in one batch. Danny's decision is recorded in the table.
   - Each fix has an e2e test that fails without it. The table records the item and test that closed each row (a `Closed by` column).

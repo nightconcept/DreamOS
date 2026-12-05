@@ -167,3 +167,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 14:23 | F3-03b | reviewer | opus | item/F3-03b | started r1
 - 2026-12-05 14:38 | F3-03b | reviewer | opus | item/F3-03b | CHANGES_REQUESTED r1 (merge conflict in backlog table only)
 - 2026-12-05 14:38 | F3-03b | fixer | opus | item/F3-03b | started r1 (rebase)
+- 2026-12-05 14:48 | F3-03c | implementer | opus | item/F3-03c | done 0c250ae (12 fixed, 4 proposed, kill row moved to F3-03d), CI green 47578012140
+- 2026-12-05 14:48 | F3-03c | reviewer | opus | item/F3-03c | started r1
