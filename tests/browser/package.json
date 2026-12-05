@@ -4,6 +4,7 @@
   "type": "module",
   "description": "Playwright browser tests and the screenshot tool for DreamOS",
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.2"
   }
 }

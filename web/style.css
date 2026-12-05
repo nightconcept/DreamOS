@@ -83,6 +83,30 @@ body {
   color: var(--warning);
 }
 
-#status[hidden] {
-  display: none;
+/* Always in the page, so a screen reader announces each text change. When
+ * connected it is empty and hidden from the eye only. */
+#status[data-visible="false"] {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+#status[data-visible="false"]::before {
+  content: none;
+}
+
+/* No animation at all when the user asks for reduced motion. The blinking
+ * cursor is also turned off in terminal.js. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

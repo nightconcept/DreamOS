@@ -18,6 +18,9 @@ const CONFIG_TOML: &str = "\
 # Terminal colors: \"auto\" follows the OS light or dark setting.
 # The others are \"tokyo-night-dark\" and \"tokyo-night-light\".
 # theme = \"auto\"
+
+# Screen reader mode: the terminal exposes its rows to assistive technology.
+# screen_reader = false
 ";
 
 /// `DREAM_HOME` if it is set, else the platform default.
@@ -80,6 +83,7 @@ pub struct Config {
     pub port: Option<u16>,
     pub open_browser: Option<bool>,
     pub theme: Option<Theme>,
+    pub screen_reader: Option<bool>,
 }
 
 /// The page colors (`theme` in `config.toml`). See docs/repo/design.md.
@@ -154,10 +158,21 @@ impl Config {
             }
         };
         let theme = table.get("theme").map(Theme::parse).transpose()?;
+        let screen_reader = match table.get("screen_reader") {
+            None => None,
+            Some(toml::Value::Boolean(b)) => Some(*b),
+            Some(other) => {
+                return Err(format!(
+                    "`screen_reader` must be true or false, not {}",
+                    other.type_str()
+                ));
+            }
+        };
         Ok(Config {
             port,
             open_browser,
             theme,
+            screen_reader,
         })
     }
 }

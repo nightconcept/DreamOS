@@ -58,7 +58,7 @@ function xtermThemeFromCss() {
   const theme = {
     background: token("--bg"),
     foreground: token("--fg"),
-    cursor: token("--cursor"),
+    cursor: token("--accent"),
     cursorAccent: token("--cursor-accent"),
     selectionBackground: token("--selection"),
     selectionForeground: token("--fg"),
@@ -73,7 +73,9 @@ function xtermTheme() {
     configured === "auto"
       ? lightQuery.matches ? "tokyo-night-light" : "tokyo-night-dark"
       : configured;
-  return palette.themes[name].xterm;
+  // The cursor is the accent color (a token, not the fg-colored xterm default).
+  const { xterm, tokens } = palette.themes[name];
+  return { ...xterm, cursor: tokens.accent };
 }
 
 // xterm measures the cell size when it opens, so load the fonts first.
@@ -83,9 +85,14 @@ await Promise.all([
   document.fonts.load(`${FONT_SIZE}px "Symbols Nerd Font Mono"`, ""),
 ]).catch(() => {});
 
+// Reduced motion: no blinking cursor, and it follows live changes.
+const motionQuery = matchMedia("(prefers-reduced-motion: reduce)");
+
 const term = new Terminal({
   allowProposedApi: true, // term.unicode (the unicode11 addon)
-  cursorBlink: true,
+  cursorStyle: "bar",
+  cursorBlink: !motionQuery.matches,
+  screenReaderMode: config?.screen_reader === true,
   fontFamily: FONT_FAMILY,
   fontSize: FONT_SIZE,
   scrollback: 5000,
@@ -100,6 +107,9 @@ term.open(document.getElementById("terminal"));
 fit.fit();
 term.focus();
 new ResizeObserver(() => fit.fit()).observe(document.getElementById("screen"));
+motionQuery.addEventListener("change", () => {
+  term.options.cursorBlink = !motionQuery.matches;
+});
 lightQuery.addEventListener("change", () => {
   term.options.theme = xtermTheme();
 });
@@ -109,6 +119,12 @@ const status = document.getElementById("status");
 let socket = null;
 let failures = 0;
 
+/** The status badge is a live region: a text change is announced. "" hides it. */
+function setStatus(text) {
+  status.textContent = text;
+  status.dataset.visible = text === "" ? "false" : "true";
+}
+
 function connect() {
   const scheme = location.protocol === "https:" ? "wss" : "ws";
   const ws = new WebSocket(`${scheme}://${location.host}/ws/terminal`);
@@ -116,15 +132,14 @@ function connect() {
   ws.onopen = () => {
     socket = ws;
     failures = 0;
-    status.hidden = true;
+    setStatus("");
   };
   ws.onmessage = (event) => {
     term.write(typeof event.data === "string" ? event.data : new Uint8Array(event.data));
   };
   ws.onclose = () => {
     if (socket === ws) socket = null;
-    status.textContent = "Disconnected. Reconnecting…";
-    status.hidden = false;
+    setStatus("Disconnected. Reconnecting…");
     setTimeout(connect, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
   };
 }

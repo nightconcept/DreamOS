@@ -117,9 +117,10 @@ async fn serve(
         eprintln!("dream: cannot open a browser: {e}");
     }
 
-    // The page reads its settings here (F1-04: the theme).
+    // The page reads its settings here (F1-04: the theme, F1-07: screen_reader).
     let page_config = serde_json::json!({
         "theme": config.theme.unwrap_or_default().name(),
+        "screen_reader": config.screen_reader.unwrap_or(false),
     });
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
