@@ -80,3 +80,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 21:38 | F1-08 | reviewer | opus | item/F1-08 | PASS r1, merged; opened F1-10 (flake)
 - 2026-12-04 21:38 | F2-02 | implementer | opus | item/F2-02 | started
 - 2026-12-04 21:38 | F1-10 | implementer | sonnet | item/F1-10 | started
+- 2026-12-04 21:41 | F1-10 | implementer | sonnet | item/F1-10 | done 2501289 (0/90 after, 20/90 before)
+- 2026-12-04 21:41 | F1-10 | reviewer | opus | item/F1-10 | started r1
