@@ -4,7 +4,8 @@ python = "3.13.14"    # shared with other repos (ledger) to save space
 node = "24.18.0"      # Playwright browser tests only
 just = "latest"
 watchexec = "latest"  # just dev: rebuild on Rust changes
-colima = "latest"     # host-only: Docker engine for the loop container
+colima = "latest"     # host-only: Docker engine (container image and tests)
+lima = "latest"       # host-only: VM runtime colima needs
 docker-cli = "latest" # host-only
 
 [env]
