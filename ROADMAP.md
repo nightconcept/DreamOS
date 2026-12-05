@@ -49,7 +49,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - It works on Linux and Windows (CI).
 
 ### F1-03 · `dream up`: server, banner, open browser
-- status: reviewing
+- status: fixing
 - deps: F1-02
 - model: opus
 - done when:

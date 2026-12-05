@@ -18,3 +18,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-04 19:52 | F1-03 | fixer | sonnet | item/F1-03 | started r1
 - 2026-12-04 19:54 | F1-03 | fixer | sonnet | item/F1-03 | done 3687cf8
 - 2026-12-04 19:54 | F1-03 | reviewer | opus | item/F1-03 | started r2
+- 2026-12-04 19:56 | F1-03 | reviewer | opus | item/F1-03 | CHANGES_REQUESTED r2 (mechanical, docs)
+- 2026-12-04 19:56 | F1-03 | fixer | sonnet | item/F1-03 | started r2
