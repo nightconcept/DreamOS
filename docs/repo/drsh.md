@@ -81,9 +81,9 @@ and all icons are glyphs from the bundled Symbols Nerd Font.
 **Greeting.** A new session prints a short welcome:
 
 ```text
- <crescent>  DreamOS 0.1.0 · Tokyo Night
- Last login: Thu Dec 4 20:14 from browser
- Tip: ls | where size > 1kb
+<crescent>  DreamOS 0.1.0 · Tokyo Night
+Last login: Thu Dec 4 20:14 from browser
+Tip: ls | where size > 1kb
 ```
 
 - Line 1 is the crescent glyph in the accent color, then the bold name and
@@ -97,9 +97,14 @@ and all icons are glyphs from the bundled Symbols Nerd Font.
 **Prompt.** It has two lines, in the style of Starship:
 
 ```text
- <folder-glyph> ~/notes    <clock-glyph> took 2.1s                        20:14
+<folder-glyph>  ~/notes  <hourglass-glyph>  took 2.1s                    <clock-glyph>  20:14
 ❯ _
 ```
+
+The greeting and prompt are flush left. Each Nerd Font icon is followed by two
+spaces. The segments are plain colored text, with no pills or powerline caps
+(direction A in `docs/repo/terminal-look.md`). drsh sets the terminal title to
+`dream — <cwd>` with OSC 2.
 
 The info line has these segments, left to right, each with its own color:
 

@@ -1,5 +1,7 @@
 # Terminal look: design study
 
+**Decision (Danny, 2026-12-04):** direction **A, "Ghostty clean"**, at **15 px**, with the greeting and prompt **flush left**. The cursor token is the accent (done in F1-07). The checklist below was written for B. ROADMAP F1-09 adapts it to A (renderer, options, padding, scrollbar, title). F2-01 owns the prompt: plain segments, no pill and no OSC 133 blocks.
+
 This spoke sets how the web terminal looks. Danny's goal: "it needs to look
 like a premium terminal", "a modern starshipped out terminal", with a login
 greeting and a blinking cursor. Colors stay in

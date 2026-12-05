@@ -119,6 +119,22 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The per-platform reasoning in the `listen.rs` comment block and in `docs/repo/architecture.md` is updated, with links to the Windows socket documentation it relies on.
   - The GitHub CI `test` job is green on `windows-latest` and `ubuntu-latest` for the fix commit. The implementer may push the item branch and start the workflow with `workflow_dispatch` on that ref to prove it, since Windows cannot run locally.
 
+### F1-09 · Premium terminal look (direction A, "Ghostty clean")
+- status: todo
+- deps: F1-07
+- model: opus
+- done when:
+  - Danny chose direction A from `docs/repo/terminal-look.md`: no chrome, a solid `bg`, generous padding and crisp type, at 15 px with flush-left text. The decision is recorded at the top of that doc.
+  - `@xterm/addon-webgl` 0.19.0 is vendored as `web/vendor/xterm/addon-webgl.mjs` with `LICENSE-addon-webgl`, and has a row in `web/vendor/xterm/README.md`. It loads after `term.open()`. If loading throws or `onContextLoss` fires, the page disposes it and uses the DOM renderer. `document.body.dataset.renderer` is `"webgl"` or `"dom"`. Browser tests cover both paths, one of them forced.
+  - The Terminal options are `fontSize: 15`, `lineHeight: 1.1`, `letterSpacing: 0`, `fontWeight: 400`, `fontWeightBold: 600`, `cursorInactiveStyle: "outline"`, `drawBoldTextInBrightColors: false` and `minimumContrastRatio: 1`. The F1-07 cursor settings are kept (bar, width 2, accent, blink off under reduced motion). A browser test reads `term.options` and checks each one.
+  - Padding is `24px 28px 20px 28px`. Under 600 px wide it is `14px 12px 12px 14px` with a 13 px font. A 390×844 screenshot shows no horizontal scroll and no clipped glyph.
+  - The scrollbar is an overlay slider, 4 px wide (6 px on hover) with a 2 px radius, colored from the `fg-subtle` and `fg-muted` tokens at run time. `--vscode-scrollbar-shadow` is transparent. No hex value is added outside `web/theme/`. The existing test that checks every vendored color is overridden still passes.
+  - There is no top bar or window chrome. The F1-07 status badge, live region and its tests stay as they are.
+  - `document.title` follows OSC 0 and OSC 2 from the terminal (`term.onTitleChange`), and falls back to `Dream`.
+  - Table borders render as continuous lines with WebGL. A screenshot shows a Nushell-style table written into the terminal by the test.
+  - Screenshots `terminal-dark.png`, `terminal-light.png` and `terminal-phone.png` (390×844) look like `look-a-dark.png` and `look-a-light.png` from the study. The reviewer views them.
+  - `just test` passes, including the axe-core scan in both themes.
+
 ## F2 · drsh, the Dream shell
 
 drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
