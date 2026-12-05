@@ -293,6 +293,8 @@ pub struct DreamHost {
     size: Size,
     /// The filesystem changes of a line that waits.
     parked: Option<Parked>,
+    /// The keys of the line that waits, for `DREAM_FAULT` (see `fault.rs`).
+    waiting: Option<String>,
     /// The key of this session's saved state.
     key: String,
     /// The saved state to go on from, until the session starts.
@@ -351,6 +353,7 @@ impl DreamHost {
             kill,
             size,
             parked: None,
+            waiting: None,
             key,
             resume,
             saved_history,
@@ -375,6 +378,7 @@ impl DreamHost {
     /// the update was kept, and its output must not be sent.
     fn update(&mut self, state: State, input: Input) -> Result<(State, Vec<Effect>), StoreError> {
         let computer = self.computer.clone();
+        let mut keys = None;
         let accepted = match journal_form(&input) {
             Some((kind, data)) => {
                 let id = lock_machine(&computer.machine).store.accept(&Accepted {
@@ -383,12 +387,17 @@ impl DreamHost {
                     data: &data,
                     at: clock_now(),
                 })?;
-                fault::arm(&data);
+                match &input {
+                    Input::Timer(_) => fault::arm(self.waiting.as_deref().unwrap_or(""), true),
+                    _ => fault::arm(&data, false),
+                }
                 fault::hit(Point::Accept);
+                keys = Some(data);
                 Some(id)
             }
             None => None,
         };
+        let parked = self.parked.is_some();
         let mut line = Line {
             host: self,
             machine: None,
@@ -399,6 +408,9 @@ impl DreamHost {
         let (state, effects) = Drsh::update(state, input, &mut line);
         let done = line.finish(&state, accepted);
         fault::disarm();
+        if !parked && self.parked.is_some() {
+            self.waiting = keys;
+        }
         done.map(|()| (state, effects))
     }
 

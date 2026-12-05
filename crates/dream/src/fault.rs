@@ -14,6 +14,11 @@
 //! - `mid-commit`: its transaction holds every write, but has not committed.
 //! - `after-commit`: it committed; its output has not been sent.
 //!
+//! A line that waits (`sleep`) commits its files in a later transition,
+//! when its timer fires. `wait-accept`, `wait-before-commit`,
+//! `wait-mid-commit` and `wait-after-commit` are the same four points in
+//! that transition of the waiting line that holds `<text>`.
+//!
 //! Two points panic instead of killing (a test of the panic path, see
 //! "Panics" in `session.rs`):
 //!
@@ -42,11 +47,18 @@ mod imp {
 
     use super::Point;
 
-    fn plan() -> Option<&'static (Point, String)> {
-        static PLAN: OnceLock<Option<(Point, String)>> = OnceLock::new();
+    /// The point, the text, and whether it is in a waiting line's commit.
+    type Plan = (Point, String, bool);
+
+    fn plan() -> Option<&'static Plan> {
+        static PLAN: OnceLock<Option<Plan>> = OnceLock::new();
         PLAN.get_or_init(|| {
             let value = std::env::var("DREAM_FAULT").ok()?;
             let (point, text) = value.split_once(':')?;
+            let (point, wait) = match point.strip_prefix("wait-") {
+                Some(point) => (point, true),
+                None => (point, false),
+            };
             let point = match point {
                 "accept" => Point::Accept,
                 "before-commit" => Point::BeforeCommit,
@@ -56,7 +68,7 @@ mod imp {
                 "panic-in-commit" => Point::PanicInCommit,
                 _ => return None,
             };
-            (!text.is_empty()).then(|| (point, text.to_owned()))
+            (!text.is_empty()).then(|| (point, text.to_owned(), wait))
         })
         .as_ref()
     }
@@ -66,8 +78,10 @@ mod imp {
         static ARMED: Cell<bool> = const { Cell::new(false) };
     }
 
-    pub fn arm(input: &str) {
-        ARMED.set(plan().is_some_and(|(_, text)| input.contains(text.as_str())));
+    /// Arm for the transition of `input`: a line's keys, or for the commit
+    /// of a waiting line (`wait`), the keys of that line.
+    pub fn arm(input: &str, wait: bool) {
+        ARMED.set(plan().is_some_and(|(_, text, w)| *w == wait && input.contains(text.as_str())));
     }
 
     pub fn disarm() {
@@ -75,7 +89,7 @@ mod imp {
     }
 
     pub fn hit(point: Point) {
-        if ARMED.get() && plan().is_some_and(|(p, _)| *p == point) {
+        if ARMED.get() && plan().is_some_and(|(p, _, _)| *p == point) {
             match point {
                 Point::PanicInChange | Point::PanicInCommit => {
                     // Once: the panic path itself must not panic again.
@@ -107,7 +121,7 @@ pub use imp::{arm, disarm, hit};
 
 /// Release builds have no fault injection.
 #[cfg(not(debug_assertions))]
-pub fn arm(_input: &str) {}
+pub fn arm(_input: &str, _wait: bool) {}
 
 #[cfg(not(debug_assertions))]
 pub fn disarm() {}

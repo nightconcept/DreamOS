@@ -447,3 +447,38 @@ fn a_panic_while_a_line_commits_saves_nothing_of_it() -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[test]
+fn a_kill_at_each_boundary_of_a_waiting_lines_commit_recovers() -> Result<(), Error> {
+    for backend in BACKENDS {
+        for (point, kept) in BOUNDARIES {
+            // The fault fires in the transition that commits the waiting
+            // line's files when its timer fires, not in the one that ran it.
+            let mut dream = start(backend, Some(&format!("wait-{point}:save dir/w.txt")))?;
+            let mut term = session(&dream)?;
+            let key = term.session_key(WAIT)?;
+            let line = "mkdir dir | \"w\" | save dir/w.txt | sleep 1sec";
+            start_waiting(&mut term, line)?;
+            let status = dream.wait_exit(WAIT)?;
+            assert!(!status.success(), "{backend} {point}: {status:?}");
+
+            let dream = dream.restart()?;
+            let mut term = resume(&dream, &key)?;
+            // The line itself was saved when it ran; its files only if the
+            // commit at the end of its wait made it.
+            ok(
+                &mut term,
+                HISTORY,
+                &format!("[\"{}\",\"{HISTORY}\"]", line.replace('"', "\\\"")),
+            )?;
+            if kept {
+                ok(&mut term, "cat dir/w.txt", "w")?;
+            } else {
+                ok(&mut term, "[(ls).name] | to text", "[]")?;
+            }
+            ok(&mut term, "\"after\" | save after.txt", "")?;
+            ok(&mut term, "cat after.txt", "after")?;
+        }
+    }
+    Ok(())
+}
