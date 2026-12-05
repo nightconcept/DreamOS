@@ -41,6 +41,25 @@
 //! session's [`Interrupt`], which stops the line's app call at once. The
 //! other messages wait and are handled in order when the update ends.
 //!
+//! # Panics
+//!
+//! A panic is a bug, and no input reaches one today. If one happens, the
+//! state in memory may hold half of a line, so it is never committed:
+//!
+//! - A panic inside a line is caught by drsh's per-line guard; the line
+//!   fails. If it cut a filesystem change in two (the tree is torn, see
+//!   `fs.rs`), the update's end drops the filesystem and loads it again
+//!   from the store, and the session ends: nothing of the update is saved
+//!   or sent.
+//! - A panic that nothing catches ends the session's update thread while it
+//!   holds the computer (its mutex is poisoned). The next lock of the
+//!   computer, right away, rolls back the store's transaction and loads the
+//!   filesystem and the last login again from the store.
+//!
+//! Either way the computer goes on from its last commit, and the session
+//! that hit the bug ends with a message. `DREAM_FAULT=panic-in-change:<text>`
+//! and `panic-in-commit:<text>` (debug builds, see `fault.rs`) test both.
+//!
 //! Apps are the folders of Dream's own `/apps`, each with a `main.ts`
 //! (`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
 //! moves them all there, the folders of the interim host folder
@@ -85,11 +104,34 @@ fn clock_now() -> Time {
     }
 }
 
-/// Lock a mutex. A panic while it was held (a bug) leaves the data as the
-/// last complete change made it, so the lock is still used.
+/// Lock a mutex whose data each change leaves whole (the open sessions):
+/// a panic while it was held (a bug) cannot leave half a change, so the
+/// lock is still used.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+/// Lock the machine. If a panic poisoned it, or a reload failed before,
+/// load it again from the store first (see "Panics" above).
+fn lock_machine(mutex: &Mutex<Machine>) -> MutexGuard<'_, Machine> {
+    let mut machine = match mutex.lock() {
+        Ok(machine) => machine,
+        Err(poisoned) => {
+            mutex.clear_poison();
+            let mut machine = poisoned.into_inner();
+            machine.broken = true;
+            machine
+        }
+    };
+    if machine.broken {
+        // A failure keeps `broken`: every line fails until a reload works.
+        let _ = machine.reload();
+    }
+    machine
+}
+
+/// Why a line that hit a bug saved nothing.
+const BUG: &str = "a bug stopped it; Dream went back to the last saved state";
 
 /// One open session, as `ps` lists it.
 struct Open {
@@ -116,6 +158,20 @@ pub struct Machine {
     store: Box<dyn Store>,
     /// The last committed session start.
     last_login: Option<Login>,
+    /// A panic left the state in memory unknown: load it again before use.
+    broken: bool,
+}
+
+impl Machine {
+    /// Drop the state in memory and load the committed computer again.
+    fn reload(&mut self) -> Result<(), StoreError> {
+        self.store.rollback();
+        let saved = self.store.load()?;
+        self.fs = Fs::load(saved.entries, saved.seq, clock_now()).map_err(StoreError)?;
+        self.last_login = saved.last_login;
+        self.broken = false;
+        Ok(())
+    }
 }
 
 /// The computer that all sessions share: `DREAM_HOME/computers/default`.
@@ -167,6 +223,7 @@ impl Computer {
                 fs,
                 store,
                 last_login: saved.last_login,
+                broken: false,
             }),
             sessions: Mutex::new(Sessions::default()),
             _lock: lock,
@@ -259,7 +316,7 @@ impl DreamHost {
         // A store that cannot read the session gives a new one: the saved
         // one stays in the store.
         let saved = key.filter(|k| valid_key(k)).and_then(|k| {
-            let found = lock(&computer.machine).store.session(k).ok().flatten();
+            let found = lock_machine(&computer.machine).store.session(k).ok().flatten();
             found.map(|s| (k.to_owned(), s))
         });
         let (id, key, resume) = {
@@ -320,7 +377,7 @@ impl DreamHost {
         let computer = self.computer.clone();
         let accepted = match journal_form(&input) {
             Some((kind, data)) => {
-                let id = lock(&computer.machine).store.accept(&Accepted {
+                let id = lock_machine(&computer.machine).store.accept(&Accepted {
                     session: Some(&self.key),
                     kind,
                     data: &data,
@@ -389,7 +446,7 @@ struct Line<'a> {
 impl Line<'_> {
     /// The machine, locked until the update ends.
     fn machine(&mut self) -> &mut Machine {
-        self.machine.get_or_insert_with(|| lock(self.mutex))
+        self.machine.get_or_insert_with(|| lock_machine(self.mutex))
     }
 
     /// The filesystem, locked until the update ends.
@@ -403,7 +460,7 @@ impl Line<'_> {
     fn peek<T>(&self, look: impl FnOnce(&Machine) -> T) -> T {
         match &self.machine {
             Some(m) => look(m),
-            None => look(&lock(self.mutex)),
+            None => look(&lock_machine(self.mutex)),
         }
     }
 
@@ -424,8 +481,14 @@ impl Line<'_> {
         let mut m = match machine {
             Some(m) => m,
             None if input.is_none() && login.is_none() && !session_changed => return Ok(()),
-            None => lock(mutex),
+            None => lock_machine(mutex),
         };
+        if m.fs.torn() || m.broken {
+            return Err(StoreError(match m.reload() {
+                Ok(()) => BUG.to_owned(),
+                Err(e) => format!("a bug stopped it, and Dream cannot load the last saved state: {e}"),
+            }));
+        }
         m.fs.settle();
         if let Some(e) = failed {
             m.store.rollback();
@@ -450,6 +513,7 @@ impl Line<'_> {
             m.store.rollback();
             return Ok(());
         }
+        fault::hit(Point::PanicInCommit);
         fault::hit(Point::BeforeCommit);
         if let Err(e) = m.store.commit(&transition) {
             m.fs.revert();
@@ -866,6 +930,7 @@ async fn update(
     queue: &mut VecDeque<Received>,
 ) -> Option<(DreamHost, State, Vec<Effect>)> {
     let interrupt = host.interrupt.clone();
+    let computer = host.computer.clone();
     let mut task = tokio::task::spawn_blocking(move || {
         let done = host.update(state, input);
         (host, done)
@@ -874,14 +939,24 @@ async fn update(
     loop {
         tokio::select! {
             done = &mut task => {
-                return match done.ok()? {
-                    (host, Ok((state, effects))) => Some((host, state, effects)),
-                    (_, Err(e)) => {
-                        let note = Role::ErrorTitle.paint(&format!(
-                            "Session ended: Dream could not save this line ({e}). Nothing of it was saved."
-                        ));
-                        let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
-                        let _ = socket.send(Message::Close(None)).await;
+                return match done {
+                    Ok((host, Ok((state, effects)))) => Some((host, state, effects)),
+                    Err(_) => {
+                        // The update panicked (a bug) with the computer
+                        // locked: load it again now, not at the next line.
+                        let reload = tokio::task::spawn_blocking(move || {
+                            !lock_machine(&computer.machine).broken
+                        });
+                        let why = if matches!(reload.await, Ok(true)) {
+                            BUG.to_owned()
+                        } else {
+                            "a bug stopped it, and Dream cannot load the last saved state".to_owned()
+                        };
+                        end_session(socket, &why).await;
+                        None
+                    }
+                    Ok((_, Err(e))) => {
+                        end_session(socket, &e.to_string()).await;
                         None
                     }
                 };
@@ -899,6 +974,15 @@ async fn update(
             }
         }
     }
+}
+
+/// End the session because its update saved nothing, and say why.
+async fn end_session(socket: &mut WebSocket, why: &str) {
+    let note = Role::ErrorTitle.paint(&format!(
+        "Session ended: Dream could not save this line ({why}). Nothing of it was saved."
+    ));
+    let _ = socket.send(Message::Text(format!("\r\n{note}\r\n").into())).await;
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 async fn apply(

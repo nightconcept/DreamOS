@@ -54,7 +54,9 @@ concurrency rule, the limits and one writer per `DREAM_HOME`. For a kill
 at each commit boundary it starts dream with
 `DREAM_FAULT=<point>:<text>` (debug builds only; see `crates/dream/src/fault.rs`):
 the process kills itself at `accept`, `before-commit`, `mid-commit` or
-`after-commit` of the line that holds `<text>`. A new backend joins
+`after-commit` of the line that holds `<text>`. The points
+`panic-in-change` and `panic-in-commit` panic there instead, as a bug
+would: the panic path must save nothing of the line. A new backend joins
 `BACKENDS` and must pass all of it.
 
 ## Flake check for start-error tests

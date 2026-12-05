@@ -36,11 +36,20 @@
 //! it applies nothing and fails with [`FsError::Changed`]. Otherwise it does
 //! the operations again, each with all its limit checks, and stages them as
 //! one unit. It never writes back a stale copy of a path.
+//!
+//! # A panic in a change
+//!
+//! A change of the tree and the record of its undo are two steps. While
+//! one runs, the filesystem is *torn* ([`Fs::torn`]): a panic between the
+//! steps (a bug) leaves a change that no undo can find. The session then
+//! drops the whole tree and loads it again from the store (see "Panics" in
+//! `session.rs`), so a torn tree is never committed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use drsh::{FsEntry, FsError, FsKind, LineEnd, Time};
 
+use crate::fault::{self, Point};
 use crate::store::{Changed, Commit, Entry, FileChange, Recent};
 
 /// The largest file, in bytes.
@@ -429,6 +438,9 @@ pub struct Fs {
     pending: Vec<Pending>,
     /// The store has a row for the root.
     root_saved: bool,
+    /// A change and its undo record are half done (see "A panic in a
+    /// change" above).
+    torn: bool,
 }
 
 impl Fs {
@@ -481,6 +493,7 @@ impl Fs {
             seq,
             pending: Vec::new(),
             root_saved,
+            torn: false,
         })
     }
 
@@ -529,10 +542,20 @@ impl Fs {
 
     /// [`Fs::put`], logged for an undo, and marked as changed.
     fn set(&mut self, parts: &[String], new: Option<Node>) -> Result<(), FsError> {
-        let old = self.put(parts, new)?;
-        self.line.undo.push(Undo::Node(parts.to_vec(), old));
-        self.line.changed(parts, false);
-        Ok(())
+        self.torn = true;
+        let done = self.put(parts, new).map(|old| {
+            fault::hit(Point::PanicInChange);
+            self.line.undo.push(Undo::Node(parts.to_vec(), old));
+            self.line.changed(parts, false);
+        });
+        self.torn = false;
+        done
+    }
+
+    /// A change or an undo was cut off by a panic: the tree may hold a
+    /// change that no undo record has. Only a load from the store mends it.
+    pub fn torn(&self) -> bool {
+        self.torn
     }
 
     /// Fail if adding `bytes` and `entries` (and taking away `freed`) would
@@ -642,6 +665,7 @@ impl Fs {
         if let Some(node) = self.root.at_mut(&parts) {
             let modified = node.modified_mut();
             let old = std::mem::replace(modified, now);
+            // Nothing between the change and its undo record can panic.
             self.line.undo.push(Undo::Modified(parts.clone(), old));
             self.line.changed(&parts, true);
             self.line.ops.push(Op::Touch(path.to_owned(), now));
@@ -740,9 +764,12 @@ impl Fs {
         self.room(grow, 0, (shrink, 0))?;
         // The node moves; nothing is copied. `to`'s folder is not inside
         // `from` (checked above), so it is still there.
-        let node = self.put(&from, None)?;
+        self.torn = true;
+        let node = self.put(&from, None).inspect_err(|_| self.torn = false)?;
+        // An error here would have lost the node: the tree stays torn.
         self.put(&to, node)?;
         self.line.undo.push(Undo::Moved(from.clone(), to.clone()));
+        self.torn = false;
         self.line.changed(&from, false);
         self.line.changed(&to, false);
         self.line
@@ -960,6 +987,9 @@ impl Fs {
     /// Undo changes, newest first, so each parent comes back before its
     /// child.
     fn undo(&mut self, undo: Vec<Undo>) {
+        // An undo does not mend a torn tree: it keeps the mark.
+        let torn = self.torn;
+        self.torn = true;
         for undo in undo.into_iter().rev() {
             match undo {
                 Undo::Node(parts, old) => {
@@ -977,6 +1007,7 @@ impl Fs {
                 }
             }
         }
+        self.torn = torn;
     }
 
     /// Stage what an update left, if it left anything (every line ends

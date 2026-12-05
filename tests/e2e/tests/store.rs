@@ -404,3 +404,46 @@ fn an_unknown_store_is_a_one_line_error() -> Result<(), Error> {
     );
     Ok(())
 }
+
+/// What a session that hit a bug (a panic) prints as it ends.
+const BUG_ENDED: &str = "Session ended: Dream could not save this line (a bug stopped it; Dream went back to the last saved state). Nothing of it was saved.";
+
+/// A panic (a bug, from `DREAM_FAULT`) at `point` in the line that saves
+/// `boom.txt`: the session ends, nothing of the line is in memory or in the
+/// store, and the computer goes on from its last commit.
+fn a_panic_saves_nothing(backend: &str, point: &str) -> Result<(), Error> {
+    let dream = start(backend, Some(&format!("{point}:boom")))?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "\"keep\" | save keep.txt", "")?;
+    term.send("\"half\" | save half.txt | \"boom\" | save boom.txt\r")?;
+    term.expect(BUG_ENDED, WAIT)?;
+    // Another session sees only what committed, and saves on.
+    let mut other = session(&dream)?;
+    ok(&mut other, "[(ls).name] | to text", "[\"keep.txt\"]")?;
+    ok(&mut other, "\"after\" | save after.txt", "")?;
+    ok(&mut other, "mkdir more", "")?;
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "[(ls).name] | to text",
+        "[\"after.txt\", \"keep.txt\", \"more\"]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_panic_inside_a_file_change_saves_nothing_of_its_line() -> Result<(), Error> {
+    for backend in BACKENDS {
+        a_panic_saves_nothing(backend, "panic-in-change")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_panic_while_a_line_commits_saves_nothing_of_it() -> Result<(), Error> {
+    for backend in BACKENDS {
+        a_panic_saves_nothing(backend, "panic-in-commit")?;
+    }
+    Ok(())
+}

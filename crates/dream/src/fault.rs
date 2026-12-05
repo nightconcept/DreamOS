@@ -1,5 +1,6 @@
 //! Fault injection for the store conformance suite (PRD R-07, A08–A10,
-//! A30): kill the process at one durability boundary of one transition.
+//! A30): kill the process at one durability boundary of one transition, or
+//! panic inside one, as a bug would.
 //!
 //! Only debug builds have it. In a release build every function here is
 //! empty, and `DREAM_FAULT` is never read.
@@ -12,14 +13,26 @@
 //! - `before-commit`: it ran in memory; its transaction has not begun.
 //! - `mid-commit`: its transaction holds every write, but has not committed.
 //! - `after-commit`: it committed; its output has not been sent.
+//!
+//! Two points panic instead of killing (a test of the panic path, see
+//! "Panics" in `session.rs`):
+//!
+//! - `panic-in-change`: inside a change of Dream's filesystem, after the
+//!   tree changed and before the change is logged for its undo. drsh's
+//!   per-line guard catches the panic.
+//! - `panic-in-commit`: after the line's changes are staged, before the
+//!   store commit, with the computer locked. Nothing catches it: the
+//!   session's update thread ends.
 
-/// A durability boundary of a transition.
+/// A durability boundary of a transition, or a place to panic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Point {
     Accept,
     BeforeCommit,
     MidCommit,
     AfterCommit,
+    PanicInChange,
+    PanicInCommit,
 }
 
 #[cfg(debug_assertions)]
@@ -39,6 +52,8 @@ mod imp {
                 "before-commit" => Point::BeforeCommit,
                 "mid-commit" => Point::MidCommit,
                 "after-commit" => Point::AfterCommit,
+                "panic-in-change" => Point::PanicInChange,
+                "panic-in-commit" => Point::PanicInCommit,
                 _ => return None,
             };
             (!text.is_empty()).then(|| (point, text.to_owned()))
@@ -61,7 +76,14 @@ mod imp {
 
     pub fn hit(point: Point) {
         if ARMED.get() && plan().is_some_and(|(p, _)| *p == point) {
-            kill();
+            match point {
+                Point::PanicInChange | Point::PanicInCommit => {
+                    // Once: the panic path itself must not panic again.
+                    ARMED.set(false);
+                    panic!("DREAM_FAULT: a test panic at {point:?}");
+                }
+                _ => kill(),
+            }
         }
     }
 
