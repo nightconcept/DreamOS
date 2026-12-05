@@ -1,10 +1,14 @@
 //! Listening sockets for `localhost`: one on `127.0.0.1` and one on `[::1]`.
 
 use std::io::{self, ErrorKind};
-use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+use std::time::Duration;
 
 use socket2::{Domain, Socket, Type};
 use tokio::net::TcpListener;
+
+/// How long to wait for a loopback connect probe.
+const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The sockets Dream listens on, and the port they share.
 pub struct Listeners {
@@ -57,9 +61,41 @@ fn taken(e: &io::Error) -> bool {
     matches!(e.kind(), ErrorKind::AddrInUse | ErrorKind::PermissionDenied)
 }
 
-/// Bind without `SO_REUSEADDR` where it lets a second socket share a port with
-/// a wildcard one (BSD and macOS), and with `SO_EXCLUSIVEADDRUSE` on Windows.
+/// Bind strictly first. If the port is in use but nothing listens on it (only
+/// TIME_WAIT leftovers from a previous run), bind again in a way that may
+/// reuse it. A restarted `dream up` then keeps its port.
 fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
+    match listen_with(addr, true) {
+        Err(e) if e.kind() == ErrorKind::AddrInUse && !has_listener(addr.port()) => {
+            listen_with(addr, false)
+        }
+        other => other,
+    }
+}
+
+/// True if something accepts connections on `port` on either loopback address.
+/// That also finds a listener on `0.0.0.0` or `[::]`, which accepts them too.
+/// A probe that times out counts as a listener: the port stays taken.
+fn has_listener(port: u16) -> bool {
+    [
+        SocketAddr::from((Ipv4Addr::LOCALHOST, port)),
+        SocketAddr::from((Ipv6Addr::LOCALHOST, port)),
+    ]
+    .iter()
+    .any(
+        |addr| match TcpStream::connect_timeout(addr, PROBE_TIMEOUT) {
+            Ok(_) => true,
+            // Refused, or no IPv6 loopback: nothing accepted.
+            Err(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+        },
+    )
+}
+
+/// `strict` binds so that a second socket cannot share a port with a wildcard
+/// one: no `SO_REUSEADDR` on BSD and macOS, `SO_EXCLUSIVEADDRUSE` on Windows.
+/// Otherwise `SO_REUSEADDR` goes on for Unix. Windows then binds plainly,
+/// which it allows over TIME_WAIT. Only call that when nothing listens.
+fn listen_with(addr: SocketAddr, strict: bool) -> io::Result<TcpListener> {
     let socket = Socket::new(Domain::for_address(addr), Type::STREAM, None)?;
     if addr.is_ipv6() {
         socket.set_only_v6(true)?;
@@ -68,8 +104,16 @@ fn listen(addr: SocketAddr) -> io::Result<TcpListener> {
     // failures after a quick restart.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     socket.set_reuse_address(true)?;
+    #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+    if !strict {
+        socket.set_reuse_address(true)?;
+    }
     #[cfg(windows)]
-    exclusive_addr_use(&socket)?;
+    if strict {
+        exclusive_addr_use(&socket)?;
+    }
+    #[cfg(not(any(unix, windows)))]
+    let _ = strict;
     socket.bind(&addr.into())?;
     socket.listen(1024)?;
     socket.set_nonblocking(true)?;

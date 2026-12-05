@@ -11,3 +11,7 @@ The releases ship these fonts as TTF (`fonts/variable/JetBrainsMono[wght].ttf`,
 `JetBrainsMono-Italic[wght].ttf` and `SymbolsNerdFontMono-Regular.ttf`). They
 were converted to woff2 unchanged with fontTools 4.69.1 (`TTFont.flavor =
 "woff2"`). The emoji font is the system one and is not shipped.
+
+Symbols Nerd Font bundles glyphs from other icon sets (for example Codicons,
+CC BY 4.0). Their licenses are listed in the nerd-fonts repository:
+https://github.com/ryanoasis/nerd-fonts/blob/master/LICENSE

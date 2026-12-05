@@ -3,7 +3,6 @@
 
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import net from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -75,38 +74,4 @@ export function startDream({ home, port = 0 }) {
       fail(new Error(`dream exited with ${code} before it was ready:\n${output}`));
     });
   });
-}
-
-/**
- * A TCP relay on a fixed local port that forwards to `target` (a URL).
- * A restarted dream gets a new port, because the old one can stay in
- * TIME_WAIT on macOS and Windows. The page keeps the relay's address, so it
- * sees a server restart on the same address. Returns { url, retarget, close }.
- */
-export async function relay(target) {
-  let upstream = new URL(target);
-  const sockets = new Set();
-  const server = net.createServer((client) => {
-    const remote = net.connect(Number(upstream.port), upstream.hostname);
-    for (const s of [client, remote]) {
-      sockets.add(s);
-      s.on("close", () => sockets.delete(s));
-      s.on("error", () => {});
-    }
-    client.pipe(remote);
-    remote.pipe(client);
-    client.on("close", () => remote.destroy());
-    remote.on("close", () => client.destroy());
-  });
-  await new Promise((done) => server.listen(0, "127.0.0.1", done));
-  return {
-    url: `http://127.0.0.1:${server.address().port}`,
-    retarget(next) {
-      upstream = new URL(next);
-    },
-    async close() {
-      for (const s of sockets) s.destroy();
-      await new Promise((done) => server.close(done));
-    },
-  };
 }

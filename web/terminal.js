@@ -25,17 +25,50 @@ async function loadJson(url) {
   return response.json();
 }
 
+// If the theme file or the config cannot load, still render: the dark theme.
+const FALLBACK_THEME = "tokyo-night-dark";
+async function tryJson(url) {
+  try {
+    return await loadJson(url);
+  } catch (e) {
+    console.error(e);
+    return null;
+  }
+}
 const [palette, config] = await Promise.all([
-  loadJson("/theme/tokyo-night.json"),
-  loadJson("/api/config"),
+  tryJson("/theme/tokyo-night.json"),
+  tryJson("/api/config"),
 ]);
 
 // The CSS picks the page colors from data-theme. "auto" follows the OS.
-const configured = config.theme;
+const configured = config?.theme ?? (palette ? "auto" : FALLBACK_THEME);
 document.documentElement.dataset.theme = configured;
 const lightQuery = matchMedia("(prefers-color-scheme: light)");
 
+const ANSI_NAMES = [
+  "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue",
+  "brightMagenta", "brightCyan", "brightWhite",
+];
+
+/** The xterm theme read from the CSS tokens, when the theme file is missing. */
+function xtermThemeFromCss() {
+  const css = getComputedStyle(document.documentElement);
+  const token = (name) => css.getPropertyValue(name).trim();
+  const theme = {
+    background: token("--bg"),
+    foreground: token("--fg"),
+    cursor: token("--cursor"),
+    cursorAccent: token("--cursor-accent"),
+    selectionBackground: token("--selection"),
+    selectionForeground: token("--fg"),
+  };
+  ANSI_NAMES.forEach((name, i) => (theme[name] = token(`--ansi-${i}`)));
+  return theme;
+}
+
 function xtermTheme() {
+  if (!palette) return xtermThemeFromCss();
   const name =
     configured === "auto"
       ? lightQuery.matches ? "tokyo-night-light" : "tokyo-night-dark"

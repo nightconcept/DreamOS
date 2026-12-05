@@ -50,6 +50,21 @@ body {
   font-feature-settings: "liga" 0, "calt" 0;
 }
 
+/* xterm.css hard-codes #000 and #FFF in a few places. Override each with a
+ * token so no vendored color can show (a browser test checks this). */
+.xterm {
+  --vscode-scrollbar-shadow: var(--border);
+}
+
+.xterm .composition-view {
+  background: var(--bg-alt);
+  color: var(--fg);
+}
+
+.xterm .xterm-viewport {
+  background-color: var(--bg);
+}
+
 #status {
   position: fixed;
   top: 8px;

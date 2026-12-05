@@ -4,7 +4,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { relay, removeHome, startDream, tempHome } from "./dream.mjs";
+import { removeHome, startDream, tempHome } from "./dream.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCREENSHOTS = join(ROOT, "target", "browser", "screenshots");
@@ -114,30 +114,88 @@ for (const [name, theme, os] of [
   });
 }
 
-test("the page reconnects after a server restart without a reload", async ({ page }) => {
+test("the page reconnects after a server restart on the same port, without a reload", async ({ page }) => {
   dream = await startDream({ home });
-  const proxy = await relay(dream.url);
-  try {
-    await openTerminal(page, proxy.url);
-    await page.evaluate(() => (window.notReloaded = true));
-    await page.keyboard.type("before");
-    await expectScreen(page, "before");
-    await expect(page.locator("#status")).toBeHidden();
+  await openTerminal(page, dream.url);
+  await page.evaluate(() => (window.notReloaded = true));
+  await page.keyboard.type("before");
+  await expectScreen(page, "before");
+  await expect(page.locator("#status")).toBeHidden();
 
-    await dream.stop();
-    await expect(page.locator("#status")).toBeVisible();
-    await expect(page.locator("#status")).toHaveText("Disconnected. Reconnecting…");
+  const port = Number(new URL(dream.url).port);
+  await dream.stop();
+  await expect(page.locator("#status")).toBeVisible();
+  await expect(page.locator("#status")).toHaveText("Disconnected. Reconnecting…");
 
+  // The old connections sit in TIME_WAIT: the new process must still get the port.
+  dream = await startDream({ home, port });
+  expect(dream.url).toBe(`http://127.0.0.1:${port}`);
+  await expect(page.locator("#status")).toBeHidden({ timeout: 15_000 });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("after");
+  await expectScreen(page, "before\nafter");
+  expect(await page.evaluate(() => window.notReloaded)).toBe(true);
+});
+
+for (const [scheme, theme] of [["dark", DARK], ["light", LIGHT]]) {
+  test(`no vendored color shows in Tokyo Night ${scheme}: the IME preview and the viewport use tokens`, async ({ page }) => {
     dream = await startDream({ home });
-    proxy.retarget(dream.url);
-    await expect(page.locator("#status")).toBeHidden({ timeout: 15_000 });
-    await page.keyboard.press("Enter");
-    await page.keyboard.type("after");
-    await expectScreen(page, "before\nafter");
-    expect(await page.evaluate(() => window.notReloaded)).toBe(true);
-  } finally {
-    await proxy.close();
+    await page.emulateMedia({ colorScheme: scheme });
+    await openTerminal(page, dream.url);
+    const colors = await page.evaluate(() => {
+      const view = document.querySelector(".xterm .composition-view");
+      view.classList.add("active"); // xterm shows it while an IME composes
+      const style = (el) => getComputedStyle(el);
+      return {
+        compositionBackground: style(view).backgroundColor,
+        compositionColor: style(view).color,
+        viewport: style(document.querySelector(".xterm-viewport")).backgroundColor,
+        shadow: style(document.querySelector(".xterm")).getPropertyValue("--vscode-scrollbar-shadow").trim(),
+      };
+    });
+    expect(colors).toEqual({
+      compositionBackground: rgb(theme.tokens["bg-alt"]),
+      compositionColor: rgb(theme.tokens.fg),
+      viewport: rgb(theme.tokens.bg),
+      shadow: theme.tokens.border,
+    });
+  });
+}
+
+test("every color in the vendored xterm.css is overridden with a token in style.css", () => {
+  const read = (file) => readFileSync(join(ROOT, "web", file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const vendor = read("vendor/xterm/xterm.css");
+  const ours = read("style.css");
+  const norm = (selector) => selector.replace(/\s+/g, " ").trim();
+  const ourSelectors = [...ours.matchAll(/([^{}]+)\{/g)].map((m) => norm(m[1]));
+  const missing = [];
+  for (const [, selector, body] of vendor.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    // A color literal: hex or rgb(), except a fully transparent one.
+    const literal = /#[0-9a-fA-F]{3,8}\b|rgba?\((?![^)]*,\s*0\s*\))[^)]*\)/;
+    for (const line of body.split(";")) {
+      if (!literal.test(line)) continue;
+      const fallback = line.match(/var\((--[\w-]+),\s*(?:#|rgb)/);
+      if (fallback) {
+        // A custom property with a hard-coded fallback: we must set the property.
+        if (!new RegExp(`${fallback[1]}\\s*:`).test(ours)) missing.push(`${norm(selector)}: ${fallback[1]}`);
+      } else if (!ourSelectors.includes(norm(selector))) {
+        missing.push(`${norm(selector)}: ${line.trim()}`);
+      }
+    }
   }
+  expect(missing, "xterm.css colors with no override in web/style.css").toEqual([]);
+});
+
+test("the page still renders in the dark theme when the theme file and config fail to load", async ({ page }) => {
+  dream = await startDream({ home });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.route("**/theme/tokyo-night.json", (route) => route.abort());
+  await page.route("**/api/config", (route) => route.abort());
+  await openTerminal(page, dream.url);
+  await page.keyboard.type("still here");
+  await expectScreen(page, "still here");
+  expect(await backgrounds(page)).toEqual({ page: rgb(DARK.tokens.bg), xterm: DARK.xterm.background });
+  expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBe("tokyo-night-dark");
 });
 
 test("a wide emoji takes two cells (unicode11)", async ({ page }) => {

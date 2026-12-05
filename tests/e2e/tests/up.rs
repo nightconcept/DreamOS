@@ -384,3 +384,27 @@ fn embedded_mode_does_not_read_web_from_disk() -> Result<(), Error> {
     assert_eq!((page.status, page.body.as_str()), (200, "from disk"));
     Ok(())
 }
+
+#[test]
+fn a_restarted_dream_takes_the_same_port_after_a_client_was_connected() -> Result<(), Error> {
+    let port = free_port();
+    let launch = Dream::launch()?.args(["up", "--port", &port.to_string()]);
+    let mut dream = start_with_banner(launch)?;
+    assert_eq!(port_of(dream.url()), port);
+    // A connected client, so the old port is left with TIME_WAIT sockets.
+    let mut term = dream.terminal()?;
+    term.send("hi")?;
+    term.expect("hi", WAIT)?;
+    for round in 1..=3 {
+        dream = dream.restart()?;
+        assert_eq!(
+            port_of(dream.url()),
+            port,
+            "restart {round} did not get the same port back"
+        );
+        let mut term = dream.terminal()?;
+        term.send("again")?;
+        term.expect("again", WAIT)?;
+    }
+    Ok(())
+}
