@@ -106,3 +106,11 @@ Rules:
 | F3-03b r1 | The "Dream is full" status box covers part of the refusal message's first line | |
 | F3-03b r1 | If reloading the filesystem after a panic fails, the computer is not marked broken (no data lost) | |
 | F3-03b r1 | Interrupted inputs are never pruned (bounded by crashes × open sessions) | |
+| F3-03c r1 | A zone-less time inside the host's daylight-saving gap still depends on the host time zone | |
+| F3-03c r1 | `--top= 5` (space after `=`) is read as `--top 5` | |
+| F3-03c r1 | `--s=--top=4` is refused; Nushell gives the string | |
+| F3-03c r2 | The app date parser does not know zone names such as `EST`/`PDT` | |
+| F3-03c r2 | The stuck-call test keeps a theoretical slow-runner race (it can only fail, never pass a broken build) | |
+| F3-03c r2 | Text with colors can end with two resets (harmless) | |
+| F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | |
+| merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | |

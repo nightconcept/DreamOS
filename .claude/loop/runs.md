@@ -179,3 +179,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 15:16 | F3-03c | reviewer | opus | item/F3-03c | started r2
 - 2026-12-05 15:18 | F3-03d | implementer | sonnet | item/F3-03d | done 3104e13 (5 fixed, DPR closed by test, 1 proposed), CI green 47580972521
 - 2026-12-05 15:18 | F3-03d | reviewer | opus | item/F3-03d | started r1
+- 2026-12-05 15:29 | F3-03c | reviewer | opus | item/F3-03c | PASS r2, merged (1 of 4 post-merge runs had one failure; flake logged); P2s to backlog
+- 2026-12-05 15:29 | F3-04 | implementer | opus | item/F3-04 | started
