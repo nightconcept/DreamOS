@@ -76,7 +76,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - CI caches the Playwright browsers and runs this test on Linux and Windows.
 
 ### F1-05 · Theme in code
-- status: reviewing
+- status: done
 - deps: F1-04
 - model: sonnet
 - done when:
@@ -87,7 +87,7 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - e2e tests: the banner in a pseudo-TTY uses the role colors, and the generated palette matches the JSON.
 
 ### F1-06 · Alpine container image and container e2e
-- status: todo
+- status: implementing
 - deps: F1-05
 - model: opus
 - done when:
