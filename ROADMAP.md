@@ -109,6 +109,16 @@ orchestrator pushes the dev branch and pings Danny with screenshots.
   - The cursor is a blinking bar in the accent color (xterm `cursorStyle: "bar"`, `cursorBlink: true`). `prefers-reduced-motion` turns off the blink and any other animation.
   - Playwright e2e tests cover screen-reader mode on and off (the accessibility tree contains the terminal rows), the live region announcing a disconnect, and reduced motion. An axe-core scan of the page has no serious or critical violations in either theme.
 
+### F1-08 · Fix: Windows port fallback with a wildcard listener
+- status: todo
+- deps: F1-04
+- model: opus
+- done when:
+  - On Windows, when another process listens on `0.0.0.0:P` or `[::]:P` (without `SO_EXCLUSIVEADDRUSE`), `dream up` treats P as taken and moves to the next free port, as it already does on macOS and Linux. CI failure: `port_held_on_a_wildcard_address_falls_back_to_a_free_port` ("dream got port 61673, but 61673 was taken on 0.0.0.0"), run 47479793943.
+  - The restart behavior from F1-04 still holds on every platform: a restart takes the same port over TIME_WAIT for IPv4 and IPv6 clients.
+  - The per-platform reasoning in the `listen.rs` comment block and in `docs/repo/architecture.md` is updated, with links to the Windows socket documentation it relies on.
+  - The GitHub CI `test` job is green on `windows-latest` and `ubuntu-latest` for the fix commit. The implementer may push the item branch and start the workflow with `workflow_dispatch` on that ref to prove it, since Windows cannot run locally.
+
 ## F2 · drsh, the Dream shell
 
 drsh reads like Nushell and runs TypeScript on QuickJS. Every command is a
