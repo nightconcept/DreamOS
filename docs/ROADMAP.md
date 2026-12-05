@@ -368,6 +368,7 @@ the port (decision 0008).
     - work and time budgets
     - audit records
   - The `Host` trait becomes the versioned syscall ABI. drsh and the builtins reach the system only through it, and the kernel implements it. The kernel reaches the supervisor only through a small, versioned set of host calls (storage, clock, terminal I/O, the app engine).
+  - The syscall ABI and the host-call interface each carry a `MAJOR.MINOR` version (decision 0011). The kernel declares the range it supports, and each syscall has a schema for each version.
   - `dream-kernel` builds for `wasm32-unknown-unknown` (`just wasm-check`) and has no host I/O.
   - Every existing e2e test passes, with no behavior change.
 
@@ -389,6 +390,7 @@ the port (decision 0008).
 - done when:
   - TypeScript apps get a `sys` API that calls the DreamKernel's syscalls: the filesystem, sessions and processes, terminal I/O for interactive apps, running other apps, and the clock. Each call is checked against the capabilities the app declares in `command({...})` or `app({...})`. A call without the capability fails with a clear error. Every call is limited and audited.
   - The syscall API is documented as a versioned public API in `docs/repo/syscalls.md`, with examples and error codes, and `/sys/apps.d.ts` gives its types.
+  - Apps declare the ABI they need in `command({...})` or `app({...})`. An app that the running kernel cannot serve fails at load with an error naming both versions (decision 0011).
   - drsh, the builtins and their source can be read inside Dream, read-only (`help --source <cmd>` and a read-only source tree), as decision 0009 describes.
   - e2e tests cover these, and each hostile case ends with one error line and a working session:
     - an app that lists and writes files through `sys`
@@ -404,7 +406,12 @@ the port (decision 0008).
 - done when:
   - The port takes a staged kernel (RPC and MCP `kernel.stage`) as the `.wasm` bytes plus a test receipt. Staging needs an administrator capability, separate from the agent token (PRD S-05), and every attempt is audited.
   - A host toolchain recipe (`just kernel-release`) builds the kernel, runs the full e2e suite against it, and writes a test receipt bound to the artifact hash. The supervisor refuses a kernel that has no matching receipt.
-  - **Checks before activation:** the ABI version matches, and a shadow replay of recent journal entries on the candidate gives the same results with no real effects (PRD §10).
+  - **Checks before activation:**
+    - the candidate supports every syscall ABI version used by installed apps and by `shell.wasm`, and its host-call version matches the supervisor (decision 0011)
+    - the ABI golden tests for each version it supports pass as part of its test receipt
+    - a shadow replay of recent journal entries on the candidate gives the same results with no real effects (PRD §10)
+
+    An administrator override must name the apps that would stop working, and it is audited.
   - **Activation:** it happens at an event boundary, with the candidate's `migrate` and an atomic swap. The old kernel is fenced. Every session and every piece of state survives, and no queued input is lost (A27 in small).
   - **Watch and roll back:** if the new kernel traps or fails its health check within a watch window, the supervisor rolls back to the last known good kernel automatically (A28 in small). `kernel status` and `kernel rollback` exist as builtins and port operations.
   - `shell.wasm` swaps through the same path: stage, check, shadow replay, activate and roll back. It is accepted only with a Dream release signature (a release key on the host toolchain). The agent token and the administrator capability alone are not enough, so users, apps and agents cannot replace the sealed shell.
@@ -531,6 +538,15 @@ anyone can try Dream.
 - done when:
   - The README's quick start is checked by hand on macOS, and has a screenshot.
   - Danny runs `just release 0.1.0`.
+
+## F10 · Packages and distros (after the MVP)
+
+Packages and distros are built together, after the MVP, in a content-addressed
+store (decision 0012). Each package version is stored by its hash, and a
+package pins its dependencies and the syscall ABI it needs when it is built.
+`/apps/<name>` points to a hash, with atomic upgrades and rollback. A distro
+pins a sealed Dream release, package hashes and config, and installs
+reproducibly. Items get written when the MVP is done.
 
 ## Later (after the MVP)
 
