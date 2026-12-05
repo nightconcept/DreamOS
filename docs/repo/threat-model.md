@@ -53,3 +53,9 @@ Rules:
 | F2-02 r1 | `[1, , 2]` and `{a: 1,,}` are accepted (repeated commas skipped) |
 | F2-02 r1 | Evaluation runs synchronously on a tokio worker thread (bounded by the work limit: 13 ms release, 64 ms debug) |
 | F2-02 r1 | `1.`, `.5` and `1e3` give `unknown command`; a "not a number" hint would be clearer |
+| F2-03 r1 | Line breaks are converted after the 1 MiB output check: a table near the cap can exceed it by about 1 KB |
+| F2-03 r1 | Error text does not count toward the output cap (bounded to about 250 KB by the 64 KiB input limit) |
+| F2-03 r1 | The `╰── label` row of an error is not cut to the terminal width, so it wraps on a phone |
+| F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells |
+| F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |
+| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test |
