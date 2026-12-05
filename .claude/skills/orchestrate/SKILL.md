@@ -39,9 +39,12 @@ All state lives in files, so a compacted or new session can carry on.
    1. Push the dev branch.
    2. Run `just test`, so that fresh screenshots exist in
       `target/browser/screenshots/`.
-   3. PushNotification to Danny: the feature name, what changed, and the
-      screenshot paths.
-   4. Continue with the next feature.
+   3. Run `just screens-publish` to update Danny's latest-screens page
+      (Artifact Share, same link each time; the link is in
+      `.claude/loop/screens.md`).
+   4. PushNotification to Danny: the feature name, what changed, and the
+      screens page link.
+   5. Continue with the next feature.
 5. **Need Danny?** If nothing is in flight and nothing is ready, the loop is
    waiting on Danny. Reasons: open escalations, `blocked` items, or an empty
    queue. Send one PushNotification that lists the reasons. Then stay quiet
@@ -92,7 +95,9 @@ Never pass the implementer's summary to the reviewer.
 2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
 3. If `just test` is red, reset the dev branch to its last commit before the
    merge, set the item to `fixing` with the failure output, and start a fixer.
-4. If it is green, delete the worktree and the item branch.
+4. If it is green, delete the worktree and the item branch. If the item
+   changed anything visible (`web/`, rendering, banner), run `just test` and
+   `just screens-publish` so the screens page stays current.
 
 ## Rules
 

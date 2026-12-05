@@ -50,3 +50,11 @@ clean-old:
 # merge dev/<version> into main with a merge commit, tag v<version>, push, open the next dev branch
 release version next="":
     python3 scripts/release.py {{version}} {{next}}
+
+# build the latest-screens page (target/screens/index.html)
+screens:
+    python3 scripts/screens.py build
+
+# build and publish the latest-screens page to Artifact Share (same link each time)
+screens-publish:
+    python3 scripts/screens.py publish
