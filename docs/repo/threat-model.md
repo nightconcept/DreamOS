@@ -66,3 +66,8 @@ Rules:
 | F2-04 r2 | `rm -r x` says "`-r` does not exist"; add a hint toward `--recursive` for POSIX-style short flags |
 | F2-04 r2 | `which ls date now` fails on `now`: subcommands only work quoted (`"date now"`) |
 | F2-04 r2 | `open` turns a JSON integer above i64 into a float without notice; TOML datetimes open as strings |
+| F2-05 r1 | After `==`, only the first term reads as a string: `where n == a + b` reads `a` as a string but `b` as a column; Nushell reads the whole right side as strings |
+| F2-05 r1 | `to text` fails "output too big" when a list item exceeds 1 MiB even if piped on and never printed |
+| F2-05 r1 | drsh.md mentions Nushell's `$in` for `update`, but drsh has no `$in` (an LLM will write it and fail) |
+| F2-05 r1 | `sort-by` help shows a required column; the code and drsh.md allow none |
+| F2-05 r1 | `get "a.b"` splits a quoted name on its dots; Nushell keeps it as one name |
