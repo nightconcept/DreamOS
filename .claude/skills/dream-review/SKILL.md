@@ -109,6 +109,23 @@ LLM wins (Nushell, then POSIX and CLI conventions). Do not return
 `NEEDS_DANNY` for a choice that this rule settles. Use it only when the
 conventions disagree and the choice matters.
 
+## Prove each finding with a run
+
+A P0 or P1 finding counts only when you ran something that shows it: a
+failing test, a repro script, a `dream` session transcript, or command
+output. Put the exact command and the output it printed in the finding,
+next to the output the contract requires. A concern you did not run is a
+note, not a finding, and it never blocks. When `verify-dream` exists, use it
+to launch and drive Dream, so others can rerun your evidence.
+
+## Panel rounds
+
+The orchestrator may run you as one seat of a panel (Opus, Fable, Sonnet) on a
+risky item. It names your seat and lens in the prompt. Write your file to
+`.claude/loop/reviews/<id>-r<N>-<seat>.md`. Try to break the change from
+your lens. The orchestrator reruns each finding's command, keeps the
+reproduced ones, and merges the seats into one verdict.
+
 ## Severity and verdict
 
 Judge security and robustness findings against `docs/repo/threat-model.md`.
@@ -150,7 +167,7 @@ item: <id>  round: <N>  subject: item/<id>@<sha>
 |---|--------|------|-----------------|--------|
 
 ## Findings
-- [ ] P0 `file:line`: problem. Fix: concrete change.
+- [ ] P0 `file:line`: problem. Ran: `command` → output (want: …). Fix: concrete change.
 
 ## UX notes
 <screenshots viewed, observations; question for Danny if NEEDS_DANNY>

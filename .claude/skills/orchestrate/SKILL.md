@@ -100,10 +100,29 @@ Every prompt contains:
 
 Never pass the implementer's summary to the reviewer.
 
+**Review panel.** An item marked `review: panel` gets three reviewers in
+round 1, in parallel: Opus (correctness and the threat model), Fable
+(adversarial: try to break it), and Sonnet (the contract, bullet by bullet).
+Each writes `<id>-r<N>-<seat>.md`. Rerun each P0 and P1 finding's command
+yourself, or with one verifier agent. Drop the findings that do not
+reproduce. Write the merged verdict to `<id>-r<N>.md`. Later rounds use one
+Opus reviewer. Mark an item `review: panel` when it touches the store,
+journal or concurrency, the app sandbox, the port and its tokens, or the
+kernel and its swap.
+
+**Decision trail.** For each judgment call the loop makes without Danny
+(scope moved between items, a backlog row fixed instead of deferred, a
+VISION tie-break), append one row to `.claude/loop/decisions.tsv`:
+`time	item	decision	reason	evidence`.
+
 ## Merge
 
 1. Rebase `item/<id>` onto the dev branch. If the rebase has conflicts, abort
    it and start a fixer (`opus`) to resolve them, then review again.
+   After a clean rebase, compare `git patch-id` of the reviewed head with the
+   new head (`git diff <base>...<head> | git patch-id --stable`, per side).
+   If the ids match, or the patches differ only in docs, the verdict stands.
+   Otherwise one reviewer checks the new head before the merge.
 2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
 3. If `just test` is red, reset the dev branch to its last commit before the
    merge, set the item to `fixing` with the failure output, and start a fixer.

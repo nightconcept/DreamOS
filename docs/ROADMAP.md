@@ -304,13 +304,33 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - No fix weakens an existing test or the threat model's P0 and P1 rules. Decision 0006 decides UX choices.
   - A browser test runs at device pixel ratio 2, and the terminal fits the viewport there.
 
+### F3-04 · `verify-dream`: one way for agents to drive Dream
+- status: todo
+- deps: F3-02
+- model: opus
+- done when:
+  - A repo skill `.claude/skills/verify-dream/` gives exact Launch (temp `DREAM_HOME`, free port, `--no-open`), Doctor (healthy and ready), Drive (send lines through the terminal socket and the browser page), Evidence (transcripts and screenshots under `target/verify/`) and Cleanup (no process, port or folder left) steps, with helper scripts that run on macOS, Linux and Windows.
+  - A feature map, `.claude/skills/verify-dream/features/`, has one file per user-facing feature (the shell and its builtin families, apps, files and persistence, sessions and history, the look, limits and errors). Each file states how to drive the feature and what output proves it works.
+  - The skill was followed once end to end, and the evidence survived the cleanup. An e2e test runs the helper scripts so they cannot rot.
+  - The reviewer skill, the implementer skill and `docs/repo/testing.md` point to it.
+
+### F3-05 · One backlog file per row
+- status: todo
+- deps: F3-03c, F3-03d
+- model: sonnet
+- done when:
+  - The hardening backlog moves out of the single table in `docs/repo/threat-model.md` into one file per row (`docs/repo/backlog/<from>-<n>.md`, with from, finding, severity, closed by and decision fields). Two items that close different rows can no longer conflict.
+  - A script (`scripts/backlog.py`, also `just backlog`) renders the table in the threat model from those files, and an e2e test fails when the rendered table and the files disagree.
+  - Every existing row moves over unchanged, with its `Closed by` value. The orchestrate skill's merge step writes new P2s as files.
+
 ## F4 · Agent interface
 
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-03a, F3-03b, F3-03c, F3-03d
+- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04
+- review: panel
 - model: opus
 - done when:
   - `POST /rpc` speaks JSON-RPC 2.0 with these methods:
