@@ -436,6 +436,62 @@ fn the_prompt_follows_a_resize() -> Result<(), Error> {
     Ok(())
 }
 
+/// A waiting line that takes 52 cells with its `❯`: two rows at 40 columns,
+/// one at 80, three at 20.
+const LONG_WAIT: &str = "sleep                                          1s";
+
+#[test]
+fn the_green_mark_lands_on_the_right_row_after_a_resize_that_unwraps_the_line() -> Result<(), Error>
+{
+    let dream = Dream::start()?;
+    let mut term = dream.terminal_sized(40, 24)?;
+    next_prompt(&mut term)?;
+    term.send(&format!("{LONG_WAIT}\r"))?;
+    term.expect("1s\r\n", WAIT)?;
+    // The browser reflows the line to one row.
+    term.resize(80, 24)?;
+    assert_eq!(next_prompt(&mut term)?.1, OK);
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[1A\r\x1b[32m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
+    Ok(())
+}
+
+#[test]
+fn the_green_mark_lands_on_the_right_row_after_a_resize_that_wraps_the_line() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = dream.terminal_sized(80, 24)?;
+    next_prompt(&mut term)?;
+    term.send(&format!("{LONG_WAIT}\r"))?;
+    term.expect("1s\r\n", WAIT)?;
+    term.resize(20, 24)?;
+    assert_eq!(next_prompt(&mut term)?.1, OK);
+    assert!(
+        term.matched()
+            .contains("\x1b7\x1b[3A\r\x1b[32m❯\x1b[0m\x1b8"),
+        "{:?}",
+        term.matched()
+    );
+    Ok(())
+}
+
+#[test]
+fn no_mark_is_repainted_when_the_line_has_scrolled_off_the_screen() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = dream.terminal_sized(80, 24)?;
+    next_prompt(&mut term)?;
+    term.send(&format!("{LONG_WAIT}\r"))?;
+    term.expect("1s\r\n", WAIT)?;
+    // 20 columns make the line 3 rows; on a 3-row screen its `❯` row is gone.
+    term.resize(20, 3)?;
+    next_prompt(&mut term)?;
+    assert!(!term.matched().contains("\x1b7"), "{:?}", term.matched());
+    Ok(())
+}
+
 #[test]
 fn shell_toml_turns_prompt_segments_off() -> Result<(), Error> {
     let dream = start_with_shell_toml("{prompt: {clock: false, took: false}}")?;

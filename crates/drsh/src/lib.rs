@@ -331,8 +331,10 @@ struct Outcome {
 struct Running {
     timer: u64,
     started: Time,
-    /// Rows from the cursor up to the row of the submitted line's `❯`.
-    up: usize,
+    /// Cells the submitted line takes, from its `❯` to its last character. The
+    /// rows up to the `❯` come from this and the width at the repaint, so a
+    /// resize while the line waits does not move the repaint.
+    cells: usize,
     /// The line's output and its `let` binding, kept until the wait ends.
     done: eval::Success,
 }
@@ -566,8 +568,8 @@ impl State {
     /// finishes at once is drawn in its status color (green or red) and no
     /// accent shows. A line that waits is drawn in the accent color while it
     /// runs. When it ends, `restore_symbol` repaints that one cell in the
-    /// status color. This works because a waiting line writes no output, so
-    /// its prompt row is still a fixed number of rows above the cursor.
+    /// status color. A waiting line writes no output, so its prompt row is
+    /// the rows of its text above the cursor, counted at the width then.
     ///
     /// `interrupted`: Ctrl-C came while it ran (see [`eval::Ctx`]). `true`
     /// if that stopped one of its app calls.
@@ -615,7 +617,7 @@ impl State {
         }
         out.text.push_str(&self.editor.flush_full(role, cols));
         // The cursor is on the last row of the line; the break goes one lower.
-        let up = self.editor.row() + 1;
+        let cells = self.editor.cells();
         out.text.push_str("\r\n");
         self.editor = Editor::default();
         match outcome {
@@ -625,7 +627,7 @@ impl State {
                 self.running = Some(Running {
                     timer: self.next_timer,
                     started,
-                    up,
+                    cells,
                     done,
                 });
             }
@@ -661,8 +663,17 @@ impl State {
 
     /// Repaint the `❯` of a line that was running, now that it has ended.
     /// Call it before anything else is written, while the cursor is still
-    /// `running.up` rows below the `❯`. It saves and restores the cursor.
-    fn restore_symbol(running: &Running, failed: bool, out: &mut Out) {
+    /// one row below the line's last row. It saves and restores the cursor.
+    fn restore_symbol(running: &Running, failed: bool, host: &mut dyn Host, out: &mut Out) {
+        // The cursor is one row below the line's last row. A resize while the
+        // line waited reflowed the wrapped line, so count the rows at the
+        // width now. If the `❯` row has scrolled off the screen, there is
+        // nothing to repaint.
+        let size = host.term_size();
+        let up = running.cells / usize::from(size.cols.max(1)) + 1;
+        if up >= usize::from(size.rows.max(1)) {
+            return;
+        }
         let role = if failed {
             Role::PromptError
         } else {
@@ -671,7 +682,7 @@ impl State {
         let _ = write!(
             out.text,
             "\x1b7\x1b[{}A\r{}\x1b8",
-            running.up,
+            up,
             role.paint(editor::SYMBOL)
         );
     }
@@ -682,7 +693,7 @@ impl State {
             // The line commits now. If it cannot, it fails: its output and
             // binding are dropped, and it changes nothing.
             if let Err(e) = host.fs_resume(true) {
-                Self::restore_symbol(&running, true, out);
+                Self::restore_symbol(&running, true, host, out);
                 let cols = host.term_size().cols;
                 out.text
                     .push_str(&commands::resume_error(e).render("", cols));
@@ -690,7 +701,7 @@ impl State {
                 self.replay_typed(host, out);
                 return;
             }
-            Self::restore_symbol(&running, false, out);
+            Self::restore_symbol(&running, false, host, out);
             let cleared = self.complete(running.done, out);
             self.finish(false, running.started, host, out, !cleared);
             self.replay_typed(host, out);
@@ -710,7 +721,7 @@ impl State {
         if let Some(running) = self.running.take() {
             // Dropping changes cannot fail.
             let _ = host.fs_resume(false);
-            Self::restore_symbol(&running, true, out);
+            Self::restore_symbol(&running, true, host, out);
             let _ = write!(out.text, "{}\r\n", Role::Muted.paint("^C"));
             self.finish(true, running.started, host, out, true);
         }

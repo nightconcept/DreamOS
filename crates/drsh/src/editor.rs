@@ -37,9 +37,9 @@ fn cells(chars: &[char]) -> usize {
 }
 
 impl Editor {
-    /// The terminal row of the cursor, counted from the row of `❯`.
-    pub fn row(&self) -> usize {
-        self.row
+    /// The cells from the `❯` to the end of the text.
+    pub fn cells(&self) -> usize {
+        SYMBOL_CELLS + cells(&self.buf)
     }
 
     pub fn text(&self) -> String {
