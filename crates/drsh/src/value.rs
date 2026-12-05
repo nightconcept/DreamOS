@@ -31,6 +31,9 @@ use serde_json::{Value as Json, json};
 
 use crate::{Time, clock};
 
+/// The deepest JSON that [`Value::from_json`] reads.
+const JSON_DEPTH: usize = 128;
+
 /// A drsh value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -117,22 +120,6 @@ impl Value {
         }
     }
 
-    /// True if the value nests deeper than `limit` levels. A scalar is one
-    /// level. The walk stops at the limit, so its recursion is bounded.
-    pub fn deeper_than(&self, limit: usize) -> bool {
-        if limit == 0 {
-            return true;
-        }
-        match self {
-            Value::List(items) => items.iter().any(|v| v.deeper_than(limit - 1)),
-            Value::Record(fields) => fields.iter().any(|(_, v)| v.deeper_than(limit - 1)),
-            Value::Table { rows, .. } => {
-                limit < 2 || rows.iter().flatten().any(|v| v.deeper_than(limit - 2))
-            }
-            _ => false,
-        }
-    }
-
     /// The JSON form (see the module docs).
     pub fn to_json(&self) -> Json {
         match self {
@@ -165,7 +152,17 @@ impl Value {
     /// Read the JSON form. A list comes back in canonical form. `Err` says
     /// what is wrong, in one line.
     pub fn from_json(json: &Json) -> Result<Value, String> {
+        Self::from_json_at(json, JSON_DEPTH)
+    }
+
+    /// [`Value::from_json`] with `left` levels of nesting still allowed, so
+    /// the recursion is bounded for any input.
+    fn from_json_at(json: &Json, left: usize) -> Result<Value, String> {
         let bad = |what: &str| format!("not a drsh value: {what}");
+        if left == 0 {
+            return Err(bad("it nests too deep"));
+        }
+        let left = left - 1;
         Ok(match json {
             Json::Null => Value::Nothing,
             Json::Bool(b) => Value::Bool(*b),
@@ -174,7 +171,7 @@ impl Value {
             Json::Array(items) => Value::list(
                 items
                     .iter()
-                    .map(Value::from_json)
+                    .map(|j| Value::from_json_at(j, left))
                     .collect::<Result<_, _>>()?,
             ),
             Json::Object(map) => {
@@ -213,7 +210,7 @@ impl Value {
                             if fields.iter().any(|(k, _)| k == key) {
                                 return Err(bad("a record has a key twice"));
                             }
-                            fields.push((key.to_owned(), Value::from_json(&pair[1])?));
+                            fields.push((key.to_owned(), Value::from_json_at(&pair[1], left)?));
                         }
                         Value::Record(fields)
                     }
@@ -234,7 +231,11 @@ impl Value {
                             let row = row.as_array().filter(|r| r.len() == columns.len());
                             let row =
                                 row.ok_or_else(|| bad("a table row needs one value per column"))?;
-                            rows.push(row.iter().map(Value::from_json).collect::<Result<_, _>>()?);
+                            rows.push(
+                                row.iter()
+                                    .map(|j| Value::from_json_at(j, left))
+                                    .collect::<Result<_, _>>()?,
+                            );
                         }
                         Value::Table { columns, rows }
                     }
@@ -246,21 +247,25 @@ impl Value {
 
     /// Plain text for the terminal, with no colors. A string shows as it is,
     /// and nothing shows as no text. F2-03 replaces this with Nushell-style
-    /// tables and colors.
-    pub fn render(&self) -> String {
+    /// tables and colors. `None` if the text would be longer than `cap`
+    /// bytes: the render stops there, so its memory is bounded.
+    pub fn render(&self, cap: usize) -> Option<String> {
         match self {
-            Value::Nothing => String::new(),
-            Value::String(s) => s.clone(),
+            Value::Nothing => Some(String::new()),
+            Value::String(s) => (s.len() <= cap).then(|| s.clone()),
             other => {
                 let mut out = String::new();
-                other.write_inline(&mut out);
-                out
+                other.write_inline(&mut out, cap).then_some(out)
             }
         }
     }
 
-    /// Compact, JSON-like text: strings are quoted.
-    fn write_inline(&self, out: &mut String) {
+    /// Compact, JSON-like text: strings are quoted. `false` once `out` would
+    /// pass `cap` bytes.
+    fn write_inline(&self, out: &mut String, cap: usize) -> bool {
+        if out.len() > cap {
+            return false;
+        }
         match self {
             Value::Nothing => out.push_str("null"),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -268,7 +273,12 @@ impl Value {
                 let _ = write!(out, "{n}");
             }
             Value::Float(f) => out.push_str(&float_display(*f)),
-            Value::String(s) => out.push_str(&Json::String(s.clone()).to_string()),
+            Value::String(s) => {
+                if s.len() > cap {
+                    return false;
+                }
+                out.push_str(&Json::String(s.clone()).to_string());
+            }
             Value::Filesize(n) => out.push_str(&filesize_display(*n)),
             Value::Duration(n) => out.push_str(&duration_display(*n)),
             Value::Datetime(t) => out.push_str(&clock::rfc3339(*t)),
@@ -278,28 +288,42 @@ impl Value {
                     if i > 0 {
                         out.push_str(", ");
                     }
-                    item.write_inline(out);
+                    if !item.write_inline(out, cap) {
+                        return false;
+                    }
                 }
                 out.push(']');
             }
-            Value::Record(fields) => write_record(out, fields.iter().map(|(k, v)| (k, v))),
+            Value::Record(fields) => {
+                return write_record(out, cap, fields.iter().map(|(k, v)| (k, v)));
+            }
             Value::Table { columns, rows } => {
                 out.push('[');
                 for (i, row) in rows.iter().enumerate() {
                     if i > 0 {
                         out.push_str(", ");
                     }
-                    write_record(out, columns.iter().zip(row));
+                    if !write_record(out, cap, columns.iter().zip(row)) {
+                        return false;
+                    }
                 }
                 out.push(']');
             }
         }
+        out.len() <= cap
     }
 }
 
-fn write_record<'v>(out: &mut String, fields: impl Iterator<Item = (&'v String, &'v Value)>) {
+fn write_record<'v>(
+    out: &mut String,
+    cap: usize,
+    fields: impl Iterator<Item = (&'v String, &'v Value)>,
+) -> bool {
     out.push('{');
     for (i, (key, value)) in fields.enumerate() {
+        if key.len() > cap || out.len() > cap {
+            return false;
+        }
         if i > 0 {
             out.push_str(", ");
         }
@@ -314,9 +338,12 @@ fn write_record<'v>(out: &mut String, fields: impl Iterator<Item = (&'v String, 
             out.push_str(&Json::String(key.clone()).to_string());
         }
         out.push_str(": ");
-        value.write_inline(out);
+        if !value.write_inline(out, cap) {
+            return false;
+        }
     }
     out.push('}');
+    out.len() <= cap
 }
 
 /// The exact text of a float for the JSON form.

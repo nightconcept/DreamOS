@@ -8,15 +8,26 @@
 //! Limits keep any line cheap (`docs/repo/drsh.md`, "Limits"):
 //!
 //! - [`MAX_INPUT`] bytes per line, checked before the lexer runs.
-//! - [`crate::parser::MAX_DEPTH`] levels of nesting in the parser. The
-//!   evaluator recurses only along the syntax tree, so it is bounded too.
+//! - [`crate::parser::MAX_DEPTH`] levels in the syntax tree (its height, not
+//!   only its brackets). The evaluator recurses only along the tree, so it is
+//!   bounded too.
 //! - [`MAX_STEPS`] steps of work per line. Each expression, each row of
-//!   `where` and `each`, and each part of a value that is copied (a list
-//!   item, a record field, 16 bytes of a string) is one step.
-//! - [`MAX_VALUE_DEPTH`] levels of nesting in a value that a line gives or
-//!   that `let` keeps.
+//!   `where` and `each`, and each part of a value that is copied or created
+//!   (a list item, a record field, a table cell, and 16 bytes of any text,
+//!   including keys and column names) is one step. So the steps bound the
+//!   memory of a line as well as its time.
+//! - [`MAX_VALUE_DEPTH`] levels of nesting in any value, checked after every
+//!   step of a pipeline, so no walk over a value is deeper than that.
+//! - [`MAX_OUTPUT`] bytes of output per line.
+//!
+//! No integer operation can panic: each one is checked. A panic that gets
+//! through anyway (a bug) is caught in [`run`]: the line fails with one line
+//! of error, and the session state is not touched.
 
+use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::lexer::{self, Member};
 use crate::parser::{self, Block, Call, Element, Expr, Line, Op, Pipeline};
@@ -28,6 +39,8 @@ pub const MAX_INPUT: usize = 64 * 1024;
 pub const MAX_STEPS: u64 = 1_000_000;
 /// The deepest value a line may give, or `let` may keep.
 pub const MAX_VALUE_DEPTH: usize = 128;
+/// The longest output of one line, in bytes.
+pub const MAX_OUTPUT: usize = 1024 * 1024;
 /// The longest total wait of one line: a day.
 const MAX_WAIT_MS: u64 = 86_400_000;
 
@@ -45,8 +58,15 @@ pub struct Success {
     pub bind: Option<(String, Value)>,
 }
 
-/// Run one line. `Err` is a one-line message for `Error:`.
+/// Run one line. `Err` is a one-line message for `Error:`. The session
+/// variables are only read: a line that fails, or panics, changes nothing.
 pub fn run(line: &str, vars: &Vars) -> Result<Success, String> {
+    catch_unwind(AssertUnwindSafe(|| run_line(line, vars))).unwrap_or_else(|_| {
+        Err("something went wrong inside the shell; the line was stopped".to_owned())
+    })
+}
+
+fn run_line(line: &str, vars: &Vars) -> Result<Success, String> {
     if line.len() > MAX_INPUT {
         return Err(format!(
             "the line is too long (the limit is {MAX_INPUT} bytes)"
@@ -68,14 +88,9 @@ pub fn run(line: &str, vars: &Vars) -> Result<Success, String> {
         }
         Line::Run(pipeline) => (eval.pipeline(&pipeline, Value::Nothing)?, None),
     };
-    let kept = bind.as_ref().map_or(&value, |(_, v)| v);
-    if kept.deeper_than(MAX_VALUE_DEPTH) {
-        return Err(format!(
-            "the value is nested too deep (the limit is {MAX_VALUE_DEPTH} levels)"
-        ));
-    }
+    // Every step of the pipeline was checked, so `value` and `bind` are too.
     Ok(Success {
-        output: terminal_text(&value.render()),
+        output: terminal_text(&eval.render(&value)?),
         wait_ms: eval.wait_ms,
         bind,
     })
@@ -120,39 +135,27 @@ struct Eval<'v> {
 
 impl Eval<'_> {
     fn charge(&mut self, steps: u64) -> Result<(), String> {
-        self.steps = self.steps.saturating_add(steps);
-        if self.steps > MAX_STEPS {
-            return Err(format!(
-                "the line does too much work (the limit is {MAX_STEPS} steps)"
-            ));
-        }
-        Ok(())
+        charge(&mut self.steps, steps)
     }
 
-    /// Charge for a copy of `value`: one step per part, and one per 16 bytes
-    /// of text. The walk uses a stack, not recursion, and stops as soon as
-    /// the budget runs out.
+    /// Charge for a copy of `value` (see [`charge_copy`]).
     fn charge_copy(&mut self, value: &Value) -> Result<(), String> {
-        let mut stack = vec![value];
-        while let Some(v) = stack.pop() {
-            match v {
-                Value::String(s) => self.charge(1 + s.len() as u64 / 16)?,
-                Value::List(items) => {
-                    self.charge(1)?;
-                    stack.extend(items);
-                }
-                Value::Record(fields) => {
-                    self.charge(1)?;
-                    stack.extend(fields.iter().map(|(_, v)| v));
-                }
-                Value::Table { columns, rows } => {
-                    self.charge(1 + columns.len() as u64)?;
-                    stack.extend(rows.iter().flatten());
-                }
-                _ => self.charge(1)?,
-            }
-        }
-        Ok(())
+        charge_copy(&mut self.steps, value)
+    }
+
+    /// Charge for walking `value`, and fail if it nests too deep. Run after
+    /// each step of a pipeline.
+    fn check(&mut self, value: &Value) -> Result<(), String> {
+        charge_copy(&mut self.steps, value)
+    }
+
+    /// The text of a value, at most [`MAX_OUTPUT`] bytes, charged by length.
+    fn render(&mut self, value: &Value) -> Result<String, String> {
+        let text = value
+            .render(MAX_OUTPUT)
+            .ok_or_else(|| format!("the output is too big (the limit is {MAX_OUTPUT} bytes)"))?;
+        self.charge(1 + text.len() as u64 / 16)?;
+        Ok(text)
     }
 
     fn pipeline(&mut self, pipeline: &Pipeline, input: Value) -> Result<Value, String> {
@@ -163,6 +166,7 @@ impl Eval<'_> {
                 Element::Expr(expr) => self.expr(expr)?,
                 Element::Call(call) => self.call(call, value)?,
             };
+            self.check(&value)?;
         }
         Ok(value)
     }
@@ -186,8 +190,19 @@ impl Eval<'_> {
         if values.len() < 2 {
             return Ok(values.pop().unwrap_or(Value::Nothing));
         }
-        let texts: Vec<String> = values.iter().map(Value::render).collect();
-        Ok(Value::String(texts.join(" ")))
+        let mut text = String::new();
+        for (i, value) in values.iter().enumerate() {
+            if i > 0 {
+                text.push(' ');
+            }
+            text.push_str(&self.render(value)?);
+            if text.len() > MAX_OUTPUT {
+                return Err(format!(
+                    "the output is too big (the limit is {MAX_OUTPUT} bytes)"
+                ));
+            }
+        }
+        Ok(Value::String(text))
     }
 
     /// `sleep <duration>`: add to the line's wait.
@@ -211,8 +226,13 @@ impl Eval<'_> {
     }
 
     /// The rows of a list or table input, for `cmd`.
-    fn rows(cmd: &str, input: Value) -> Result<Vec<Value>, String> {
+    fn rows(&mut self, cmd: &str, input: Value) -> Result<Vec<Value>, String> {
         let kind = input.type_name();
+        if let Value::Table { columns, rows } = &input {
+            // Each row becomes a record with its own copy of the column names.
+            let names: u64 = columns.iter().map(|c| 1 + c.len() as u64 / 16).sum();
+            self.charge(names.saturating_mul(rows.len() as u64))?;
+        }
         input
             .into_rows()
             .ok_or_else(|| format!("`{cmd}` needs a list or a table as its input, not {kind}"))
@@ -222,7 +242,7 @@ impl Eval<'_> {
     /// is also `$it`.
     fn filter(&mut self, cond: &Expr, input: Value) -> Result<Value, String> {
         let mut kept = Vec::new();
-        for row in Self::rows("where", input)? {
+        for row in self.rows("where", input)? {
             self.charge(1)?;
             self.rows.push(self.scope.len());
             self.scope.push(("it".to_owned(), row));
@@ -248,7 +268,7 @@ impl Eval<'_> {
     /// nothing adds nothing, unless `--keep-empty` is set.
     fn each(&mut self, block: &Block, keep_empty: bool, input: Value) -> Result<Value, String> {
         let mut out = Vec::new();
-        for row in Self::rows("each", input)? {
+        for row in self.rows("each", input)? {
             self.charge(1)?;
             self.charge_copy(&row)?;
             self.scope.push((block.param.clone(), row.clone()));
@@ -292,9 +312,7 @@ impl Eval<'_> {
             .map(|(_, v)| v)
             .or_else(|| self.vars.get(name))
             .ok_or_else(|| format!("the variable `${}` is not defined", shown(name)))?;
-        let value = follow(value, path)?;
-        self.charge_copy(&value)?;
-        Ok(value)
+        follow(&mut self.steps, value, path)
     }
 
     fn column(&mut self, path: &[Member]) -> Result<Value, String> {
@@ -304,9 +322,7 @@ impl Eval<'_> {
             .and_then(|&at| self.scope.get(at))
             .map(|(_, row)| row)
             .ok_or("a bare word is a column only in the condition of `where`")?;
-        let value = follow(row, path)?;
-        self.charge_copy(&value)?;
-        Ok(value)
+        follow(&mut self.steps, row, path)
     }
 
     fn sub(&mut self, pipeline: &Pipeline, path: &[Member]) -> Result<Value, String> {
@@ -314,9 +330,7 @@ impl Eval<'_> {
         if path.is_empty() {
             return Ok(value);
         }
-        let value = follow(&value, path)?;
-        self.charge_copy(&value)?;
-        Ok(value)
+        follow(&mut self.steps, &value, path)
     }
 
     fn list(&mut self, items: &[Expr]) -> Result<Value, String> {
@@ -330,6 +344,7 @@ impl Eval<'_> {
     fn record(&mut self, fields: &[(String, Expr)]) -> Result<Value, String> {
         let mut values = Vec::with_capacity(fields.len());
         for (key, value) in fields {
+            self.charge(key.len() as u64 / 16)?;
             values.push((key.clone(), self.expr(value)?));
         }
         Ok(Value::Record(values))
@@ -371,18 +386,88 @@ impl Eval<'_> {
     }
 }
 
-/// Follow a column path: `.name` reads a field (or a column of a table or a
-/// list of records), and `.0` reads a row or an item. A loop, not recursion.
-fn follow(value: &Value, path: &[Member]) -> Result<Value, String> {
-    let mut owned: Option<Value> = None;
-    for member in path {
-        let current = owned.as_ref().unwrap_or(value);
-        owned = Some(step(current, member)?);
+/// Charge for `steps` of work.
+fn charge(total: &mut u64, steps: u64) -> Result<(), String> {
+    *total = total.saturating_add(steps);
+    if *total > MAX_STEPS {
+        return Err(format!(
+            "the line does too much work (the limit is {MAX_STEPS} steps)"
+        ));
     }
-    Ok(owned.unwrap_or_else(|| value.clone()))
+    Ok(())
 }
 
-fn step(value: &Value, member: &Member) -> Result<Value, String> {
+/// Charge for a copy (or the creation) of `value`: one step per part (a
+/// list item, a record field, a table cell), and one per 16 bytes of text,
+/// keys and column names included. It also fails when the value nests deeper
+/// than [`MAX_VALUE_DEPTH`]. The walk uses a stack, not recursion, and stops
+/// as soon as the budget runs out. Call it before the copy is made.
+fn charge_copy(total: &mut u64, value: &Value) -> Result<(), String> {
+    let text = |s: &str| 1 + s.len() as u64 / 16;
+    let too_deep =
+        || format!("the value is nested too deep (the limit is {MAX_VALUE_DEPTH} levels)");
+    let mut stack = vec![(value, 1usize)];
+    while let Some((v, level)) = stack.pop() {
+        if level > MAX_VALUE_DEPTH {
+            return Err(too_deep());
+        }
+        match v {
+            Value::String(s) => charge(total, text(s))?,
+            Value::List(items) => {
+                charge(total, 1)?;
+                stack.extend(items.iter().map(|v| (v, level + 1)));
+            }
+            Value::Record(fields) => {
+                charge(total, 1)?;
+                for (k, v) in fields {
+                    charge(total, text(k))?;
+                    stack.push((v, level + 1));
+                }
+            }
+            Value::Table { columns, rows } => {
+                charge(total, 1)?;
+                for c in columns {
+                    charge(total, text(c))?;
+                }
+                // A table is a list (one level) of records (one more).
+                stack.extend(rows.iter().flatten().map(|v| (v, level + 2)));
+            }
+            _ => charge(total, 1)?,
+        }
+    }
+    Ok(())
+}
+
+/// Follow a column path: `.name` reads a field (or a column of a table or a
+/// list of records), and `.0` reads a row or an item. A loop, not recursion.
+/// What it copies is charged before it is copied.
+fn follow(total: &mut u64, value: &Value, path: &[Member]) -> Result<Value, String> {
+    let mut current: Cow<Value> = Cow::Borrowed(value);
+    for member in path {
+        let next = match &current {
+            Cow::Borrowed(v) => step(total, v, member)?,
+            Cow::Owned(v) => match step(total, v, member)? {
+                Cow::Borrowed(inner) => {
+                    charge_copy(total, inner)?;
+                    Cow::Owned(inner.clone())
+                }
+                Cow::Owned(made) => Cow::Owned(made),
+            },
+        };
+        current = next;
+    }
+    match current {
+        Cow::Borrowed(v) => {
+            charge_copy(total, v)?;
+            Ok(v.clone())
+        }
+        Cow::Owned(v) => Ok(v),
+    }
+}
+
+/// One member of a column path. A value that already exists is borrowed.
+/// A value that is made (a table row, a column) is charged as it is made.
+fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a, Value>, String> {
     let no_column = |name: &str| format!("there is no column `{}`", shown(name));
     let out_of_range = |i: usize, len: usize| {
         format!(
@@ -394,31 +479,44 @@ fn step(value: &Value, member: &Member) -> Result<Value, String> {
         (Value::Record(fields), Member::Name(name)) => fields
             .iter()
             .find(|(k, _)| k == name)
-            .map(|(_, v)| v.clone())
+            .map(|(_, v)| Cow::Borrowed(v))
             .ok_or_else(|| no_column(name)),
         (Value::List(items), Member::Index(i)) => items
             .get(*i)
-            .cloned()
+            .map(Cow::Borrowed)
             .ok_or_else(|| out_of_range(*i, items.len())),
-        (Value::Table { columns, rows }, Member::Index(i)) => rows
-            .get(*i)
-            .map(|row| Value::Record(columns.iter().cloned().zip(row.iter().cloned()).collect()))
-            .ok_or_else(|| out_of_range(*i, rows.len())),
+        (Value::Table { columns, rows }, Member::Index(i)) => {
+            let row = rows.get(*i).ok_or_else(|| out_of_range(*i, rows.len()))?;
+            for c in columns {
+                charge(total, 1 + c.len() as u64 / 16)?;
+            }
+            for cell in row {
+                charge_copy(total, cell)?;
+            }
+            Ok(Cow::Owned(Value::Record(
+                columns.iter().cloned().zip(row.iter().cloned()).collect(),
+            )))
+        }
         (Value::Table { columns, rows }, Member::Name(name)) => {
             let at = columns
                 .iter()
                 .position(|c| c == name)
                 .ok_or_else(|| no_column(name))?;
-            Ok(Value::list(
+            for row in rows {
+                charge_copy(total, &row[at])?;
+            }
+            Ok(Cow::Owned(Value::list(
                 rows.iter().map(|row| row[at].clone()).collect(),
-            ))
+            )))
         }
         (Value::List(items), Member::Name(name)) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
-                out.push(step(item, member).map_err(|_| no_column(name))?);
+                let found = step(total, item, member).map_err(|_| no_column(name))?;
+                charge_copy(total, &found)?;
+                out.push(found.into_owned());
             }
-            Ok(Value::list(out))
+            Ok(Cow::Owned(Value::list(out)))
         }
         (other, member) => Err(format!(
             "cannot read `.{}` of {}",
@@ -438,6 +536,38 @@ fn as_f64(value: &Value) -> Option<f64> {
         Value::Int(n) => Some(*n as f64),
         Value::Float(f) => Some(*f),
         _ => None,
+    }
+}
+
+/// Compare an int with a float exactly, with no rounding of the int. `None`
+/// if the float is NaN. A float outside the i64 range is past every int.
+fn compare_int_float(n: i64, f: f64) -> Option<Ordering> {
+    // 2^63 is exact as an f64.
+    const LIMIT: f64 = 9_223_372_036_854_775_808.0;
+    if f.is_nan() {
+        return None;
+    }
+    if f >= LIMIT {
+        return Some(Ordering::Less);
+    }
+    if f < -LIMIT {
+        return Some(Ordering::Greater);
+    }
+    // In range, so the cast is exact for the whole part.
+    let whole = f.trunc();
+    match n.cmp(&(whole as i64)) {
+        Ordering::Equal => {
+            // Same whole part: the fraction decides.
+            let fraction = f - whole;
+            Some(if fraction > 0.0 {
+                Ordering::Less
+            } else if fraction < 0.0 {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            })
+        }
+        other => Some(other),
     }
 }
 
@@ -461,8 +591,11 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
     };
     match op {
         Op::Eq | Op::Ne => {
-            let same = match (as_f64(left), as_f64(right)) {
-                (Some(a), Some(b)) => a == b,
+            let same = match (left, right) {
+                (Int(a), Int(b)) => a == b,
+                (Int(n), Float(f)) | (Float(f), Int(n)) => {
+                    compare_int_float(*n, *f) == Some(Ordering::Equal)
+                }
                 _ => left == right,
             };
             Ok(Value::Bool(same == (op == Op::Eq)))
@@ -473,6 +606,8 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
                 (Value::String(a), Value::String(b)) => a.partial_cmp(b),
                 (Value::Datetime(a), Value::Datetime(b)) => a.unix_ms.partial_cmp(&b.unix_ms),
                 (Int(a), Int(b)) => a.partial_cmp(b),
+                (Int(n), Float(f)) => compare_int_float(*n, *f),
+                (Float(f), Int(n)) => compare_int_float(*n, *f).map(Ordering::reverse),
                 _ => match (as_f64(left), as_f64(right)) {
                     (Some(a), Some(b)) => a.partial_cmp(&b),
                     _ => return Err(mismatch()),
@@ -528,13 +663,12 @@ fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, String> {
                 return Err("division by zero".to_owned());
             }
             match (left, right) {
-                (Int(a), Int(b)) => {
-                    if a % b == 0 {
-                        a.checked_div(*b).map(Int).ok_or_else(overflow)
-                    } else {
-                        Ok(Float(*a as f64 / *b as f64))
-                    }
-                }
+                (Int(a), Int(b)) => match a.checked_rem(*b) {
+                    Some(0) => a.checked_div(*b).map(Int).ok_or_else(overflow),
+                    Some(_) => Ok(Float(*a as f64 / *b as f64)),
+                    // `i64::MIN / -1`
+                    None => Err(overflow()),
+                },
                 (Filesize(a), Filesize(b)) | (Duration(a), Duration(b)) => {
                     Ok(Float(*a as f64 / *b as f64))
                 }

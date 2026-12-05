@@ -63,7 +63,10 @@ Details of the grammar as built (F2-02):
   else a float. Mixed ints and floats give a float. `+` joins two strings.
   Filesizes and durations add to their own kind and scale by a number.
   Division by zero and an int overflow are errors.
-- `==` and `!=` compare any two values (ints and floats by number). `<`,
+- `==` and `!=` compare any two values. Two ints compare as ints, exactly. An
+  int and a float are equal only if they are the same number (no rounding:
+  `9007199254740993 == 9007199254740992.0` is false), and they order the same
+  way. `<`,
   `<=`, `>`, `>=` compare numbers, strings, filesizes, durations or
   datetimes of one kind. Comparisons do not chain: `a < b < c` is an error.
   `not` binds looser than comparisons: `not a == b` is `not (a == b)`.
@@ -93,15 +96,25 @@ variable, and the session keeps working.
 | Limit | Value | Counts |
 |---|---|---|
 | Input size | 64 KiB (65,536 bytes) | The bytes of the line, before it is parsed |
-| Nesting depth | 128 levels | Each `( … )`, `[ … ]`, `{ … }`, block, `not` and binary operator |
-| Work | 1,000,000 steps | Each expression, each row of `where` and `each`, and each part of a copied value (one per item or field, one per 16 bytes of text) |
-| Value depth | 128 levels | How deep the value of a line, or of a `let`, nests |
+| Nesting depth | 128 levels | The height of the syntax tree: each `( … )`, `[ … ]`, `{ … }`, block, `not` and binary operator is a level, however it is written (so `1 + 1 + …` over 128 operators is too deep, brackets or not) |
+| Work | 1,000,000 steps | Each expression, each row of `where` and `each`, and each part of a value that is copied or made (one per item, field or cell, and one per 16 bytes of text, keys and column names included) |
+| Value depth | 128 levels | How deep any value nests. It is checked after each step of a pipeline |
+| Output | 1 MiB | The text one line prints |
 | Wait | 1 day | The total `sleep` of one line |
 
-The parser and the evaluator recurse only along the syntax tree, so the depth
-limit bounds both. The work limit bounds the time and memory of a line, so a
-line cannot run for long: `each` over a huge list fails at the limit instead.
-It also stops a variable from doubling in size line after line. drsh has no
+The parser recurses only for brackets and blocks, and the evaluator recurses
+only along the syntax tree, so the two depth limits bound both. Every walk
+over a value that can be deep (the work charge, the depth check) uses a stack,
+not recursion. Every integer operation is checked: an overflow is the error
+`the result is too big`, never a panic. If a bug still panics, the shell
+catches it: the line fails with one line of error and the session keeps its
+variables.
+
+The work limit bounds the time and memory of a line: data is charged before
+it is copied, by its size, so a line cannot run for long or allocate much:
+`each` over a huge list fails at the limit instead. It also slows a variable
+that grows line after line to at most 16 MB of text or 1,000,000 parts a
+line. The output limit bounds what rendering can make. drsh has no
 wall-clock time budget, because the work limit already bounds a line.
 
 ## Builtins

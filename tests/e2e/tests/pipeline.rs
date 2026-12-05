@@ -4,7 +4,7 @@
 //! and `each` blocks. Hostile lines fail with one clean line, and the
 //! session (and every other session) keeps working.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dream_e2e::{Dream, Error, Terminal};
 
@@ -533,5 +533,223 @@ fn values_nested_too_deep_through_variables_fail_cleanly() -> Result<(), Error> 
     )?;
     // The old value is kept.
     run(&mut term, &format!("$a{}", ".0".repeat(100)), "1")?;
+    still_answers(&dream, &mut term)
+}
+
+// --- Hostile lines, round 2: trees, overflow, memory, exact comparisons ---
+
+const OVERFLOW: &str = "the result is too big";
+const TOO_MUCH: &str = "the line does too much work (the limit is 1000000 steps)";
+const VALUE_TOO_DEEP: &str = "the value is nested too deep (the limit is 128 levels)";
+
+/// A line that fails with any one-line error. The session and another
+/// session still answer.
+fn errors(dream: &Dream, term: &mut Terminal, line: &str) -> Result<(), Error> {
+    term.send(&format!("{line}\r"))?;
+    term.expect("\x1b[1;31mError:\x1b[0m", WAIT)?;
+    still_answers(dream, term)
+}
+
+/// `(` + s + ` + 1` x k + `)`, p times, around `1`: a chain with no deep
+/// brackets, but a deep tree.
+fn left_chains(p: usize, k: usize) -> String {
+    let mut s = "1".to_owned();
+    for _ in 0..p {
+        s = format!("({s}{})", " + 1".repeat(k));
+    }
+    s
+}
+
+#[test]
+fn operator_chains_cannot_build_a_deep_tree() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    quiet(&mut term, "let keep = 42")?;
+    // The reviewer's shape: 32 levels of brackets, 96 operators each.
+    for (p, k) in [(32, 96), (4, 120), (60, 60), (100, 20), (2, 126)] {
+        let line = left_chains(p, k);
+        assert!(line.len() < 64 * 1024);
+        fails(&mut term, &line, TOO_DEEP)?;
+        run(&mut term, "$keep", "42")?;
+    }
+    // The worst case that fits in the size limit.
+    let worst = left_chains(250, 60);
+    assert!(worst.len() <= 64 * 1024);
+    fails(&mut term, &worst, TOO_DEEP)?;
+    // A chain of 64 operators, bracketed in 60 levels, is still fine for
+    // the parser's limits only if the whole tree is under the limit.
+    run(&mut term, &left_chains(1, 100), "101")?;
+    // Chains of `not`, with and without brackets, in other nestings.
+    fails(
+        &mut term,
+        &format!("{}true", "not ".repeat(16_000)),
+        TOO_DEEP,
+    )?;
+    fails(
+        &mut term,
+        &format!(
+            "{}true{}",
+            "(not ".repeat(60),
+            ")".repeat(60) + &" and true".repeat(60)
+        ),
+        TOO_DEEP,
+    )?;
+    // Mixed nesting: a record, a list, a bracket and a block, over and over.
+    let unit_open = "{a: [([1] | each { |it| ";
+    let unit_close = "}) ]}";
+    for n in [33, 1_000] {
+        let line = format!("{}1{}", unit_open.repeat(n), unit_close.repeat(n));
+        assert!(line.len() < 64 * 1024);
+        errors(&dream, &mut term, &line)?;
+    }
+    run(&mut term, "$keep", "42")?;
+    still_answers(&dream, &mut term)
+}
+
+#[test]
+fn deep_values_built_across_lines_fail_cleanly() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    quiet(&mut term, "let a = 1")?;
+    // Wrap the variable one level deeper on each line, up to the limit.
+    for _ in 0..127 {
+        quiet(&mut term, "let a = [$a]")?;
+    }
+    fails(&mut term, "let a = [$a]", VALUE_TOO_DEEP)?;
+    fails(&mut term, "[$a]", VALUE_TOO_DEEP)?;
+    fails(&mut term, "{x: $a}", VALUE_TOO_DEEP)?;
+    // The variable is kept, and it still reads.
+    run(&mut term, &format!("$a{}", ".0".repeat(127)), "1")?;
+    // Deep values built by a pipeline of many steps in one line.
+    let steps = " | each { |x| [$x] }".repeat(1_500);
+    fails(&mut term, &format!("[1]{steps}"), VALUE_TOO_DEEP)?;
+    fails(&mut term, &format!("let b = ([1]{steps})"), VALUE_TOO_DEEP)?;
+    fails(&mut term, "$b", "the variable `$b` is not defined")?;
+    still_answers(&dream, &mut term)
+}
+
+#[test]
+fn integer_overflow_is_an_error_and_keeps_the_variables() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    quiet(&mut term, "let keep = 42")?;
+    let min = "-9223372036854775808";
+    let max = "9223372036854775807";
+    for line in [
+        format!("{min} / -1"),
+        format!("{min} * -1"),
+        format!("{min} - 1"),
+        format!("{max} + 1"),
+        format!("{max} * 2"),
+        format!("{max}b + 1b"),
+        format!("{max}b * 2"),
+        format!("{max}b * 2.0"),
+        format!("{min}b / -1"),
+        format!("{min}b - 1b"),
+        format!("{max}ns + 1ns"),
+        format!("{min}ns * -1"),
+        format!("{min}ns / -1"),
+        format!("{min}ns - 1ns"),
+        "1eb * 10".to_owned(),
+    ] {
+        fails(&mut term, &line, OVERFLOW)?;
+        run(&mut term, "$keep", "42")?;
+    }
+    // Exact results at the edge still work.
+    run(&mut term, &format!("{min} / 1"), min)?;
+    run(&mut term, &format!("{max} - 1 + 1"), max)?;
+    // `%` is not an operator, so it is an error, never a crash.
+    errors(&dream, &mut term, &format!("{min} % -1"))?;
+    run(&mut term, "$keep", "42")?;
+    // A failed `let` of an overflow keeps the old value.
+    fails(&mut term, &format!("let keep = ({min} / -1)"), OVERFLOW)?;
+    run(&mut term, "$keep", "42")?;
+    still_answers(&dream, &mut term)
+}
+
+#[test]
+fn comparisons_of_ints_are_exact() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "9007199254740993 == 9007199254740992", "false")?;
+    run(&mut term, "9007199254740993 != 9007199254740992", "true")?;
+    run(&mut term, "9007199254740993 > 9007199254740992", "true")?;
+    run(&mut term, "9007199254740992 <= 9007199254740993", "true")?;
+    run(&mut term, "9007199254740993 == 9007199254740993", "true")?;
+    // An int and a float are equal only when they are the same number.
+    run(&mut term, "9007199254740993 == 9007199254740992.0", "false")?;
+    run(&mut term, "9007199254740993 > 9007199254740992.0", "true")?;
+    run(&mut term, "9007199254740992 == 9007199254740992.0", "true")?;
+    run(&mut term, "1 == 1.0", "true")?;
+    run(&mut term, "1 == 1.5", "false")?;
+    run(&mut term, "2 > 1.5", "true")?;
+    run(&mut term, "1.5 > 2", "false")?;
+    run(&mut term, "-1 < -0.5", "true")?;
+    run(
+        &mut term,
+        "9223372036854775807 < 9223372036854775808.0",
+        "true",
+    )?;
+    run(
+        &mut term,
+        "9223372036854775807 == 9223372036854775808.0",
+        "false",
+    )?;
+    run(
+        &mut term,
+        "[9007199254740992, 9007199254740993] | where $it == 9007199254740993",
+        "[9007199254740993]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn memory_is_bounded_by_the_work_limit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let started = Instant::now();
+    // A 60,000-character key: copying the record costs by the key's size.
+    let key = "k".repeat(60_000);
+    term.send(&format!("let r = {{\"{key}\": 1}}\r"))?;
+    run(&mut term, "echo synced", "synced")?;
+    let copies = vec!["$r"; 1_000].join(" ");
+    fails(&mut term, &format!("let a = [{copies} 1]"), TOO_MUCH)?;
+    fails(&mut term, "$a", "the variable `$a` is not defined")?;
+    // The same shape with a shorter key builds a big list, and a line of
+    // about 2.4 KB that would copy it 400 times (about 24 GB) is refused.
+    let key = "k".repeat(4_000);
+    term.send(&format!("let r = {{\"{key}\": 1}}\r"))?;
+    run(&mut term, "echo synced", "synced")?;
+    term.send(&format!("let a = [{copies} 1]\r"))?;
+    run(&mut term, "echo synced", "synced")?;
+    let copies = vec!["$a"; 400].join(" ");
+    let line = format!("let b = [{copies}]");
+    assert!(line.len() < 3_000);
+    fails(&mut term, &line, TOO_MUCH)?;
+    // A table's column names count as well, each time a row is read.
+    fails(
+        &mut term,
+        "let c = ($a | each { |x| [$x $x $x $x $x $x $x $x $x $x] })",
+        TOO_MUCH,
+    )?;
+    assert!(started.elapsed() < Duration::from_secs(15));
+    still_answers(&dream, &mut term)
+}
+
+#[test]
+fn output_is_capped_per_line() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let big = "x".repeat(60_000);
+    term.send(&format!("let s = \"{big}\"\r"))?;
+    run(&mut term, "echo synced", "synced")?;
+    for _ in 0..5 {
+        quiet(&mut term, "let s = ($s + $s)")?;
+    }
+    let too_big = "the output is too big (the limit is 1048576 bytes)";
+    fails(&mut term, "$s", too_big)?;
+    fails(&mut term, "echo $s", too_big)?;
+    fails(&mut term, "[$s]", too_big)?;
+    fails(&mut term, "echo $s $s", too_big)?;
     still_answers(&dream, &mut term)
 }

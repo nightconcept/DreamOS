@@ -1,10 +1,13 @@
 //! The parser: tokens to a syntax tree, by recursive descent.
 //!
-//! Every construct that nests (`( … )`, `[ … ]`, `{ … }`, a block, `not`, and
-//! each binary operator in a chain) goes through [`Parser::enter`], which
-//! counts the depth and fails past [`MAX_DEPTH`]. So the parser's recursion,
-//! the evaluator's recursion and the depth of the tree are all bounded, for
-//! any input. The grammar is in "The pipeline language" in `docs/repo/drsh.md`.
+//! Two things are bounded, for any input. The parser's own recursion is
+//! bounded because every bracket construct (`( … )`, `[ … ]`, `{ … }`, a
+//! block) goes through [`Parser::enter`], which counts the nesting and fails
+//! past [`MAX_DEPTH`]. The depth of the finished tree is bounded because
+//! every node knows its height (the longest path down to a leaf, a leaf being
+//! 0), and [`lift`] fails any node that is higher than [`MAX_DEPTH`]. An
+//! operator chain like `1 + 1 + 1 + …` is a deep tree even though it has no
+//! brackets, so the height is what the evaluator's recursion depends on. The grammar is in "The pipeline language" in `docs/repo/drsh.md`.
 
 use crate::eval::shown;
 use crate::lexer::{Member, Tok};
@@ -145,10 +148,10 @@ pub fn parse(toks: Vec<Tok>) -> Result<Line, String> {
         }
         Line::Let {
             name,
-            pipeline: p.pipeline()?,
+            pipeline: p.pipeline()?.0,
         }
     } else {
-        Line::Run(p.pipeline()?)
+        Line::Run(p.pipeline()?.0)
     };
     match p.peek() {
         None => Ok(line),
@@ -233,8 +236,10 @@ impl Parser {
         self.at_pipeline_end() || matches!(self.peek(), Some(Tok::Pipe))
     }
 
-    fn pipeline(&mut self) -> Result<Pipeline, String> {
+    /// A pipeline and its height.
+    fn pipeline(&mut self) -> Result<(Pipeline, usize), String> {
         let mut elements = Vec::new();
+        let mut height = 0;
         loop {
             if self.at_element_end() {
                 return Err(match self.peek() {
@@ -245,7 +250,9 @@ impl Parser {
                     _ => "expected a command or a value".to_owned(),
                 });
             }
-            elements.push(self.element()?);
+            let (element, h) = self.element()?;
+            height = height.max(h);
+            elements.push(element);
             if !matches!(self.peek(), Some(Tok::Pipe)) {
                 break;
             }
@@ -255,40 +262,47 @@ impl Parser {
             let tok = self.peek().map(describe).unwrap_or_default();
             return Err(format!("unexpected {tok}"));
         }
-        Ok(Pipeline(elements))
+        Ok((Pipeline(elements), height))
     }
 
-    fn element(&mut self) -> Result<Element, String> {
+    fn element(&mut self) -> Result<(Element, usize), String> {
         if let Some(word) = self.peek_word()
             && literal(word)?.is_none()
             && word != "not"
         {
             let name = word.to_owned();
             self.pos += 1;
-            return Ok(Element::Call(self.call(&name)?));
+            let (call, h) = self.call(&name)?;
+            return Ok((Element::Call(call), h));
         }
-        let expr = self.expr(Mode::Normal)?;
+        let (expr, height) = self.expr(Mode::Normal)?;
         if !self.at_element_end() {
             let tok = self.peek().map(describe).unwrap_or_default();
             return Err(format!("unexpected {tok} after a value"));
         }
-        Ok(Element::Expr(expr))
+        Ok((Element::Expr(expr), height))
     }
 
-    fn call(&mut self, name: &str) -> Result<Call, String> {
+    fn call(&mut self, name: &str) -> Result<(Call, usize), String> {
         match name {
-            "echo" => Ok(Call::Echo(self.args(name, &[])?.0)),
-            "sleep" => Ok(Call::Sleep(self.args(name, &[])?.0)),
+            "echo" => {
+                let (args, _, h) = self.args(name, &[])?;
+                Ok((Call::Echo(args), lift(h)?))
+            }
+            "sleep" => {
+                let (args, _, h) = self.args(name, &[])?;
+                Ok((Call::Sleep(args), lift(h)?))
+            }
             "where" => {
                 if self.at_element_end() {
                     return Err("`where` needs a condition, like `where size > 1kb`".to_owned());
                 }
-                let cond = self.expr(Mode::Row)?;
+                let (cond, h) = self.expr(Mode::Row)?;
                 if !self.at_element_end() {
                     let tok = self.peek().map(describe).unwrap_or_default();
                     return Err(format!("unexpected {tok} in the condition of `where`"));
                 }
-                Ok(Call::Where(cond))
+                Ok((Call::Where(cond), lift(h)?))
             }
             "each" => self.each(),
             other => Err(format!("unknown command `{}`", shown(other))),
@@ -296,21 +310,24 @@ impl Parser {
     }
 
     /// `each [--keep-empty] { |it| … }`, after `each`.
-    fn each(&mut self) -> Result<Call, String> {
+    fn each(&mut self) -> Result<(Call, usize), String> {
         let mut keep_empty = false;
         let mut block = None;
+        let mut height = 0;
         while !self.at_element_end() {
             if let Some(flag) = self.flag("each", &["keep-empty"])? {
                 keep_empty |= flag == "keep-empty";
             } else if matches!(self.peek(), Some(Tok::LBrace)) && block.is_none() {
-                block = Some(self.block()?);
+                let (b, h) = self.block()?;
+                height = h;
+                block = Some(b);
             } else {
                 let tok = self.peek().map(describe).unwrap_or_default();
                 return Err(format!("`each` takes one block, not {tok}"));
             }
         }
         match block {
-            Some(block) => Ok(Call::Each { block, keep_empty }),
+            Some(block) => Ok((Call::Each { block, keep_empty }, lift(height)?)),
             None => Err("`each` needs a block, like `each { |it| $it }`".to_owned()),
         }
     }
@@ -333,19 +350,29 @@ impl Parser {
     }
 
     /// Positional arguments and flags, up to the end of the element.
-    fn args(&mut self, cmd: &str, flags: &[&str]) -> Result<(Vec<Expr>, Vec<String>), String> {
+    fn args(
+        &mut self,
+        cmd: &str,
+        flags: &[&str],
+    ) -> Result<(Vec<Expr>, Vec<String>, usize), String> {
         let mut args = Vec::new();
+        let mut height = 0;
         let mut set = Vec::new();
         while !self.at_element_end() {
             match self.flag(cmd, flags)? {
                 Some(flag) => set.push(flag),
-                None => args.push(self.term(Mode::Normal)?),
+                None => {
+                    let (arg, h) = self.term(Mode::Normal)?;
+                    height = height.max(h);
+                    args.push(arg);
+                }
             }
         }
-        Ok((args, set))
+        Ok((args, set, height))
     }
 
-    fn block(&mut self) -> Result<Block, String> {
+    /// A block and the height of its body.
+    fn block(&mut self) -> Result<(Block, usize), String> {
         // The caller saw `{`.
         self.pos += 1;
         self.enter()?;
@@ -353,22 +380,23 @@ impl Parser {
             (Some(Tok::Pipe), Some(Tok::Word(w)), Some(Tok::Pipe)) if is_identifier(&w) => w,
             _ => return Err("a block starts with a parameter, like `{ |it| $it }`".to_owned()),
         };
-        let body = self.pipeline()?;
+        let (body, height) = self.pipeline()?;
         match self.next() {
             Some(Tok::RBrace) => {}
             _ => return Err("a block has no closing `}`".to_owned()),
         }
         self.leave(1);
-        Ok(Block { param, body })
+        Ok((Block { param, body }, height))
     }
 
     /// An expression with operators: `or` binds loosest, then `and`, `not`,
     /// comparisons, `+ -`, and `* /`. It is read with explicit stacks
     /// (shunting yard), so only the values in it recurse. Each operator is
-    /// one level of depth, because it is one level of the tree.
-    fn expr(&mut self, mode: Mode) -> Result<Expr, String> {
+    /// one level of depth, because it is one level of the tree. Every value
+    /// on the stack carries its height, so a left-nested chain is counted.
+    fn expr(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
         let start_depth = self.depth;
-        let mut values: Vec<Expr> = Vec::new();
+        let mut values: Vec<(Expr, usize)> = Vec::new();
         // `None` is a prefix `not`.
         let mut ops: Vec<Option<Op>> = Vec::new();
         loop {
@@ -392,14 +420,14 @@ impl Parser {
                     );
                 }
                 ops.pop();
-                reduce(top, &mut values);
+                reduce(top, &mut values)?;
             }
             self.pos += 1;
             self.enter()?;
             ops.push(Some(op));
         }
         while let Some(top) = ops.pop() {
-            reduce(top, &mut values);
+            reduce(top, &mut values)?;
         }
         self.depth = start_depth;
         // Each operator took its operands and left one value.
@@ -408,12 +436,12 @@ impl Parser {
 
     /// One value with no operators around it. Each kind of value has its own
     /// function, so the frame that recurses stays small.
-    fn term(&mut self, mode: Mode) -> Result<Expr, String> {
+    fn term(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
         match self.next() {
             None => Err("expected a value at the end of the line".to_owned()),
-            Some(Tok::Str(s)) => Ok(Expr::Lit(Value::String(s))),
-            Some(Tok::Var { name, path }) => Ok(Expr::Var { name, path }),
-            Some(Tok::Word(w)) => word(w, mode),
+            Some(Tok::Str(s)) => Ok((Expr::Lit(Value::String(s)), 0)),
+            Some(Tok::Var { name, path }) => Ok((Expr::Var { name, path }, 0)),
+            Some(Tok::Word(w)) => word(w, mode).map(|e| (e, 0)),
             Some(Tok::LParen) => self.sub(),
             Some(Tok::LBracket) => self.list(mode),
             Some(Tok::LBrace) => self.record(mode),
@@ -422,9 +450,10 @@ impl Parser {
     }
 
     /// `( … )`, after the `(`.
-    fn sub(&mut self) -> Result<Expr, String> {
+    fn sub(&mut self) -> Result<(Expr, usize), String> {
         self.enter()?;
-        let pipeline = Box::new(self.pipeline()?);
+        let (pipeline, height) = self.pipeline()?;
+        let pipeline = Box::new(pipeline);
         if self.next() != Some(Tok::RParen) {
             return Err("a `(` has no closing `)`".to_owned());
         }
@@ -437,30 +466,36 @@ impl Parser {
             _ => Vec::new(),
         };
         self.leave(1);
-        Ok(Expr::Sub { pipeline, path })
+        Ok((Expr::Sub { pipeline, path }, lift(height)?))
     }
 
     /// `[a, b]`, after the `[`.
-    fn list(&mut self, mode: Mode) -> Result<Expr, String> {
+    fn list(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
         self.enter()?;
         let mut items = Vec::new();
+        let mut height = 0;
         loop {
             match self.peek() {
                 Some(Tok::RBracket) => break,
                 None => return Err("a `[` has no closing `]`".to_owned()),
                 Some(Tok::Comma) if !items.is_empty() => self.pos += 1,
-                _ => items.push(self.term(mode)?),
+                _ => {
+                    let (item, h) = self.term(mode)?;
+                    height = height.max(h);
+                    items.push(item);
+                }
             }
         }
         self.pos += 1;
         self.leave(1);
-        Ok(Expr::List(items))
+        Ok((Expr::List(items), lift(height)?))
     }
 
     /// `{key: value}`, after the `{`.
-    fn record(&mut self, mode: Mode) -> Result<Expr, String> {
+    fn record(&mut self, mode: Mode) -> Result<(Expr, usize), String> {
         self.enter()?;
         let mut fields: Vec<(String, Expr)> = Vec::new();
+        let mut height = 0;
         loop {
             let key = match self.next() {
                 Some(Tok::RBrace) => break,
@@ -478,11 +513,12 @@ impl Parser {
             if fields.iter().any(|(k, _)| *k == key) {
                 return Err(format!("the record has the key `{}` twice", shown(&key)));
             }
-            let value = self.term(mode)?;
+            let (value, h) = self.term(mode)?;
+            height = height.max(h);
             fields.push((key, value));
         }
         self.leave(1);
-        Ok(Expr::Record(fields))
+        Ok((Expr::Record(fields), lift(height)?))
     }
 }
 
@@ -520,20 +556,35 @@ fn precedence(op: Option<Op>) -> u8 {
     }
 }
 
+/// A node whose children are `children` high is one higher. Past
+/// [`MAX_DEPTH`] the line is too deep: this is what bounds the tree.
+fn lift(children: usize) -> Result<usize, String> {
+    if children >= MAX_DEPTH {
+        return Err(format!(
+            "the line is nested too deep (the limit is {MAX_DEPTH} levels)"
+        ));
+    }
+    Ok(children + 1)
+}
+
 /// Apply the operator on top of the stack to the values on top of theirs.
-fn reduce(op: Option<Op>, values: &mut Vec<Expr>) {
+fn reduce(op: Option<Op>, values: &mut Vec<(Expr, usize)>) -> Result<(), String> {
     let right = values.pop();
     let node = match (op, right) {
-        (None, Some(inner)) => Expr::Not(Box::new(inner)),
-        (Some(op), Some(right)) => match values.pop() {
-            Some(left) => Expr::Binary(op, Box::new(left), Box::new(right)),
+        (None, Some((inner, h))) => (Expr::Not(Box::new(inner)), lift(h)?),
+        (Some(op), Some((right, rh))) => match values.pop() {
+            Some((left, lh)) => (
+                Expr::Binary(op, Box::new(left), Box::new(right)),
+                lift(lh.max(rh))?,
+            ),
             // An infix operator always follows a value, so there is a left.
-            None => right,
+            None => (right, rh),
         },
         // Every operator is pushed after a value or before one.
-        (_, None) => return,
+        (_, None) => return Ok(()),
     };
     values.push(node);
+    Ok(())
 }
 
 /// A row condition's bare identifier, with an optional path: `size`,
@@ -622,8 +673,10 @@ pub fn literal(word: &str) -> Result<Option<Value>, String> {
         }
         return number
             .parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
             .map(|f| Some(Value::Float(f)))
-            .map_err(|_| too_big());
+            .ok_or_else(too_big);
     }
     let lower = unit.to_lowercase();
     let (scale, make): (i64, fn(i64) -> Value) =
