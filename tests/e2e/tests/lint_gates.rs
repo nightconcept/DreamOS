@@ -326,7 +326,8 @@ fn workspace_copy(at: &Path) {
         "crates/drsh-quickjs/Cargo.toml",
         "tests/e2e/Cargo.toml",
     ] {
-        write(at, rel, &fs::read_to_string(repo.join(rel)).unwrap());
+        let text = fs::read_to_string(repo.join(rel)).unwrap();
+        write(at, rel, &text.replace("\r\n", "\n"));
     }
     write(at, "crates/dream/src/main.rs", "fn main() {}\n");
     write(at, "crates/drsh/src/lib.rs", "");
