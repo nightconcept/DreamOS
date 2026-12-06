@@ -267,3 +267,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 14:19 | F4-02 | fixer | sonnet | item/F4-02 | started r3
 - 2026-12-06 14:33 | F4-02 | reviewer | opus | item/F4-02 | started r4; CI already success on a323aba: https://github.com/nightconcept/DreamOS/actions/runs/47709827402
 - 2026-12-06 14:38 | F4-02 | merge | - | item/F4-02 | PASS r4, merged 179c748; 11 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-02-20261206-143525.log
+- 2026-12-06 14:38 | F4-03 | implementer | opus | item/F4-03 | started
+- 2026-12-06 14:50 | F5-01 | implementer | opus | item/F5-01 | started

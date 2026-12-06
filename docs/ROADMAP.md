@@ -415,13 +415,15 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
     - `dream run` in both modes, and when no instance is running
 
 ### F4-03 · Chat box: a window onto an external Claude Code session
-- status: todo
+- status: implementing
 - deps: F4-02
 - model: opus
 - done when:
   - A host bridge, `dream chat` (or a `just` recipe), runs one Claude Code session on the host. It streams that session's view, input and output into Dream's chat box through Dream's port, as decision 0008 describes. The bridge gains no authority over Dream: Claude Code acts on Dream only through MCP and RPC, with the agent token.
   - The page has a chat box that is always available. It does not break look A: it is collapsed by default, and a key opens it. It renders the Claude Code session faithfully enough to work in, and sends typed input back.
   - Speech to text and text to speech are not in scope. The box is built so that voice input and output can be added later.
+  - When the box is collapsed, a small corner button (bottom right, theme colors, no window chrome) opens it, so it is findable and works on a phone. (Added with Danny, 2026-12-06.)
+  - The chat session acts only on Dream: Claude Code gets Dream's MCP tools and no host tools. (Decided with Danny, 2026-12-06; a repo mode comes with F9-07.)
   - e2e tests use a scripted stand-in for Claude Code. A message asks for a change, the stand-in calls `dream_run` over MCP, and both the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
 
 ### F4-04 · Fix: the web terminal's WebSocket refuses other origins
@@ -440,7 +442,7 @@ A tool is a TypeScript app in `/apps`. drsh runs it with the app runtime from
 F2-06, so tools need no separate runtime.
 
 ### F5-01 · Tools in /apps
-- status: todo
+- status: implementing
 - deps: F4-02
 - model: opus
 - done when:
@@ -547,6 +549,17 @@ the port (decision 0008).
   - Browser tabs and the chat box reconnect on their own, and the pause is under 2 s on the reference machine.
   - A small launcher falls back to the previous binary if the new one fails its health check, and reports why.
   - e2e tests cover an upgrade with live sessions (state, variables, files and history kept), a broken new binary that rolls back to the old one, and an upgrade refused without a receipt.
+
+### F9-07 · Chat repo mode: a chat session that can build Dream
+- status: todo
+- deps: F4-03, F9-04
+- model: opus
+- review: panel
+- done when:
+  - `dream chat --repo <path>` starts the chat box's Claude Code session with repo and toolchain tools scoped to that checkout (edit, and the `just`/`mise` commands the self-hosting path needs), so the session you watch in the box can change the kernel, build it, run its tests and stage it through the port (decision 0007). Only the person at the host can start it; nothing in the page or the port can switch a session into repo mode.
+  - The box shows a clear, always-visible marker while a session is in repo mode, and which checkout it holds.
+  - The threat model records repo mode: what it grants, who can start it, and why the page cannot escalate into it. e2e tests prove a Dream-only session still has no host tools, and a page cannot start or upgrade a session.
+  - (Decided with Danny, 2026-12-06: the chat box is Dream-only until this item.)
 
 ### F9-05 · Self-hosting demo, end to end
 - status: todo
