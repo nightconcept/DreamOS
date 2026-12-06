@@ -382,7 +382,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
-- status: todo
+- status: reviewing
 - deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06, F3-08, F3-09
 - review: panel
 - model: opus
@@ -398,7 +398,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
 
 ### F4-02 · MCP on the instance port, `dream run`, and the dream-instance skill
 - status: todo
-- deps: F4-01
+- deps: F4-01, F4-04
 - model: opus
 - done when:
   - Each running Dream instance serves MCP on its own port at `/mcp`, using the MCP Streamable HTTP transport. It needs the same bearer token as `/rpc`. Its tools are `dream_run`, `dream_read`, `dream_write`, `dream_list` and `dream_info`, each with a one-line description and a JSON schema. They call the same operations as the RPC.
@@ -423,6 +423,16 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
   - The page has a chat box that is always available. It does not break look A: it is collapsed by default, and a key opens it. It renders the Claude Code session faithfully enough to work in, and sends typed input back.
   - Speech to text and text to speech are not in scope. The box is built so that voice input and output can be added later.
   - e2e tests use a scripted stand-in for Claude Code. A message asks for a change, the stand-in calls `dream_run` over MCP, and both the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
+
+### F4-04 · Fix: the web terminal's WebSocket refuses other origins
+- status: todo
+- deps: F4-01
+- model: opus
+- review: panel
+- done when:
+  - `/ws/terminal` refuses a WebSocket handshake whose `Origin` is not Dream's own page (and a non-local `Host`), with the same rules and the same guard code as `/rpc`. A page on another site cannot open a terminal session, even with the user's browser on the same machine. Found by the F4-01 panel (reviews/F4-01-r1-fable.md): `Origin: http://evil.example` got `101` and ran a line.
+  - Dream's own page still connects from `localhost`, `127.0.0.1` and `[::1]` on its port, and from the `--host` address the banner shows. Reconnect after a restart still works.
+  - e2e tests: a foreign `Origin`, a missing `Origin` with browser fetch metadata from another site, a DNS-rebinding `Host`, and Dream's own page; each fails without the fix. The threat model records the rule.
 
 ## F5 · Userland tools, built inside Dream
 
