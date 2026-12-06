@@ -63,6 +63,7 @@ def current_block(text):
 
 def main(argv):
     global ROOT, DIR, DOC
+    sys.stdout.reconfigure(encoding="utf-8")  # rows hold non-ASCII (Windows is cp1252)
     if "--root" in argv:  # tests point this at a copy
         i = argv.index("--root")
         ROOT = Path(argv[i + 1]).resolve()
