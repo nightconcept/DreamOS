@@ -1,7 +1,7 @@
 # Loop runs
 
-One line per agent run, appended by the orchestrator.
-`time | item | role | model | agent | branch | result`
+One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py` (start, merge, log) with the machine's time.
+`time | item | role | model | branch | result`
 
 - 2026-12-04 19:33 | F1-01 | implementer | sonnet | item/F1-01 | started
 - 2026-12-04 19:34 | F1-01 | implementer | sonnet | item/F1-01 | done 02c3d70

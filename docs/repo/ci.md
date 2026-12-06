@@ -1,7 +1,10 @@
 # CI
 
 The workflow is `.github/workflows/ci.yml`. It runs on a push to `main` or
-`dev/**`, on pull requests, and when started by hand. It runs on
+`dev/**`, on pull requests, and when started by hand. Item branches get CI
+from the orchestrator's `loop.py start <id> reviewer`, which pushes `item/<id>` and runs
+`gh workflow run ci.yml --ref item/<id>`, so CI runs during the review.
+`loop.py merge` refuses until a run on the exact commit it merges is green. It runs on
 `ubuntu-latest` and `windows-latest`. macOS is skipped because runners are
 limited.
 

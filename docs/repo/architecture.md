@@ -55,8 +55,9 @@ docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
-scripts/             clean.py, release.py (Python 3.13, stdlib only)
-.claude/skills/      agent skills; verify-dream/ has the helper `just verify` runs and the feature map
+scripts/             clean.py, release.py, backlog.py, ready.py (`just ready`), looplib.py (Python 3.13, stdlib only)
+.claude/skills/      agent skills; verify-dream/ has the helper `just verify` runs and the feature map; orchestrate/scripts/loop.py runs the loop's mechanical steps
+.claude/loop/        loop state: runs.md, decisions.tsv, reviews/, templates/ (agent prompts), heavy.lock (gitignored)
 target/              every build and test output (gitignored)
 ```
 

@@ -6,9 +6,10 @@ Every agent in this repo obeys these rules.
    named in `AGENTS.md`. Never commit to `main`.
 2. Write e2e tests only. They drive the real binary. See
    [testing.md](testing.md).
-3. Finish with `just fmt` and `just lint` to tidy. Lint and format are never
-   gates.
-4. Do not report done until `just check` and `just test` pass.
+3. Finish with `just fmt` and `just lint` to tidy. Lint and format are not
+   gates until F3-09; `just ready` reports them.
+4. Do not report done until `mise exec -- just ready` ends with a `READY`
+   line.
 5. Do not weaken, skip or delete a test to make it pass.
 6. Do not edit `docs/ROADMAP.md` or `docs/PRD.md`. If an item is wrong, write an
    entry in `.claude/loop/escalations.md`.
@@ -20,7 +21,7 @@ Every agent in this repo obeys these rules.
     a builtin at runtime.
 10. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
-11. Push only your own item branch (`item/<id>`), and only to run CI on it. Never push the dev branch or `main`. The orchestrator merges and pushes the dev branch.
+11. Do not push. `loop.py start <id> reviewer` pushes the item branch and starts CI during the review, and `loop.py merge` checks it. The orchestrator merges and pushes the dev branch.
 
 **Open choices:** when the specs do not settle a behavior, pick the option an
 LLM agent would most likely predict: Nushell first, then common POSIX and CLI
@@ -55,8 +56,9 @@ decision:
   table together. `just backlog --open` lists rows with no `closed-by` and no
   decision. `just test` fails when the table and the files disagree.
 - **Rebase conflicts in the table:** two branches that change rows next to
-  each other conflict in `threat-model.md`, never in the row files. If that
-  is the only conflicted file, leave the conflict markers, run `just backlog`
+  each other conflict in `threat-model.md`, never in the row files.
+  `just ready` and `loop.py merge` apply this rule themselves. By hand: if
+  that is the only conflicted file, leave the conflict markers, run `just backlog`
   (it re-renders the table and keeps both sides' edits outside it), check that
   no markers remain, `git add docs/repo/threat-model.md`, and
   `git rebase --continue`. If `just backlog` refuses (markers outside the

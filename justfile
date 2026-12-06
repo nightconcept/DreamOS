@@ -30,9 +30,9 @@ test:
     if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked --no-tests=pass; else cargo test --workspace --locked; fi
     if [ -f tests/browser/package.json ]; then cd tests/browser && npm ci --silent && npx playwright test --pass-with-no-tests --output ../../target/browser/test-results; fi
 
-# build the container image dream:dev (docker/Dockerfile: static musl dream on Alpine)
-docker:
-    docker build -f docker/Dockerfile -t dream:dev \
+# build the container image (default dream:dev; docker/Dockerfile: static musl dream on Alpine), under the loop lock
+docker tag="dream:dev":
+    python3 scripts/looplib.py lock -- docker build -f docker/Dockerfile -t {{tag}} \
         --build-arg DREAM_BUILD_SHA="$(git rev-parse --short=7 HEAD)" \
         --build-arg DREAM_BUILD_DATE="$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" \
         .
@@ -51,6 +51,15 @@ screenshot url *args:
 [positional-arguments]
 verify *args:
     @node .claude/skills/verify-dream/scripts/verify-dream.mjs "$@"
+
+# the one check before an agent reports done: rebase onto dev, check, lint, fmt, test, wasm, container, msvc, repeat new tests
+ready:
+    python3 scripts/ready.py
+
+# run just recipes under the loop lock, so heavy runs never overlap (e.g. `just locked check test`)
+[positional-arguments]
+locked *args:
+    python3 scripts/looplib.py lock -- just "$@"
 
 # format code (tidy only)
 fmt:

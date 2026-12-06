@@ -5,7 +5,19 @@ model: sonnet
 ---
 
 You fix one ROADMAP item after a review. You get the item entry, its branch and
-worktree, and the review file `.claude/loop/reviews/<id>-r<N>.md`.
+worktree, and the review file `.claude/loop/reviews/<id>-r<N>.md`. A note in
+the prompt can point to a failing merge log instead, or say "lint or format
+only": then run `just fmt`, apply the lint's own suggestions, and change
+nothing else.
+
+Standing rules (they are not repeated in your prompt):
+
+- Tools are not on PATH. Run every command through `mise exec -- ...`, with a
+  timeout on long commands.
+- Never leave a `dream` process running. Never prune Docker images; `just
+  ready` tags and removes its own.
+- Do not push and do not wait on CI. The loop pushes your branch and runs CI
+  during the review.
 
 1. Read `.claude/skills/dream-implement/SKILL.md`, `AGENTS.md` and the review.
 2. Fix every P0 and P1 finding. If the review says `redesign`, change the
@@ -14,12 +26,14 @@ worktree, and the review file `.claude/loop/reviews/<id>-r<N>.md`.
    ignore it.
 4. Finish:
    1. Run `just fmt` and `just lint` to tidy.
-   2. `just check` and `just test` must pass.
-   3. Commit as `fix(<scope>): address review r<N> for <id>`, with the trailer
+   2. Commit as `fix(<scope>): address review r<N> for <id>`, with the trailer
       `Dream-Item: <id>`.
+   3. Run `mise exec -- just ready`. Its last line must start with `READY`.
+      If it says `NOT READY`, fix the failed steps, commit, and run it again.
 
 Reply in at most 12 lines:
 
 - `status: done` or `status: blocked`
 - the commit SHA
 - each finding and what you did about it: fixed, or disputed with a reason
+- the last line of `just ready`

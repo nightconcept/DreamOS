@@ -25,6 +25,8 @@ few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
 - **Dev**: `just dev` (live reload, like vite)
 - **Check**: `just check` (fast compile check)
 - **Test**: `just test` (e2e only. This is the only gate.)
+- **Ready**: `mise exec -- just ready` (the one check before an agent reports done; see [agent rules](docs/repo/agent-rules.md))
+- **Loop**: the orchestrator runs `.claude/skills/orchestrate/scripts/loop.py start|merge|log|status` (see [build loop](docs/repo/loop.md))
 - **Format**: `just fmt` (tidy only, never a gate)
 - **Lint**: `just lint` (tidy only, never a gate)
 - **Clean**: `just clean` (all outputs). `just clean-old` keeps the current binaries.

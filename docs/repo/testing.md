@@ -1,7 +1,10 @@
 # Testing
 
 All tests are e2e. They drive the real `dream` binary and check what a user
-sees. `just test` runs everything, and it is the only gate.
+sees. `just test` runs everything, and it is the only gate. Before an agent reports
+done it runs `mise exec -- just ready`, which adds the rebase, wasm-check, the
+container tests (when container files changed), the msvc check and 5 runs of
+each test the branch added.
 
 ## Two layers
 
@@ -128,6 +131,11 @@ file.
 To see the page, use the `dream-screenshot` skill (`.claude/skills/dream-screenshot/`).
 Run `just screenshot <url> --type "ls\n" --wait-for "<text>"`. It prints a PNG path.
 Read the PNG to see the page, and the `.txt` next to it for the visible text.
+
+The loop tooling (`scripts/ready.py`, `.claude/skills/orchestrate/scripts/loop.py`) is tested in
+`tests/e2e/tests/loop_tooling.rs` on a scratch git repo with a bare `origin`.
+`just`, `cargo`, `mise`, `gh`, `rustup`, `docker` and `node` are fakes on
+`PATH` there, so the tests run offline.
 
 ## Rules
 

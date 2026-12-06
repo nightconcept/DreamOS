@@ -11,10 +11,16 @@ All state lives in files, so a compacted or new session can carry on.
 
 - **The dev branch** is the `dev/x.y.z` branch named in `AGENTS.md`. All work
   lands there. Never commit to, merge into or push `main`.
-- **The queue** is `docs/ROADMAP.md`. You edit only its `status:` lines.
-- **The run log** is `.claude/loop/runs.md`. Append one line per agent run:
-  `time | item | role | model | branch | result`.
+- **The queue** is `docs/ROADMAP.md`. `loop.py` sets its `status:` lines.
+  You edit a status line by hand only for `blocked` and `escalated`.
+- **The run log** is `.claude/loop/runs.md`:
+  `time | item | role | model | branch | result`. Only `loop.py` writes it
+  (`start`, `merge`, and `log` for results), with the machine's time.
 - **The cron job id** is in `.claude/loop/cron.md`.
+- **`loop.py`** (`.claude/skills/orchestrate/scripts/loop.py`) does the
+  mechanical steps. Run it from the main checkout through mise:
+  `mise exec -- python3 .claude/skills/orchestrate/scripts/loop.py <cmd>`.
+  Below, `loop.py <cmd>` means that command. Each command is idempotent. When it prints `refused: <reason>`, act on the reason.
 
 ## Commands
 
@@ -24,8 +30,7 @@ All state lives in files, so a compacted or new session can carry on.
   2. Write the job id and today's date to `.claude/loop/cron.md`.
   3. Run a tick now.
 - **`/orchestrate stop`**: CronDelete the job. Let running agents finish.
-- **`/orchestrate status`**: print the in-flight items with their roles and
-  rounds, the open escalations, and the last 10 lines of `.claude/loop/runs.md`.
+- **`/orchestrate status`**: run `loop.py status` and print its output.
 
 ## Tick
 
@@ -36,11 +41,12 @@ All state lives in files, so a compacted or new session can carry on.
 3. **Detect stalls.** An agent counts as stalled when it still shows as
    running, but in the last 60 minutes its worktree has no new commit, no
    changed file, and no running process of its own (cargo, `dream`,
-   Playwright). Stop a stalled agent, record it in `.claude/loop/runs.md`, and
-   retry once with the same inputs. Tell the retry to commit in small steps.
+   Playwright). Stop a stalled agent, record it with `loop.py log`, and
+   retry once with the same inputs (`loop.py start` again). Tell the retry to commit in small steps.
    A second stall escalates.
 4. **Fill slots.** Keep up to 2 items in flight. Start an implementer for the
-   first `todo` item whose deps are all `done`.
+   first `todo` item whose deps are all `done` (`loop.py start <id>
+   implementer`; it refuses an item whose deps are not done).
 5. **Feature done?** When every item under a `## F<n>` heading is `done`:
    1. Push the dev branch.
    2. Run `just test`, so that fresh screenshots exist in
@@ -59,55 +65,52 @@ All state lives in files, so a compacted or new session can carry on.
    run `just clean-old` in the main checkout. It keeps the current `dream`
    binaries and the latest screenshots, prunes Docker images unused for a day,
    and trims colima's VM disk. Also run it after every `just docker` item merges.
-   Also delete the worktree and `target/` of any item that is `done`, and run
-   `git worktree prune`.
 8. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
-   `.claude/loop/`, new reviews): `chore(loop): <short summary>`.
+   `.claude/loop/`, new reviews): `chore(loop): <short summary>`. Skip this
+   while an item is `reviewing`: a commit moves the dev branch, so the merge
+   would rebase the item and wait for a new CI run. `loop.py merge` commits
+   the state with the merge.
 
 ## Transitions
 
 | Finished | Result | Next |
 |---|---|---|
-| implementer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
+| implementer | done | `loop.py start <id> reviewer`. It pushes the branch and starts CI, which runs during the review. |
 | implementer or fixer | blocked | Item -> `blocked`. Add its reason to `.claude/loop/escalations.md`. |
-| reviewer | `PASS` | Merge (see below). Item -> `done`. |
-| reviewer | `CHANGES_REQUESTED`, `mechanical` | Item -> `fixing`. Start the fixer with `model: sonnet`. |
-| reviewer | `CHANGES_REQUESTED`, `redesign` | Item -> `fixing`. Start the fixer with `model: opus`. |
+| reviewer | `PASS` | `loop.py merge <id>` (see Merge). |
+| reviewer | `CHANGES_REQUESTED` | `loop.py start <id> fixer`. It takes the model from the review's fix class: `mechanical` -> sonnet, `redesign` -> opus. |
 | reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `.claude/loop/escalations.md`. |
-| fixer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
-| CI or `just lint` | fails only on lint or format | Start a fixer with `model: haiku` that runs `just fmt`, applies the lint fixes and pushes. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
+| fixer | done | `loop.py start <id> reviewer` (round N+1). |
+| CI, or the agent's `just ready` line | fails only on lint or format (`NOT READY: failed: lint, fmt (lint or format only)`) | `loop.py start <id> fixer --model haiku --note "lint or format only"`. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
 | any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
 | any | Crashed or returned nothing | Retry once, then escalate. |
 
+Record each agent's result with
+`loop.py log <id> <role> <model> "<result>"` (for example `done 1a2b3c4`, or
+`CHANGES_REQUESTED r2 (<one-line reason>)`).
+
 When Danny closes an escalation (`[x]` with an answer), set the item back to
-`todo` (or `fixing`) and include his answer in the next agent's prompt.
+`todo` (or `fixing`) and pass his answer with `--note` to the next
+`loop.py start`.
 
 ## Starting agents
 
-Use the Agent tool with `subagent_type: general-purpose` and
-`run_in_background: true`. The orchestrator may run from another repo, so
-create the worktree yourself before an implementer starts:
-`git -C <repo> worktree add .claude/worktrees/<id> -b item/<id> <dev>`, then
-`mise trust` its `mise.toml`.
+`loop.py start <id> <role> [--model M] [--note "<one line>"]` does the
+setup and prints three things: the result, `model: <model>`, and the prompt
+after `--- prompt ---`. Send that prompt unchanged with the Agent tool
+(`subagent_type: general-purpose`, `run_in_background: true`, the printed
+model). The prompt comes from `.claude/loop/templates/<role>.md` and the
+ROADMAP entry. Standing rules live in the role files, not in prompts, so add
+only a short `--note` (Danny's answer, a failure log path, a retry hint).
 
-| Role | model | works in |
+| Role | `start` also | model |
 |---|---|---|
-| implementer | The item's `model:` field | The item's worktree |
-| reviewer | `opus` | The item's worktree. It does not edit code. |
-| fixer | `sonnet` (mechanical), `opus` (redesign or merge conflict), `haiku` (lint or format only) | The item's worktree |
+| implementer | Creates `.claude/worktrees/<id>` on `item/<id>` from the dev branch, runs `mise trust` | The item's `model:` field |
+| reviewer | Pushes `item/<id>` and starts CI on it, unless a run on that commit is already going or green | `opus` |
+| fixer | Points the prompt at the latest review | From the review's fix class, or `--model` |
 
-The first line of every prompt is
-`Read /…/.claude/agents/<role>.md first and follow it.` Tools are not on PATH,
-so every prompt says to run them through `mise exec --`.
-
-Every prompt contains:
-
-- the ROADMAP entry, verbatim
-- the branch and worktree
-- the round number
-- the path of the latest review, for the fixer
-
-Never pass the implementer's summary to the reviewer.
+Never pass the implementer's summary to the reviewer. Agents do not wait on
+CI: the merge checks it.
 
 **Review panel.** An item marked `review: panel` gets three reviewers in
 round 1, in parallel: Opus (correctness and the threat model), Fable
@@ -126,34 +129,29 @@ VISION tie-break), append one row to `.claude/loop/decisions.tsv`:
 
 ## Merge
 
-1. Rebase `item/<id>` onto the dev branch. If the rebase has conflicts, abort
-   it and start a fixer (`opus`) to resolve them, then review again.
-   One exception: if the only conflicted file is `docs/repo/threat-model.md`
-   (the generated backlog table), leave the conflict markers in it and run
-   `just backlog`. It re-renders the table and keeps both sides' edits outside
-   the table. Check that no markers remain (`grep -nE '^(<{7}|={7}|>{7})'
-   docs/repo/threat-model.md` prints nothing), run
-   `git add docs/repo/threat-model.md`, then `git rebase --continue`. If
-   `just backlog` refuses (a marker outside the generated table, or a conflict
-   in a backlog row file), abort the rebase and start a fixer. Only generated
-   docs changed, so the verdict stands.
-   After a clean rebase, compare `git patch-id` of the reviewed head with the
-   new head (`git diff <base>...<head> | git patch-id --stable`, per side).
-   If the ids match, or the patches differ only in docs, the verdict stands.
-   Otherwise one reviewer checks the new head before the merge.
-2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
-3. If `just test` is red because of a test with an open flaky row in the
-   backlog, rerun that test alone three times. If all pass, keep the merge,
-   add a row to `decisions.tsv`, and never delete the failing log before you
-   read it. Any other red result: reset the dev branch to its last commit before the
-   merge, set the item to `fixing` with the failure output, and start a fixer.
-4. Write each of the review's `## P2 for the hardening backlog` items as a new
-   file `docs/repo/backlog/<from>-<n>.md` (see the hardening backlog section
-   in `docs/repo/agent-rules.md`), then run `just backlog` to render the table
-   in `docs/repo/threat-model.md`. Never edit the table by hand.
-5. If it is green, delete the worktree and the item branch. If the item
-   changed anything visible (`web/`, rendering, banner), update the screens
-   artifact (`.claude/loop/screens.md`) so it stays current.
+Run `loop.py merge <id>`. It needs a `PASS` review for the latest round and
+the item in `reviewing`. It:
+
+1. Rebases `item/<id>` onto the dev branch. A conflict only in the generated
+   backlog table is re-rendered with `just backlog`. Any other conflict:
+   it aborts and refuses. Start an `opus` fixer, then review again.
+2. Compares the rebased patch with the reviewed one (`git patch-id`, docs
+   left out). If code changed, it refuses: start a reviewer on the new head.
+3. Refuses until CI is green on the exact commit it merges. With no run on
+   that commit, it pushes the branch and starts one. Run merge again later;
+   it is idempotent.
+4. Under the loop lock, fast-forwards the dev branch and runs `just test`,
+   with the log in `target/loop/merge-<id>-<time>.log` (never deleted). A red
+   suite is kept only when every failing test has an open flaky row in the
+   backlog and passes 3 reruns alone; it then adds a `decisions.tsv` row.
+   Any other red result resets the dev branch, sets the item to `fixing`, and
+   prints the log path: start a fixer with `--note "<log path>"`.
+5. Writes the review's `## P2 for the hardening backlog` items as backlog
+   rows (`<id>-r<N>-NN.md`), re-renders the table, sets the item to `done`,
+   commits the loop state, and removes the worktree and the branch.
+
+If the item changed anything visible (`web/`, rendering, banner), update the
+screens artifact (`.claude/loop/screens.md`) so it stays current.
 
 ## Rules
 

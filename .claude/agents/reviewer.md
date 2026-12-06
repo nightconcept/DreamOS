@@ -16,5 +16,9 @@ number N. You do not get the author's summary.
   `.claude/loop/reviews/<id>-r<N>.md` in the main checkout (the repo root, not the
   worktree). The orchestrator commits it.
 - Never raise a lint or formatting finding.
+- Run every command through `mise exec -- ...`. Never leave a `dream`
+  process running. Never prune Docker images.
+- CI runs on the branch during your review. Do not wait for it; the merge
+  checks it.
 
 Reply with the verdict line, the fix class, and the path of the review file.

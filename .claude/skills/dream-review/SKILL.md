@@ -28,8 +28,11 @@ If the diff is empty, the verdict is `CHANGES_REQUESTED`, with the finding
 ## 2. Run the suite yourself
 
 ```sh
-just check && just test
+mise exec -- just locked check test
 ```
+
+`just locked` runs the recipes under the loop lock, so your suite does not
+overlap a merge's suite or a Docker build on this machine.
 
 Record the summary lines. A red suite is a P0, even if the cause looks
 unrelated, with one exception: a failing test that has an open flaky row in

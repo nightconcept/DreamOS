@@ -18,6 +18,16 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 4 rounds without PASS ─▶ escalated
 ```
 
+   The orchestrate skill's script, `.claude/skills/orchestrate/scripts/loop.py`,
+   does each mechanical step: `start <id>
+   <role>` (worktree, status line, run-log row, the agent prompt from
+   `.claude/loop/templates/`), `merge <id>` and `status`. Agents finish on
+   `just ready`. `start <id> reviewer` pushes the branch and starts CI, which
+   runs during the review; `merge` refuses until CI is green on the exact
+   commit it merges. One lock, `.claude/loop/heavy.lock`, keeps the
+   post-merge suite, Docker builds and review test runs from overlapping on
+   this machine (`just ready`, `loop.py merge`, `just docker` and
+   `just locked` take it).
 4. When a feature (`## F<n>`) is done, the orchestrator:
    1. pushes the dev branch
    2. runs `just test` for fresh screenshots
@@ -41,7 +51,8 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 - Tests are e2e against the real binary, so they are hard to game.
 - The reviewer treats a weakened test or an edit to `docs/ROADMAP.md` or the PRD as a
   blocking failure.
-- Lint and format are tidy tools. They are never gates.
+- Lint and format are tidy tools until F3-09 makes them gates (decision 0013).
+  `just ready` already reports them.
 
 ## Where Danny comes in
 

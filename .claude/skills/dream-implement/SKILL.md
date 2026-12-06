@@ -81,11 +81,17 @@ not decide it yourself. Danny accepts decision records
 ## Finish (required)
 
 ```sh
-just fmt     # tidy (not a gate)
-just lint    # tidy: fix the warnings that your change introduced (not a gate)
-just check   # must pass
-just test    # must pass: the full e2e suite, including browser tests
+just fmt                  # tidy
+just lint                 # tidy: fix the warnings that your change introduced
+git commit                # Conventional Commits, trailer `Dream-Item: <id>`
+mise exec -- just ready   # required: the last line must start with READY
 ```
 
-Commit with Conventional Commits and the trailer `Dream-Item: <id>`. Leave the
-tree clean.
+`just ready` is the one check before you report done. It needs a clean tree.
+It rebases your branch onto the dev branch (and stops on a conflict), then
+runs check, lint, the format check, test and wasm-check; the container tests
+when Docker or container files changed; the Windows msvc check where it can
+run; and each test your branch added, 5 times. Heavy steps wait for the loop
+lock, so they never overlap another agent's run. Until F3-09, lint and format
+are reported, not gates. Its last line says `READY` or `NOT READY: failed:
+<steps>`. Leave the tree clean.
