@@ -25,6 +25,11 @@
 //! fails at once with [`AppError::Busy`]. Ctrl-C ([`Interrupt`]) stops a
 //! call the same way.
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the supervisor's clock: the one place this crate reads the time"
+)]
+mod clock;
 mod compile;
 mod fault;
 mod sandbox;
@@ -35,10 +40,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use drsh::{AppError, AppInfo, AppSource, Engine, Env, Loaded, Value};
 
+use crate::clock::Deadline;
 use crate::compile::Compiled;
 use crate::sandbox::Sandbox;
 
@@ -200,10 +206,9 @@ fn on_thread<T: Send + 'static>(
             *fate = Fate::Done;
         })
         .map_err(|e| AppError::Crashed(format!("cannot start the app's thread: {e}")))?;
-    let deadline = Instant::now() + env.limits.time + GRACE;
+    let deadline = Deadline::after(env.limits.time + GRACE);
     loop {
-        let now = Instant::now();
-        if now >= deadline {
+        if deadline.passed() {
             return leave(&receive, &fate, &stop, AppError::TimeLimit);
         }
         if interrupt.is_raised() {
@@ -215,7 +220,7 @@ fn on_thread<T: Send + 'static>(
                 Err(_) => leave(&receive, &fate, &stop, AppError::Interrupted),
             };
         }
-        match receive.recv_timeout(POLL.min(deadline - now)) {
+        match receive.recv_timeout(POLL.min(deadline.left())) {
             Ok(result) => return result,
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {

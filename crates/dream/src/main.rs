@@ -2,8 +2,17 @@
 
 mod banner;
 mod boot;
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the Host clock: the one place dream reads the time"
+)]
+mod clock;
 mod fault;
 mod fs;
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the host disk (DREAM_HOME): the one module that reads and writes it"
+)]
 mod home;
 mod listen;
 mod session;
@@ -71,7 +80,7 @@ struct UpArgs {
 }
 
 fn main() -> ExitCode {
-    let started = Instant::now();
+    let started = clock::monotonic();
     let cli = Cli::parse();
     let args = match cli.command {
         Some(Command::Up(args)) => args,
@@ -125,7 +134,7 @@ async fn serve(
     // The container healthcheck reads the port from here, whatever chose it
     // (`--port`, `port` in config.toml, or the next free port). Dream runs
     // fine without it, so a failure to write it is a warning, not an error.
-    if let Err(e) = write_port(home, port) {
+    if let Err(e) = home::write_port(home, port) {
         eprintln!(
             "dream: cannot write the port file {}: {e}",
             home.join("port").display()
@@ -172,6 +181,7 @@ async fn serve(
         )
         .merge(assets.router());
     let (stop, stopped) = watch::channel(false);
+    #[allow(clippy::disallowed_methods, reason = "the Ctrl-C watcher runs no line")]
     tokio::spawn(async move {
         ctrl_c().await;
         let _ = stop.send(true);
@@ -193,23 +203,6 @@ async fn serve(
     tokio::try_join!(on_first, on_second)
         .map(|_| ())
         .map_err(|e| format!("server stopped: {e}"))
-}
-
-/// The ready URL (`--ready-json`) and the banner URLs for where dream listens.
-/// The first banner URL is the one the browser opens; it is never empty.
-/// Write `port` to `<home>/port` in one step: write a temp file in the same
-/// folder, then rename it over the old file. A reader sees the old port or
-/// the new one, never an empty file. The rename replaces the file on Windows
-/// too.
-fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
-    let temp = home.join(format!("port.{}.tmp", std::process::id()));
-    let result = std::fs::write(&temp, port.to_string())
-        .and_then(|()| std::fs::rename(&temp, home.join("port")));
-    if result.is_err() {
-        // The temp file may be there or not; either way it must not stay.
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
 }
 
 fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {
