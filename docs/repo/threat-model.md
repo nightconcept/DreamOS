@@ -61,6 +61,12 @@ and a rule for `Origin` that lets Dream's own page in:
   and also behind a port mapping (a container), where the browser's port is
   not Dream's. Any other origin (another site, another port, `https`,
   `null`) gets 403.
+- **Framing.** Dream sends `Content-Security-Policy: frame-ancestors 'none'`
+  and `X-Frame-Options: DENY` on every response. The `Origin` rule is only
+  safe if no other site can frame Dream's own page: a framed page sends
+  Dream's own `Origin`, and could receive the user's keys. The tests are
+  `the_page_and_every_asset_refuse_to_be_framed`
+  (`tests/e2e/tests/terminal_origin.rs`) and `tests/browser/framing.spec.mjs`.
 - **No `Origin`.** A browser always sends one on a WebSocket handshake, so a
   handshake without one is not from a web page (the e2e harness, `curl`).
   It is let in, unless it has `Sec-Fetch-Site` with any value other than
