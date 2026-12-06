@@ -118,7 +118,7 @@ CI: the merge checks it.
 **Review panel.** An item marked `review: panel` gets three reviewers in
 round 1, in parallel: Opus (correctness and the threat model), Fable
 (adversarial: try to break it), and Sonnet (the contract, bullet by bullet).
-Each writes `<id>-r<N>-<seat>.md`. Rerun each P0 and P1 finding's command
+Each writes `<id>-r<N>-<seat>.md`. Give each seat its own scratch folder (`target/review/<id>-r<N>-<seat>/`), tell it to take the main checkout's loop lock (`just locked …` run from the main checkout, not a clone), and forbid killing processes by pattern: a seat stops only the processes it started, by pid. Rerun each P0 and P1 finding's command
 yourself, or with one verifier agent. Drop the findings that do not
 reproduce. Write the merged verdict to `<id>-r<N>.md`. Later rounds use one
 Opus reviewer. Mark an item `review: panel` when it touches the store,
