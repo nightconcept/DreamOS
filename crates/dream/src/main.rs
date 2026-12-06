@@ -202,7 +202,8 @@ async fn serve(
             get(move || std::future::ready(axum::Json(page_config.clone()))),
         )
         .merge(rpc)
-        .merge(assets.router());
+        .merge(assets.router())
+        .layer(axum::middleware::map_response(web::refuse_framing));
     let (stop, stopped) = watch::channel(false);
     #[allow(clippy::disallowed_methods, reason = "the stop watcher runs no line")]
     tokio::spawn(async move {

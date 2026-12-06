@@ -201,3 +201,24 @@ fn dreams_own_page_reconnects_to_its_session_after_a_restart() -> Result<(), Err
     }
     Ok(())
 }
+
+#[test]
+fn the_page_and_every_asset_refuse_to_be_framed() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    for path in ["/", "/style.css", "/terminal.js", "/missing", "/api/config"] {
+        let page = dream.get(path)?;
+        let header = |name: &str| {
+            page.headers
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(
+            header("content-security-policy"),
+            Some("frame-ancestors 'none'"),
+            "{path}"
+        );
+        assert_eq!(header("x-frame-options"), Some("DENY"), "{path}");
+    }
+    Ok(())
+}
