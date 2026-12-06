@@ -62,7 +62,7 @@ that are not closed and have no decision. See
 | F2-03 r1 | The `╰── label` row of an error is not cut to the terminal width, so it wraps on a phone | F3-03a · the_label_of_an_error_is_cut_to_a_narrow_terminal |
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells | F3-03a · records_with_different_columns_draw_one_table_with_empty_cells |
 | F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |  |
-| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-07 · pixel-ratio.spec.mjs (dom renderer waits for the drawn row) |
+| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-03d · pixel-ratio.spec.mjs: the terminal fits the viewport and draws every column (DPR 2 and 3, desktop and phone) |
 | F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) | F3-03b · du_and_a_big_recursive_copy_work_on_a_full_filesystem |
 | F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
 | F2-04 r2 | Typo hints use Levenshtein: transpositions (`mkdri`, `hepl`, `sl`) get no "did you mean"; use Damerau | F3-03a · a_swapped_pair_of_letters_gets_a_did_you_mean |
@@ -136,7 +136,7 @@ that are not closed and have no decision. See
 | F3-04 r2 | A small window in `up` can leave an empty temp folder |  |
 | F3-04 r3 | SKILL.md:36-37: "It prints the URL…" now reads as if `down` prints it; line not wrapped |  |
 | F3-05 r1 | crates/dream e2e `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` flaked once under load ("filesystem is full", load ~7–8; 5/5 reruns green); likely the unidentified row merge-f3-03c-01 |  |
-| F3-05 r1 | tests/browser/pixel-ratio.spec.mjs:36 (DPR 2, dom renderer) is flaky: reads the last column before it is drawn (failed in F3-05 CI and after the F3-04 merge) | moved to F3-07 |
+| F3-05 r1 | tests/browser/pixel-ratio.spec.mjs:36 (DPR 2, dom renderer) is flaky: reads the last column before it is drawn (failed in F3-05 CI and after the F3-04 merge) | F3-07 · pixel-ratio.spec.mjs (dom renderer waits for the drawn row) |
 | F3-05 r2 | Timing-based e2e tests fail under heavy machine load (load 20–27 during F3-07 repeat runs): `apps.rs an_app_that_needs_too_much_memory_is_stopped` hit `time_limit`; see also files.rs waiting-line flake |  |
 | F3-05 r2 | The backlog e2e tests do not cover "edit a finding" or "delete a file" against `--check` |  |
 | F3-05 r2 | Backlog file-name order breaks at round r10+ or past 99 rows per round |  |
