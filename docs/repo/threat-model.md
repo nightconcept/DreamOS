@@ -112,5 +112,5 @@ Rules:
 | F3-03c r2 | The app date parser does not know zone names such as `EST`/`PDT` | |
 | F3-03c r2 | The stuck-call test keeps a theoretical slow-runner race (it can only fail, never pass a broken build) | |
 | F3-03c r2 | Text with colors can end with two resets (harmless) | |
-| F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | |
+| F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | moved to F3-06 |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | |

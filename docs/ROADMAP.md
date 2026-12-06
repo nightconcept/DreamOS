@@ -305,7 +305,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A browser test runs at device pixel ratio 2, and the terminal fits the viewport there.
 
 ### F3-04 · `verify-dream`: one way for agents to drive Dream
-- status: implementing
+- status: reviewing
 - deps: F3-02
 - model: opus
 - done when:
@@ -323,13 +323,23 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A script (`scripts/backlog.py`, also `just backlog`) renders the table in the threat model from those files, and an e2e test fails when the rendered table and the files disagree.
   - Every existing row moves over unchanged, with its `Closed by` value. The orchestrate skill's merge step writes new P2s as files.
 
+### F3-06 · `;` separates commands
+- status: todo
+- deps: F3-02
+- model: sonnet
+- done when:
+  - `;` ends a pipeline and starts the next one on the same line, as in Nushell. `mkdir d; touch d/x` makes the folder `d` and the file `d/x`. A pipeline's output is shown before the next one runs, and the line's result is the last pipeline's.
+  - An error in one pipeline stops the line there, as in Nushell. Later pipelines do not run, and files they would touch stay unchanged.
+  - `;` inside quotes, blocks and records keeps its current meaning. A trailing `;` and `;;` behave as in Nushell.
+  - The whole line is still one journal entry and one commit, so a crash cannot save half of it. e2e tests prove each bullet, and drsh.md documents `;`.
+
 ## F4 · Agent interface
 
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04
+- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06
 - review: panel
 - model: opus
 - done when:

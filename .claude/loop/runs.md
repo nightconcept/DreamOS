@@ -183,3 +183,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 15:29 | F3-04 | implementer | opus | item/F3-04 | started
 - 2026-12-05 15:34 | F3-03d | reviewer | opus | item/F3-03d | CHANGES_REQUESTED r1 (repaint off-by-one at exact widths; merge conflicts)
 - 2026-12-05 15:34 | F3-03d | fixer | opus | item/F3-03d | started r1 (+ atomic port file, report write errors)
+- 2026-12-05 16:04 | F3-04 | implementer | opus | item/F3-04 | done eee7566, CI green 47585043662
+- 2026-12-05 16:04 | F3-04 | reviewer | opus | item/F3-04 | started r1
