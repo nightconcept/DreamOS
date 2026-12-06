@@ -83,12 +83,12 @@ def normal_deps(node):
 def check(meta):
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
-    root = Path(meta["workspace_root"])
+    root = Path(meta["workspace_root"]).resolve()
     members = set(meta["workspace_members"])
     errors = []
     for pid in sorted(members, key=lambda i: packages[i]["name"]):
         pkg = packages[pid]
-        manifest = Path(pkg["manifest_path"])
+        manifest = Path(pkg["manifest_path"]).resolve()
         rel = manifest.relative_to(root).as_posix()
         if rel.startswith("tests/"):
             continue
