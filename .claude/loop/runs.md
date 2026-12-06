@@ -239,3 +239,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 08:19 | F3-10 | fixer | sonnet | item/F3-10 | started (Windows test failure)
 - 2026-12-06 08:31 | F3-10 | fixer | sonnet | item/F3-10 | done 3cc1626 (CRLF in test), CI green 47672698117
 - 2026-12-06 08:31 | F3-10 | reviewer | opus | item/F3-10 | started r2
+- 2026-12-06 08:42 | F3-10 | reviewer | opus | item/F3-10 | PASS r2, merged by hand (log target/loop/merge-F3-10.log); P2s as files

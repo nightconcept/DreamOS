@@ -352,7 +352,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A repeat run proves it: each fixed test passes 30 times in a row while another `just test` runs at the same time, and on the CI run of the final commit. The backlog rows record the closing item and test.
 
 ### F3-10 · Loop tooling: `just ready`, a loop script, CI during review
-- status: reviewing
+- status: done
 - deps: F3-05
 - model: opus
 - done when:

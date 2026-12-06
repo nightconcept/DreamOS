@@ -152,6 +152,13 @@ that are not closed and have no decision. See
 | F3-08 r1 | Only one green Windows CI run so far for the EPERM fix (old rate ~1 in 30); watch the next few runs |  |
 | F3-10 r0 | `verify-dream.spec.mjs:124` hit its 2 s timeout once on Windows CI (run 47613517264, passed on rerun) |  |
 | F3-10 r0 | Two `apps.rs` time-limit tests failed in `just ready` at load ~43 (passed 3/3 alone under the lock); the time-limit tests are still load-sensitive beyond the one F3-08 fixed |  |
+| F3-10 r2 | An interrupted merge sends the item to `fixing` with a cut-off log, though no test failed |  |
+| F3-10 r2 | After `merge` is killed, its `just test-full` keeps running once the lock is freed, so the next heavy run overlaps it |  |
+| F3-10 r2 | A `git merge --ff-only` still running after a SIGKILL can land after recovery decided there was nothing to undo (tiny window; needs a hand reset) |  |
+| F3-10 r2 | A state commit on dev after a killed merge blocks recovery until the journal is deleted by hand (read from code) |  |
+| F3-10 r2 | `loop.py status` says "merge in progress" whenever anything holds the lock |  |
+| F3-10 r2 | `just ready` skips a test in a `mod` whose attribute is on the same line, and still passes the repeat step (rustfmt splits such lines) |  |
+| F3-10 r2 | On a rerun, `finish` logs `0 P2 rows` for rows it wrote before the kill |  |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | F3-08 · not identified: a local run kept no log; its two known load flakes (files.rs, apps.rs rows f3-05-r1-01, f3-05-r2-01) are fixed, and 8 suite runs, two at a time, failed no other test |
 
 <!-- backlog:end -->
