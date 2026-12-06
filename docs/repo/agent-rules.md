@@ -28,3 +28,29 @@ conventions (decision 0006). State the choice in your report. The threat
 model and Danny's decision records always win.
 
 - Never run `docker image prune`, `docker system prune` or `docker rmi` on images you did not build. Only `just clean-old` prunes, from the orchestrator. Tag review and fix images uniquely (not `dream:dev`), point tests at them with `DREAM_IMAGE`, and remove only those tags.
+
+## The hardening backlog
+
+Each row of the hardening backlog in [threat-model.md](threat-model.md) is one
+file, `docs/repo/backlog/<from>-<n>.md` (for example `f2-02-r1-01.md`: the
+item and review that found it, lowercase, then a two-digit number). The table
+in the threat model is generated from the files. Never edit it by hand.
+
+A file has one `key: value` line per field:
+
+```
+from: F2-02 r1
+finding: What is wrong, in one line (a `|` is fine)
+severity: P2
+closed-by: F3-03a · name_of_the_test
+decision:
+```
+
+- **Add a row:** create the file with `closed-by` and `decision` empty. Use
+  the next free `<n>` for that `from`.
+- **Close a row:** set `closed-by` to the item and the test that proves it.
+- **Decide a row:** set `decision` (for example `moved to F3-06`). A row with a
+  decision and no `closed-by` shows the decision in the table.
+- Then run `just backlog` to render the table, and commit the files and the
+  table together. `just backlog --open` lists rows with no `closed-by` and no
+  decision. `just test` fails when the table and the files disagree.

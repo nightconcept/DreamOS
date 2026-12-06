@@ -83,3 +83,7 @@ screens-publish:
 # build the latest-screens page as files for the Claude artifact (target/screens/site/)
 screens-site:
     python3 scripts/screens.py site
+
+# render the hardening backlog table from docs/repo/backlog/*.md (--check to verify, --open to list open rows)
+backlog *args:
+    python3 scripts/backlog.py {{args}}
