@@ -4,8 +4,9 @@ time	item	decision	reason	evidence
 2026-12-05 15:18	F3-03d	keep $DREAM_HOME/port file and [::1] banner without asking Danny	decision 0006: daemon port files and bracketed IPv6 URLs are the conventional forms	F3-03d implementer report
 2026-12-05 15:29	F3-03c	keep the merge despite one failed post-merge run	three reruns green; failure coincided with a concurrent docker build; logged as a backlog row	runs.md
 2026-12-05 16:04	F3-06	promote the ';' backlog row to an item before F4	decision 0006 (Nushell has ';'); agents will type it; today it silently makes folders named 'd;'	F3-04 implementer report
-2026-12-06 19:24	F3-04	keep the merge despite a red post-merge run	the failure is the known flaky pixel-ratio test from F3-03d (also failed in F3-05 CI); 5/5 reruns green; F3-07 fixes it	runs.md
-2026-12-06 19:24	F3-07	add a flaky-test fix item ahead of F3-06	flaky gates block merges and cost reruns	pending-backlog.md
-2026-12-06 20:06	F3-08	add one item to fix the remaining flaky tests before F4	four flaky tests now cost reruns and red merges; F4's panel needs a trustworthy suite	runs.md
-2026-12-06 20:29	0013	lint and architecture checks become CI gates; F3-09 before F4	Danny reversed the no-lint-gate rule to bring in Dune and pstack practice	decisions/0013
-2026-12-06 20:30	0013	format becomes a gate; lint/format-only failures go to Haiku fixers; F3-09 adds Dune-style API bans	Danny: 'Lint and format issues should be fixed by haiku agents'; talk transcript	decisions/0013
+2026-12-05 19:24	F3-04	keep the merge despite a red post-merge run	the failure is the known flaky pixel-ratio test from F3-03d (also failed in F3-05 CI); 5/5 reruns green; F3-07 fixes it	runs.md
+2026-12-05 19:24	F3-07	add a flaky-test fix item ahead of F3-06	flaky gates block merges and cost reruns	pending-backlog.md
+2026-12-05 20:06	F3-08	add one item to fix the remaining flaky tests before F4	four flaky tests now cost reruns and red merges; F4's panel needs a trustworthy suite	runs.md
+2026-12-05 20:29	0013	lint and architecture checks become CI gates; F3-09 before F4	Danny reversed the no-lint-gate rule to bring in Dune and pstack practice	decisions/0013
+2026-12-05 20:30	0013	format becomes a gate; lint/format-only failures go to Haiku fixers; F3-09 adds Dune-style API bans	Danny: 'Lint and format issues should be fixed by haiku agents'; talk transcript	decisions/0013
+2026-12-05 20:39	retro	adopt retro candidates 1-5: F3-10 loop tooling; steering contradictions fixed directly; Clippy, hostile-input test and uncommitted backlog table folded into F3-09	Danny: 'Go ahead'	retro-2026-12-06.md

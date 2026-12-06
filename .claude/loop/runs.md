@@ -187,36 +187,37 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 16:04 | F3-04 | reviewer | opus | item/F3-04 | started r1
 - 2026-12-05 16:10 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r1 (zsh $V, orphan dream after killed helper, wrong persistence proof)
 - 2026-12-05 16:10 | F3-04 | fixer | sonnet | item/F3-04 | started r1
-- 2026-12-06 16:12 | F3-03d | fixer | opus | item/F3-03d | pushed 5486182, CI green (fixer did not report; proceeding)
-- 2026-12-06 16:12 | F3-03d | reviewer | opus | item/F3-03d | started r2
-- 2026-12-06 16:22 | F3-03d | reviewer | opus | item/F3-03d | PASS r2, merged; P2s to backlog
-- 2026-12-06 16:22 | F3-04 | fixer | sonnet | item/F3-04 | done f85a3da, CI green 47586745683
-- 2026-12-06 16:22 | F3-04 | reviewer | opus | item/F3-04 | started r2
-- 2026-12-06 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started
-- 2026-12-06 16:30 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r2 (stale 'no port file' sentence after F3-03d)
-- 2026-12-06 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2
-- 2026-12-06 16:38 | F3-05 | implementer | sonnet | item/F3-05 | done 42476cf, CI green on rerun 47587681308 (pixel-ratio.spec.mjs:36 flaked once)
-- 2026-12-06 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
-- 2026-12-06 16:40 | F3-04 | fixer | sonnet | item/F3-04 | done b4eea54 (rebased, port sentence, two-session note), CI green 47588256051
-- 2026-12-06 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
-- 2026-12-06 19:19 | F3-04 | reviewer | opus | item/F3-04 | r3 died (machine slept); retry
-- 2026-12-06 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
-- 2026-12-06 19:24 | F3-04 | reviewer | opus | item/F3-04 | PASS r3, merged; post-merge just test: 1 flaky pixel-ratio failure, 5/5 reruns green; P2s held in pending-backlog.md
-- 2026-12-06 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started
-- 2026-12-06 19:27 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r1 (adjacent-row table conflicts need a re-render merge rule; rebase + 4 F3-03d rows)
-- 2026-12-06 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
-- 2026-12-06 19:44 | F3-05 | fixer | sonnet | item/F3-05 | done 6d1f075 (rebased, 91 rows, self-repairing table), CI green 47604074526
-- 2026-12-06 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
-- 2026-12-06 19:51 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r2 ('take either side' loses edits; marker guard untested)
-- 2026-12-06 19:51 | F3-05 | fixer | sonnet | item/F3-05 | started r2
-- 2026-12-06 20:03 | F3-05 | fixer | sonnet | item/F3-05 | done 52324f4 (marker-keeping merge rule, guard tests, 92 rows), CI green 47605649811
-- 2026-12-06 20:03 | F3-05 | reviewer | opus | item/F3-05 | started r3
-- 2026-12-06 20:06 | F3-07 | implementer | sonnet | item/F3-07 | done eb91c5f (root cause: late echo overwrote blocks), CI green 47605972806
-- 2026-12-06 20:06 | F3-07 | reviewer | opus | item/F3-07 | started r1
-- 2026-12-06 20:08 | F3-05 | reviewer | opus | item/F3-05 | PASS r3, merged; P2s as backlog files
-- 2026-12-06 20:08 | F3-06 | implementer | sonnet | item/F3-06 | started
-- 2026-12-06 20:19 | F3-06 | implementer | sonnet | item/F3-06 | done ed9c595 (atomic line on error; ; literal inside brackets), CI 47607593789 running
-- 2026-12-06 20:19 | F3-06 | reviewer | opus | item/F3-06 | started r1
-- 2026-12-06 20:21 | F3-07 | reviewer | opus | item/F3-07 | PASS r1, merged
-- 2026-12-06 20:21 | F3-08 | implementer | opus | item/F3-08 | started
-- 2026-12-06 20:25 | F3-06 | reviewer | opus | item/F3-06 | NEEDS_DANNY r1 (; in brackets; output with sleep) + P1 second clear
+- 2026-12-05 16:12 | F3-03d | fixer | opus | item/F3-03d | pushed 5486182, CI green (fixer did not report; proceeding)
+- 2026-12-05 16:12 | F3-03d | reviewer | opus | item/F3-03d | started r2
+- 2026-12-05 16:22 | F3-03d | reviewer | opus | item/F3-03d | PASS r2, merged; P2s to backlog
+- 2026-12-05 16:22 | F3-04 | fixer | sonnet | item/F3-04 | done f85a3da, CI green 47586745683
+- 2026-12-05 16:22 | F3-04 | reviewer | opus | item/F3-04 | started r2
+- 2026-12-05 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started
+- 2026-12-05 16:30 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r2 (stale 'no port file' sentence after F3-03d)
+- 2026-12-05 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2
+- 2026-12-05 16:38 | F3-05 | implementer | sonnet | item/F3-05 | done 42476cf, CI green on rerun 47587681308 (pixel-ratio.spec.mjs:36 flaked once)
+- 2026-12-05 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
+- 2026-12-05 16:40 | F3-04 | fixer | sonnet | item/F3-04 | done b4eea54 (rebased, port sentence, two-session note), CI green 47588256051
+- 2026-12-05 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
+- 2026-12-05 19:19 | F3-04 | reviewer | opus | item/F3-04 | r3 died (machine slept); retry
+- 2026-12-05 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
+- 2026-12-05 19:24 | F3-04 | reviewer | opus | item/F3-04 | PASS r3, merged; post-merge just test: 1 flaky pixel-ratio failure, 5/5 reruns green; P2s held in pending-backlog.md
+- 2026-12-05 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started
+- 2026-12-05 19:27 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r1 (adjacent-row table conflicts need a re-render merge rule; rebase + 4 F3-03d rows)
+- 2026-12-05 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
+- 2026-12-05 19:44 | F3-05 | fixer | sonnet | item/F3-05 | done 6d1f075 (rebased, 91 rows, self-repairing table), CI green 47604074526
+- 2026-12-05 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
+- 2026-12-05 19:51 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r2 ('take either side' loses edits; marker guard untested)
+- 2026-12-05 19:51 | F3-05 | fixer | sonnet | item/F3-05 | started r2
+- 2026-12-05 20:03 | F3-05 | fixer | sonnet | item/F3-05 | done 52324f4 (marker-keeping merge rule, guard tests, 92 rows), CI green 47605649811
+- 2026-12-05 20:03 | F3-05 | reviewer | opus | item/F3-05 | started r3
+- 2026-12-05 20:06 | F3-07 | implementer | sonnet | item/F3-07 | done eb91c5f (root cause: late echo overwrote blocks), CI green 47605972806
+- 2026-12-05 20:06 | F3-07 | reviewer | opus | item/F3-07 | started r1
+- 2026-12-05 20:08 | F3-05 | reviewer | opus | item/F3-05 | PASS r3, merged; P2s as backlog files
+- 2026-12-05 20:08 | F3-06 | implementer | sonnet | item/F3-06 | started
+- 2026-12-05 20:19 | F3-06 | implementer | sonnet | item/F3-06 | done ed9c595 (atomic line on error; ; literal inside brackets), CI 47607593789 running
+- 2026-12-05 20:19 | F3-06 | reviewer | opus | item/F3-06 | started r1
+- 2026-12-05 20:21 | F3-07 | reviewer | opus | item/F3-07 | PASS r1, merged
+- 2026-12-05 20:21 | F3-08 | implementer | opus | item/F3-08 | started
+- 2026-12-05 20:25 | F3-06 | reviewer | opus | item/F3-06 | NEEDS_DANNY r1 (; in brackets; output with sleep) + P1 second clear
+- 2026-12-05 20:39 | F3-10 | implementer | opus | item/F3-10 | started (from retro-2026-12-06.md)

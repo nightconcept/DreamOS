@@ -351,15 +351,29 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Each fix removes the cause (for example a test that measures memory instead of racing a time limit, or a cleanup that waits for the process to release its files), not a longer timeout or a retry, and no assertion is weakened.
   - A repeat run proves it: each fixed test passes 30 times in a row while another `just test` runs at the same time, and on the CI run of the final commit. The backlog rows record the closing item and test.
 
+### F3-10 · Loop tooling: `just ready`, a loop script, CI during review
+- status: implementing
+- deps: F3-05
+- model: opus
+- done when:
+  - `just ready` is the one check an agent runs before it reports done. It rebases the item branch onto the dev branch (and stops with a clear message on a conflict), then runs check, lint, the format check, test and wasm-check through `mise`; the container tests when Docker or container files changed; the Windows msvc check where it can run; and each test the branch added, 5 times. It ends with one line: ready or not, and why. The implement skill and the implementer and fixer files require it.
+  - `scripts/loop.py` (also `just loop <cmd>`) does the orchestrator's mechanical steps: `start <id> <role>` (worktree, `mise trust`, status line, a `runs.md` row with the machine's date and time, and the agent prompt built from the ROADMAP entry and a template per role, printed for the orchestrator to send); `merge <id>` (rebase, the backlog re-render rule, fast-forward, `just test` with the flake rule, keep or reset, backlog files from the review's P2 list, worktree and branch cleanup, a `runs.md` row); and `status`. Each command is idempotent and refuses with a clear message when the state is wrong. e2e tests run each command on a scratch repo.
+  - CI runs during review: `start <id> reviewer` pushes the item branch and starts CI. `merge` refuses until CI is green on the exact commit it merges. Agents no longer wait on CI.
+  - One lock (a file under `.claude/loop/`) stops the post-merge suite, Docker builds and review test runs from overlapping on this machine; `just ready` and `merge` take it.
+  - The orchestrate skill uses these commands instead of the hand steps, and the hand-step text is deleted.
+
 ### F3-09 · Guardrails: architecture, comment and lint gates (decision 0013)
 - status: todo
-- deps: F3-08
+- deps: F3-08, F3-10
 - model: opus
 - done when:
   - CI has a lint job that runs `just lint` (Clippy on every crate and target, warnings denied) and `cargo fmt --check`, and fails the build on either. The tree passes both.
   - Dune-style bans: Clippy `disallowed-methods`/`disallowed-types` (in `clippy.toml`, with a reason that names the allowed path) ban the APIs that caused real mistakes here, except inside the module that owns them. At least: wall-clock and monotonic time outside the `Host` clock and the supervisor's clock module; `std::fs` and SQLite outside `dream`'s fs and store modules; `std::thread::sleep` and fixed sleeps in e2e tests (wait on an observable condition, as F3-07 and F3-08 did); raw `tokio::spawn` for line evaluation outside the session module. The Playwright tests ban `waitForTimeout` the same way, by a check in `just lint`. Existing uses are fixed or listed in a shrink-only allowlist.
   - A crate-boundary check (a script run by `just lint`, using `cargo metadata`) fails when a crate takes a forbidden dependency: only `dream` may use SQLite, the network server or the disk; `drsh` takes no I/O crate and no clock; `drsh-quickjs` reaches the world only through drsh's `Host`. Its error names the rule and the allowed path.
   - A comment check fails on code comments outside decision 0013's keep list, and on an `#[allow(...)]` with no reason. Existing comments are either removed (with the code reshaped where it needed explaining) or listed in an allowlist that the check lets only shrink.
+  - drsh also denies Clippy's `unwrap_used`, `arithmetic_side_effects`, `cast_precision_loss` and `indexing_slicing`, and the `dream` crate denies `unwrap_used`. The test harness gains a `wait_until` helper that the sleep ban points to.
+  - A hostile-input e2e test runs every builtin with empty, huge, deeply nested, negative, NaN, Unicode and wrong-type input, and asserts each returns a value or a named drsh error within the limits, never a panic, hang or raw debug text.
+  - The generated backlog table is no longer committed: `just backlog` prints it (and `--open`), `docs/repo/threat-model.md` links to the folder, and `--check` checks the files only.
   - Each check has an e2e test that shows it failing on a real past mistake from this repo's history (for example the misplaced doc comment from F3-03d, or a comment that justified a workaround), and passing on the fix.
   - AGENTS.md, docs/repo/ci.md, docs/repo/agent-rules.md, the implement and review skills and the implementer, reviewer and fixer files follow decision 0013. agent-rules.md has a table pairing each rule with what enforces it. The review skill gains a comment pass (the keep list from 0013) and stops raising what a gate already checks.
 

@@ -20,7 +20,7 @@ Every agent in this repo obeys these rules.
     a builtin at runtime.
 10. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
-11. Do not push. The orchestrator pushes when a feature is done.
+11. Push only your own item branch (`item/<id>`), and only to run CI on it. Never push the dev branch or `main`. The orchestrator merges and pushes the dev branch.
 
 **Open choices:** when the specs do not settle a behavior, pick the option an
 LLM agent would most likely predict: Nushell first, then common POSIX and CLI

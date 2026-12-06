@@ -84,13 +84,21 @@ When Danny closes an escalation (`[x]` with an answer), set the item back to
 
 ## Starting agents
 
-Use the Agent tool with `run_in_background: true`.
+Use the Agent tool with `subagent_type: general-purpose` and
+`run_in_background: true`. The orchestrator may run from another repo, so
+create the worktree yourself before an implementer starts:
+`git -C <repo> worktree add .claude/worktrees/<id> -b item/<id> <dev>`, then
+`mise trust` its `mise.toml`.
 
-| Role | subagent_type | model | isolation |
-|---|---|---|---|
-| implementer | `implementer` | The item's `model:` field | `worktree`, branch `item/<id>` cut from the dev branch |
-| reviewer | `reviewer` | `opus` | The item's worktree. It does not edit code. |
-| fixer | `fixer` | From the review's fix class | The item's worktree |
+| Role | model | works in |
+|---|---|---|
+| implementer | The item's `model:` field | The item's worktree |
+| reviewer | `opus` | The item's worktree. It does not edit code. |
+| fixer | `sonnet` (mechanical), `opus` (redesign or merge conflict), `haiku` (lint or format only) | The item's worktree |
+
+The first line of every prompt is
+`Read /…/.claude/agents/<role>.md first and follow it.` Tools are not on PATH,
+so every prompt says to run them through `mise exec --`.
 
 Every prompt contains:
 
@@ -134,7 +142,10 @@ VISION tie-break), append one row to `.claude/loop/decisions.tsv`:
    If the ids match, or the patches differ only in docs, the verdict stands.
    Otherwise one reviewer checks the new head before the merge.
 2. Run `git merge --ff-only item/<id>` on the dev branch, then `just test`.
-3. If `just test` is red, reset the dev branch to its last commit before the
+3. If `just test` is red because of a test with an open flaky row in the
+   backlog, rerun that test alone three times. If all pass, keep the merge,
+   add a row to `decisions.tsv`, and never delete the failing log before you
+   read it. Any other red result: reset the dev branch to its last commit before the
    merge, set the item to `fixing` with the failure output, and start a fixer.
 4. Write each of the review's `## P2 for the hardening backlog` items as a new
    file `docs/repo/backlog/<from>-<n>.md` (see the hardening backlog section

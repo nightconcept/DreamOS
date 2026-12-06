@@ -45,8 +45,10 @@ a test to get code to pass. See [tests.md](tests.md) and
   `dream` crate touches the network, the disk, SQLite or the clock.
 - **No placeholders**: no `todo!()`, `unimplemented!()`, stub returns or
   "for now" code. If you cannot finish, report blocked.
-- **Errors are values.** Use typed `Result`s. In production code, use
-  `unwrap()` and `expect()` only with a comment that proves the invariant.
+- **Errors are values.** Use typed `Result`s. In production code, never use
+  `unwrap()`. Use `expect("<the invariant that makes this safe>")` only when
+  an invariant guarantees the value; the message is the proof, not a comment
+  (decision 0013 bans comments).
 - **Cross-platform.** Code and tests run on Linux, Windows and macOS. Use
   `std::path`, and never hard-code `/` or a shell.
 - **UX matters.** Output text, colors, spacing and the banner are the product.

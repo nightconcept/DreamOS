@@ -32,7 +32,10 @@ just check && just test
 ```
 
 Record the summary lines. A red suite is a P0, even if the cause looks
-unrelated.
+unrelated, with one exception: a failing test that has an open flaky row in
+`docs/repo/backlog/` (its finding says "flaky" or "flaked"). Rerun that test
+alone three times. If all three pass and the branch touches no code that the
+test covers, record it as a P2 and go on. Otherwise it is a P0.
 
 ## 3. Prove every "done when" bullet
 

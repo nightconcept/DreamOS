@@ -1,7 +1,7 @@
 # 0013 · Lint and architecture checks are CI gates
 
 - Status: Accepted
-- Date: 2026-12-06
+- Date: 2026-12-05
 - Deciders: Danny ("It's time to add lint gates if that's what we need to get dune and pstack into it")
 - Supersedes: the standing rule "lint and format are never gates" (AGENTS.md, docs/repo/ci.md, agent-rules.md, the review skill)
 - Related: [0006](0006-least-surprise-for-llms.md), [0009](0009-sealed-source-available-primitives.md); docs/VISION.md (principles 1, 2, 4); research: `~/git/home/docs/research/poteto-agent-method.md`
@@ -26,7 +26,7 @@ Agents copy the nearest pattern. A workaround that a comment justifies spreads, 
 - The reviewer stops checking what a gate already checks, and gains a comment pass (after pstack's Comment Sicko) for what no check can judge.
 - agent-rules.md keeps a table that pairs each rule with what enforces it.
 
-## Amendment, 2026-12-06 (Danny)
+## Amendment, 2026-12-05 (Danny)
 
 "Lint and format issues should be fixed by haiku agents." Point 6 changes:
 formatting is also a CI gate (`cargo fmt --check`). A failure that is only lint
