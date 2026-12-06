@@ -75,6 +75,7 @@ All state lives in files, so a compacted or new session can carry on.
 | reviewer | `CHANGES_REQUESTED`, `redesign` | Item -> `fixing`. Start the fixer with `model: opus`. |
 | reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `.claude/loop/escalations.md`. |
 | fixer | done | Item -> `reviewing`. Start the reviewer (round N+1). |
+| CI or `just lint` | fails only on lint or format | Start a fixer with `model: haiku` that runs `just fmt`, applies the lint fixes and pushes. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
 | any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
 | any | Crashed or returned nothing | Retry once, then escalate. |
 

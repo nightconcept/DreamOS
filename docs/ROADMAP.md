@@ -356,7 +356,8 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 - deps: F3-08
 - model: opus
 - done when:
-  - CI has a lint job that runs `just lint` (Clippy on every crate and target, warnings denied) and fails the build on a warning. The tree passes it.
+  - CI has a lint job that runs `just lint` (Clippy on every crate and target, warnings denied) and `cargo fmt --check`, and fails the build on either. The tree passes both.
+  - Dune-style bans: Clippy `disallowed-methods`/`disallowed-types` (in `clippy.toml`, with a reason that names the allowed path) ban the APIs that caused real mistakes here, except inside the module that owns them. At least: wall-clock and monotonic time outside the `Host` clock and the supervisor's clock module; `std::fs` and SQLite outside `dream`'s fs and store modules; `std::thread::sleep` and fixed sleeps in e2e tests (wait on an observable condition, as F3-07 and F3-08 did); raw `tokio::spawn` for line evaluation outside the session module. The Playwright tests ban `waitForTimeout` the same way, by a check in `just lint`. Existing uses are fixed or listed in a shrink-only allowlist.
   - A crate-boundary check (a script run by `just lint`, using `cargo metadata`) fails when a crate takes a forbidden dependency: only `dream` may use SQLite, the network server or the disk; `drsh` takes no I/O crate and no clock; `drsh-quickjs` reaches the world only through drsh's `Host`. Its error names the rule and the allowed path.
   - A comment check fails on code comments outside decision 0013's keep list, and on an `#[allow(...)]` with no reason. Existing comments are either removed (with the code reshaped where it needed explaining) or listed in an allowlist that the check lets only shrink.
   - Each check has an e2e test that shows it failing on a real past mistake from this repo's history (for example the misplaced doc comment from F3-03d, or a comment that justified a workaround), and passing on the fix.

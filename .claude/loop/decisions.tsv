@@ -8,3 +8,4 @@ time	item	decision	reason	evidence
 2026-12-06 19:24	F3-07	add a flaky-test fix item ahead of F3-06	flaky gates block merges and cost reruns	pending-backlog.md
 2026-12-06 20:06	F3-08	add one item to fix the remaining flaky tests before F4	four flaky tests now cost reruns and red merges; F4's panel needs a trustworthy suite	runs.md
 2026-12-06 20:29	0013	lint and architecture checks become CI gates; F3-09 before F4	Danny reversed the no-lint-gate rule to bring in Dune and pstack practice	decisions/0013
+2026-12-06 20:30	0013	format becomes a gate; lint/format-only failures go to Haiku fixers; F3-09 adds Dune-style API bans	Danny: 'Lint and format issues should be fixed by haiku agents'; talk transcript	decisions/0013

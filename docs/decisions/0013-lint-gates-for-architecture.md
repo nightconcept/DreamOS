@@ -25,3 +25,16 @@ Agents copy the nearest pattern. A workaround that a comment justifies spreads, 
 - AGENTS.md, ci.md, agent-rules.md, the implement and review skills and the agent files change from "never a gate" to this decision.
 - The reviewer stops checking what a gate already checks, and gains a comment pass (after pstack's Comment Sicko) for what no check can judge.
 - agent-rules.md keeps a table that pairs each rule with what enforces it.
+
+## Amendment, 2026-12-06 (Danny)
+
+"Lint and format issues should be fixed by haiku agents." Point 6 changes:
+formatting is also a CI gate (`cargo fmt --check`). A failure that is only lint
+or format goes to a Haiku fixer, not to a full fix round, and does not need a
+new review when the fix changes only formatting or the lint's suggestion.
+
+Dune's main lesson, from Lauren Tan's talk "All Code Is Slop (Except Mine)":
+ban the APIs that need nuance to use well, except inside the one module that
+owns them, and put context in the directory structure. In Rust this is Clippy's
+`disallowed-methods` and `disallowed-types` with a reason that names the
+allowed path, plus the crate-boundary check.
