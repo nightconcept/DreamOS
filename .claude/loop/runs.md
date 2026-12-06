@@ -201,3 +201,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
 - 2026-12-06 19:19 | F3-04 | reviewer | opus | item/F3-04 | r3 died (machine slept); retry
 - 2026-12-06 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
+- 2026-12-06 19:24 | F3-04 | reviewer | opus | item/F3-04 | PASS r3, merged; post-merge just test: 1 flaky pixel-ratio failure, 5/5 reruns green; P2s held in pending-backlog.md
+- 2026-12-06 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started

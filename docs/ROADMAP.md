@@ -305,7 +305,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A browser test runs at device pixel ratio 2, and the terminal fits the viewport there.
 
 ### F3-04 · `verify-dream`: one way for agents to drive Dream
-- status: reviewing
+- status: done
 - deps: F3-02
 - model: opus
 - done when:
@@ -322,6 +322,14 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The hardening backlog moves out of the single table in `docs/repo/threat-model.md` into one file per row (`docs/repo/backlog/<from>-<n>.md`, with from, finding, severity, closed by and decision fields). Two items that close different rows can no longer conflict.
   - A script (`scripts/backlog.py`, also `just backlog`) renders the table in the threat model from those files, and an e2e test fails when the rendered table and the files disagree.
   - Every existing row moves over unchanged, with its `Closed by` value. The orchestrate skill's merge step writes new P2s as files.
+
+### F3-07 · Fix: flaky pixel-ratio browser test
+- status: implementing
+- deps: F3-03d
+- model: sonnet
+- done when:
+  - `tests/browser/pixel-ratio.spec.mjs` ("device pixel ratio 2, desktop … (dom renderer)") waits for an observable condition that the last column is drawn, not for time, before it reads pixels. It failed twice: `probe.last` was `[233,233,237,255]` where `probe.first` was `[72,94,48,255]`.
+  - The spec passes 30 runs in a row locally (`--repeat-each 30`) and on the CI run of the final commit. No assertion is weakened.
 
 ### F3-06 · `;` separates commands
 - status: todo
