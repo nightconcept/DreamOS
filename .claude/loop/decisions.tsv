@@ -13,3 +13,4 @@ time	item	decision	reason	evidence
 2026-12-05 20:57	F3-06	Danny chose 1B 2A on the orchestrator's recommendation; done-when bullets 1 and 3 reworded with him	chat	escalations.md
 2026-12-05 20:57	backlog	7 rows deferred past the MVP	Danny took the recommendation	docs/repo/backlog
 2026-12-05 20:57	F3-10	no just loop recipes; loop script lives with the orchestrate skill; just ready stays	Danny: 'Remove them from the just unless you tell them to do it'	chat
+2026-12-06 11:06	F4-04	promote the /ws/terminal cross-origin finding to its own P0 item before F4-02; run.json after SIGTERM promoted to P1 in F4-01	outside F4-01's contract; reproduced on dev 7866882 (101 Switching Protocols); SIGTERM is the conventional clean stop	reviews/F4-01-r1.md
