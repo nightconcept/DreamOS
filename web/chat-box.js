@@ -29,7 +29,7 @@ function toolSummary(name, input) {
 /**
  * The chat box: the `#chat` panel in index.html, drawn from a ChatChannel's
  * events, with a typed input that calls `channel.say`. Collapsed by default;
- * Ctrl+` opens and closes it, and Escape in it closes it. `onClose` gives the
+ * the corner button `#chat-open` or Ctrl+` opens it, Ctrl+` closes it, and Escape in it closes it. `onClose` gives the
  * focus back (to the terminal).
  */
 export function mountChatBox({ channel, onClose }) {
@@ -38,6 +38,7 @@ export function mountChatBox({ channel, onClose }) {
   const status = document.getElementById("chat-status");
   const form = document.getElementById("chat-form");
   const input = document.getElementById("chat-text");
+  const opener = document.getElementById("chat-open");
   const tools = new Map();
   const state = { online: false, attached: false, model: null, busy: false };
 
@@ -48,6 +49,7 @@ export function mountChatBox({ channel, onClose }) {
   function setOpen(open) {
     if (open === isOpen()) return;
     panel.hidden = !open;
+    opener.hidden = open;
     document.body.dataset.chat = open ? "open" : "closed";
     if (open) {
       input.focus();
@@ -171,6 +173,7 @@ export function mountChatBox({ channel, onClose }) {
     }
   }
 
+  opener.addEventListener("click", () => setOpen(true));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     send();

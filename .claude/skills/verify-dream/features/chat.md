@@ -2,7 +2,9 @@
 
 ## What it is
 
-The page has a chat box (F4-03, decision 0008). It is collapsed by default;
+The page has a chat box (F4-03, decision 0008). It is collapsed by default,
+with a quiet 30 px icon button in the bottom-right corner (`#chat-open`,
+named "Open the chat box (Ctrl+`)"; also the phone path) that opens it.
 **Ctrl+`** opens and closes it (Escape in the box closes it too), and the
 focus moves to the box's input and back to the terminal. When it is open it
 is a panel on the right (440 px, or 42% of the width), and the terminal
@@ -72,8 +74,8 @@ is already attached to Dream at ...`. When Claude Code exits, the box shows
 chat` exits 1. Ctrl-C ends `dream chat` with exit 0.
 
 Tests: `tests/e2e/tests/chat.rs` and `tests/browser/chat.spec.mjs`
-(screenshots `chat-closed-<scheme>.png`, `chat-open-<scheme>.png`,
-`chat-open-phone.png` in `target/browser/screenshots/`).
+(screenshots `chat-closed-<scheme>.png`, `chat-closed-phone-<scheme>.png`,
+`chat-open-<scheme>.png`, `chat-open-phone.png` in `target/browser/screenshots/`).
 
 ## Known limits
 
@@ -81,11 +83,12 @@ Tests: `tests/e2e/tests/chat.rs` and `tests/browser/chat.spec.mjs`
   into it.
 - The transcript lives in memory: a Dream restart clears it (Claude Code
   keeps its own session; `dream chat` starts a new one each time).
-- Text is shown as plain text: Markdown is not drawn. Each text is cut at
+- Text is shown as plain text: Markdown is not drawn (backlog
+  `f4-03-r1-01`; the in-memory transcript is `f4-03-r1-02`). Each text is cut at
   64 KiB, with a note of how much was cut; a message is at most 64 KiB.
 - No stop button: Ctrl-C on `dream chat` ends the session.
 - Claude Code has no host tool at all, so it cannot work on the DreamOS repo
-  from the box; that needs a decision (see the F4-03 report).
+  from the box (decided with Danny; a repo mode comes with F9-07).
 - On Windows, `--claude` must name an `.exe` (a `claude.cmd` shim is not
   found by name).
 - No voice yet. `web/chat.js` (the channel: `say(text)`, `subscribe(fn)`)

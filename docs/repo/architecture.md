@@ -258,7 +258,8 @@ target/              every build and test output (gitignored)
     runs a line. The page draws the box (`web/chat-box.js`) from
     `web/chat.js`, a channel with no DOM (`say(text)`, `subscribe(fn)`), so
     voice input and speech output can join it later. The box is collapsed
-    by default; Ctrl+` opens and closes it (VS Code's panel key; no shell,
+    by default, with a small icon button in the bottom-right corner
+    (`#chat-open`) that opens it; Ctrl+` opens and closes it (VS Code's panel key; no shell,
     readline or Dream key uses it), and the terminal ignores that key.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
     messages are keystrokes, and the server sends drsh's output back as text.
