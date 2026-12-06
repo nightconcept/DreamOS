@@ -143,6 +143,9 @@ that are not closed and have no decision. See
 | F3-05 r2 | Backlog file-name order breaks at round r10+ or past 99 rows per round |  |
 | F3-05 r2 | `scripts/backlog.py` uses `write_text(newline=)` (Python 3.10+); a plain `open(..., newline="\\n")` works everywhere |  |
 | F3-05 r3 | The merge rule's marker grep and the script's marker check differ slightly (harmless) |  |
+| F3-06 r1 | Installing an app and using it on the same line fails with `unknown command`; a hint now explains (see f3-06-r2-01) | F3-06 · the unknown-command hint for an app installed on the same line |
+| F3-06 r2 | The app-install hint matches any token containing `apps/<name>`, so `mkdir /apps/hiya; hi` and `ls /myapps/hi; hi` show it though nothing installed the app |  |
+| F3-06 r2 | Empty bodies are inconsistent: `each { ; }` gives `[]` (Nushell gives `[1]`); `(;)` gives `null` while `()` and `{ \|x\| }` are errors |  |
 | F3-07 r1 | `verify-dream.spec.mjs` failed once on Windows with EPERM while removing its temp folder (CI run 47605182964) → F3-08 | F3-08 · verify-dream.spec.mjs (down waits until Windows has closed dream's files) |
 | F3-08 r1 | `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` can still race in theory (B's one line must start within A's 2 s sleep); its comment "however slow the machine is" claims too much |  |
 | F3-08 r1 | If PowerShell fails to start in `waitReleased`, `down` reports "pid N still runs", which can mislead |  |
