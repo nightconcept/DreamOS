@@ -219,3 +219,4 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 20:19 | F3-06 | reviewer | opus | item/F3-06 | started r1
 - 2026-12-06 20:21 | F3-07 | reviewer | opus | item/F3-07 | PASS r1, merged
 - 2026-12-06 20:21 | F3-08 | implementer | opus | item/F3-08 | started
+- 2026-12-06 20:25 | F3-06 | reviewer | opus | item/F3-06 | NEEDS_DANNY r1 (; in brackets; output with sleep) + P1 second clear
