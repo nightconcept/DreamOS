@@ -42,12 +42,12 @@ pub fn own_page(headers: &HeaderMap) -> Result<(), &'static str> {
 
 fn local_host(headers: &HeaderMap) -> Result<&str, &'static str> {
     match headers.get(header::HOST).and_then(|h| h.to_str().ok()) {
-        Some(host) if is_local(host) => Ok(host),
+        Some(host) if is_localhost_or_ip(host) => Ok(host),
         _ => Err("forbidden: the Host header must be localhost or an IP address"),
     }
 }
 
-fn is_local(host: &str) -> bool {
+fn is_localhost_or_ip(host: &str) -> bool {
     let port_ok = |port: &str| {
         port.is_empty()
             || port

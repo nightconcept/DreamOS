@@ -123,6 +123,21 @@ impl Assets {
     }
 }
 
+/// Every response says that no other site may frame Dream's page. A framed
+/// page would pass the terminal's own-page check.
+pub async fn refuse_framing(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    response
+}
+
 /// Serve a file from `web/`. `/` and paths ending in `/` serve `index.html`.
 async fn asset(State(assets): State<Arc<Assets>>, uri: Uri) -> Response {
     let mut path = uri.path().trim_start_matches('/').to_owned();

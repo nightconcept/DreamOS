@@ -728,6 +728,7 @@ pub fn plain(text: &str) -> String {
 /// An HTTP response: status and body text.
 pub struct Page {
     pub status: u16,
+    pub headers: Vec<(String, String)>,
     pub body: String,
 }
 
@@ -812,11 +813,25 @@ pub fn get(url: &str) -> Result<Page, Error> {
         .call()
         .map_err(|e| Error::new(format!("GET {url} failed: {e}")))?;
     let status = resp.status().as_u16();
+    let headers = resp
+        .headers()
+        .iter()
+        .map(|(k, v)| {
+            (
+                k.as_str().to_ascii_lowercase(),
+                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+            )
+        })
+        .collect();
     let body = resp
         .body_mut()
         .read_to_string()
         .map_err(|e| Error::new(format!("GET {url}: reading body failed: {e}")))?;
-    Ok(Page { status, body })
+    Ok(Page {
+        status,
+        headers,
+        body,
+    })
 }
 
 /// The terminal WebSocket. Output collects into a screen that `expect` reads.
