@@ -241,3 +241,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 08:31 | F3-10 | reviewer | opus | item/F3-10 | started r2
 - 2026-12-06 08:42 | F3-10 | reviewer | opus | item/F3-10 | PASS r2, merged by hand (log target/loop/merge-F3-10.log); P2s as files
 - 2026-12-06 08:42 | F3-09 | implementer | opus | item/F3-09 | started
+- 2026-12-06 09:36 | F3-09 | reviewer | opus | item/F3-09 | started r1; CI already success on 49837f5: https://github.com/nightconcept/DreamOS/actions/runs/47679108490
+- 2026-12-06 09:50 | F3-09 | fixer | sonnet | item/F3-09 | started r1
+- 2026-12-06 10:00 | F3-09 | reviewer | opus | item/F3-09 | started r2; pushed item/F3-09 and started CI on af21724
