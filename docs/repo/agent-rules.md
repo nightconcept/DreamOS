@@ -54,3 +54,10 @@ decision:
 - Then run `just backlog` to render the table, and commit the files and the
   table together. `just backlog --open` lists rows with no `closed-by` and no
   decision. `just test` fails when the table and the files disagree.
+- **Rebase conflicts in the table:** two branches that change rows next to
+  each other conflict in `threat-model.md`, never in the row files. If that
+  is the only conflicted file (besides new files under `docs/repo/backlog/`
+  that differ), take either side of `threat-model.md`, run `just backlog`,
+  `git add -A`, and `git rebase --continue`. `just backlog` also repairs
+  conflict markers left inside the generated table. Do not edit the table
+  by hand, and do not start a fixer for this conflict.

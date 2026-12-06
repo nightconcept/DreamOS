@@ -96,3 +96,93 @@ fn open_lists_only_rows_with_no_closed_by_and_no_decision() {
         "closed: {text}"
     );
 }
+
+fn git(at: &Path, args: &[&str]) -> Output {
+    Command::new("git")
+        .current_dir(at)
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .expect("run git")
+}
+
+fn git_ok(at: &Path, args: &[&str]) {
+    let out = git(at, args);
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// Two branches that each add a row, the rows sorting next to each other,
+/// conflict in the generated table. `just backlog` repairs the file.
+#[test]
+fn a_rebase_conflict_in_the_table_is_repaired_by_render() {
+    let tmp = copy_of_repo();
+    let at = tmp.path();
+    let row = |n: &str| {
+        fs::write(
+            at.join(format!("docs/repo/backlog/f9-99-r1-{n}.md")),
+            format!("from: F9-99 r1\nfinding: Gap {n}\nseverity: P2\nclosed-by:\ndecision:\n"),
+        )
+        .unwrap();
+    };
+    git_ok(at, &["init", "-q", "-b", "dev"]);
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "base"]);
+    git_ok(at, &["checkout", "-q", "-b", "item"]);
+    row("02");
+    assert!(backlog(at, &[]).status.success());
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "item row"]);
+    git_ok(at, &["checkout", "-q", "dev"]);
+    row("01");
+    assert!(backlog(at, &[]).status.success());
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "dev row"]);
+    git_ok(at, &["checkout", "-q", "item"]);
+
+    let rebase = git(at, &["rebase", "dev"]);
+    assert!(!rebase.status.success(), "expected a conflict");
+    let doc_path = at.join("docs/repo/threat-model.md");
+    let doc = fs::read_to_string(&doc_path).unwrap();
+    assert!(doc.contains("<<<<<<<"), "the table has conflict markers");
+    assert!(!backlog(at, &["--check"]).status.success());
+
+    // Leave the markers in place: `just backlog` must repair them.
+    assert!(backlog(at, &[]).status.success());
+    let doc = fs::read_to_string(&doc_path).unwrap();
+    assert!(!doc.contains("<<<<<<<") && !doc.contains(">>>>>>>"));
+    assert!(doc.contains("| F9-99 r1 | Gap 01 |") && doc.contains("| F9-99 r1 | Gap 02 |"));
+    assert!(backlog(at, &["--check"]).status.success());
+
+    git_ok(at, &["add", "-A"]);
+    let cont = Command::new("git")
+        .current_dir(at)
+        .env("GIT_EDITOR", "true")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "rebase",
+            "--continue",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cont.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cont.stderr)
+    );
+    assert!(backlog(at, &["--check"]).status.success());
+}
