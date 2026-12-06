@@ -203,3 +203,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
 - 2026-12-06 19:24 | F3-04 | reviewer | opus | item/F3-04 | PASS r3, merged; post-merge just test: 1 flaky pixel-ratio failure, 5/5 reruns green; P2s held in pending-backlog.md
 - 2026-12-06 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started
+- 2026-12-06 19:27 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r1 (adjacent-row table conflicts need a re-render merge rule; rebase + 4 F3-03d rows)
+- 2026-12-06 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
