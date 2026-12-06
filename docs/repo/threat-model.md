@@ -58,10 +58,10 @@ that are not closed and have no decision. See
 | F2-02 r2 | `[1] == [1.0]` is false while `1 == 1.0` is true | F3-03a · an_int_equals_the_same_float_inside_lists_and_records |
 | F2-02 r2 | The per-line panic guard has no test (no input reaches it); it cannot catch a stack overflow | F3-03b · a_panic_in_a_line_is_one_error_and_undoes_the_line |
 | F2-03 r1 | Line breaks are converted after the 1 MiB output check: a table near the cap can exceed it by about 1 KB | F3-03a · text_with_many_line_breaks_counts_them_toward_the_output_limit |
-| F2-03 r1 | Error text does not count toward the output cap (bounded to about 250 KB by the 64 KiB input limit) |  |
+| F2-03 r1 | Error text does not count toward the output cap (bounded to about 250 KB by the 64 KiB input limit) | deferred past the MVP (Danny, 2026-12-05) |
 | F2-03 r1 | The `╰── label` row of an error is not cut to the terminal width, so it wraps on a phone | F3-03a · the_label_of_an_error_is_cut_to_a_narrow_terminal |
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells | F3-03a · records_with_different_columns_draw_one_table_with_empty_cells |
-| F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |  |
+| F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) | deferred past the MVP (Danny, 2026-12-05) |
 | F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-03d · pixel-ratio.spec.mjs: the terminal fits the viewport and draws every column (DPR 2 and 3, desktop and phone) |
 | F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) | F3-03b · du_and_a_big_recursive_copy_work_on_a_full_filesystem |
 | F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
@@ -75,7 +75,7 @@ that are not closed and have no decision. See
 | F2-05 r1 | drsh.md mentions Nushell's `$in` for `update`, but drsh has no `$in` (an LLM will write it and fail) | F3-03a · in_is_the_input_of_a_block |
 | F2-05 r1 | `sort-by` help shows a required column; the code and drsh.md allow none | F3-03a · sort_by_help_shows_the_column_is_optional |
 | F2-05 r1 | `get "a.b"` splits a quoted name on its dots; Nushell keeps it as one name | F3-03a · get_keeps_a_quoted_name_with_dots_as_one_name |
-| F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh |  |
+| F2-06-pre r1 | A deterministic time budget: the app call time limit uses a real clock inside drsh | deferred past the MVP (Danny, 2026-12-05) |
 | F2-06-pre r1 | Block `eval` and `Function` when apps get the PRD §5 safety profile | F3-03c · eval_and_function_constructors_are_blocked_in_an_app |
 | F2-06-pre r2 | No cap on sessions; each session reserves a 256 MiB stack (908 of 1,000 sockets reached the prompt) | F3-03b · a_65th_session_is_refused_with_a_clear_message |
 | F2-06-pre r2 | Local-time `Date` methods use the host time zone | F3-03c · local_time_in_an_app_uses_the_recorded_offset_not_the_host_time_zone |
@@ -85,8 +85,8 @@ that are not closed and have no decision. See
 | F2-06 r1 | `which` adds the `path` column only when an app is in the table; Nushell always shows it | F3-03c · which_always_has_a_path_column_and_finds_no_word_operator |
 | F2-06 r1 | `--top=5` style flags are rejected | F3-03c · an_app_takes_a_flag_with_an_equals_sign |
 | F2-06 r1 | `Ls`/`LS` load as their own command on case-insensitive host filesystems | F3-03c · an_app_may_not_take_a_builtins_name_in_another_letter_case |
-| F2-06 r2 | A stuck native app call keeps a core and up to 64 MiB until its built-in returns (possibly days); 4 of them make every app call fail with `drsh::app::busy` process-wide |  |
-| F2-06 r2 | The stuck-call counter is checked then raised in two steps: concurrent sessions can exceed 4 |  |
+| F2-06 r2 | A stuck native app call keeps a core and up to 64 MiB until its built-in returns (possibly days); 4 of them make every app call fail with `drsh::app::busy` process-wide | deferred past the MVP (Danny, 2026-12-05) |
+| F2-06 r2 | The stuck-call counter is checked then raised in two steps: concurrent sessions can exceed 4 | deferred past the MVP (Danny, 2026-12-05) |
 | F2-06 r2 | The `busy` message says stuck calls "ran past their time limit", but Ctrl-C-abandoned calls count too | F3-03c · at_most_four_stuck_app_calls_run_at_once |
 | F2-06 r2 | A Ctrl-C in the same message as Enter (a paste) does not stop the line | F3-03c · ctrl_c_in_the_same_message_as_enter_stops_the_app |
 | F2-06 r2 | Keys typed during an app call run after the line, but keys typed during `sleep` are dropped (inconsistent) | F3-03c · keys_typed_while_sleep_waits_run_after_it_as_during_an_app_call |
@@ -100,7 +100,7 @@ that are not closed and have no decision. See
 | F3-02 r1 | The journal and history tables grow without bound (no cap or retention yet) | F3-03b · the_store_keeps_the_newest_10000_commits_and_history_lines |
 | F3-02 r1 | A panic during a line reuses the shared state as it was left; the next commit could save that line half-applied (no input reaches a panic today) | F3-03b · a_panic_inside_a_file_change_saves_nothing_of_its_line, a_panic_while_a_line_commits_saves_nothing_of_it |
 | F3-02 r1 | DREAM_FAULT cannot target the commit a waiting line makes when its timer fires; the conformance suite has no boundary kill there | F3-03b · a_kill_at_each_boundary_of_a_waiting_lines_commit_recovers |
-| F3-02 r1 | Every line costs two full disk syncs, even a read-only line |  |
+| F3-02 r1 | Every line costs two full disk syncs, even a read-only line | deferred past the MVP (Danny, 2026-12-05) |
 | F3-02 r1 | A line that changes more than 256 paths rewrites the whole file table | F3-03b · a_line_that_changes_many_paths_conflicts_only_with_lines_in_its_folder |
 | F3-02 r1 | After a reconnect, the greeting prints on the same line as the old prompt (cosmetic) | F3-03d · the greeting after a reconnect starts on its own line, not after the old prompt |
 | F3-02 r1 | History is per tab; Nushell shares history across sessions by default (decision 0006 says follow Nushell) | F3-03b · history_is_shared_and_a_reconnecting_tab_keeps_its_own_folder |
@@ -123,6 +123,7 @@ that are not closed and have no decision. See
 | F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | moved to F3-06 |
 | F3-03d r1 | `$DREAM_HOME/port` stays after Dream exits (a stale port makes the healthcheck unhealthy; harmless) |  |
 | F3-03d r1 | Wide (CJK) characters typed across a line wrap leave duplicated rows and throw off the repaint row count |  |
+| F3-03d r1 | At device pixel ratio 2–3 the headless WebGL screenshot is blank (a headless SwiftShader quirk; the terminal fits and the canvas size is right); a one-time manual check on a real Retina screen and phone is also open | deferred past the MVP (Danny, 2026-12-05) |
 | F3-03d r2 | `write_port` sits between `addresses`'s doc comment and its function (`main.rs:198`) |  |
 | F3-03d r2 | The atomic port-file write has no test that fails without it |  |
 | F3-04 r1 | Two helpers running at once lose updates to `current.json`, so run numbers repeat |  |

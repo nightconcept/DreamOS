@@ -10,3 +10,6 @@ time	item	decision	reason	evidence
 2026-12-05 20:29	0013	lint and architecture checks become CI gates; F3-09 before F4	Danny reversed the no-lint-gate rule to bring in Dune and pstack practice	decisions/0013
 2026-12-05 20:30	0013	format becomes a gate; lint/format-only failures go to Haiku fixers; F3-09 adds Dune-style API bans	Danny: 'Lint and format issues should be fixed by haiku agents'; talk transcript	decisions/0013
 2026-12-05 20:39	retro	adopt retro candidates 1-5: F3-10 loop tooling; steering contradictions fixed directly; Clippy, hostile-input test and uncommitted backlog table folded into F3-09	Danny: 'Go ahead'	retro-2026-12-06.md
+2026-12-05 20:57	F3-06	Danny chose 1B 2A on the orchestrator's recommendation; done-when bullets 1 and 3 reworded with him	chat	escalations.md
+2026-12-05 20:57	backlog	7 rows deferred past the MVP	Danny took the recommendation	docs/repo/backlog
+2026-12-05 20:57	F3-10	no just loop recipes; loop script lives with the orchestrate skill; just ready stays	Danny: 'Remove them from the just unless you tell them to do it'	chat

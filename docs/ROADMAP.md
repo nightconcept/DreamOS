@@ -332,13 +332,13 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The spec passes 30 runs in a row locally (`--repeat-each 30`) and on the CI run of the final commit. No assertion is weakened.
 
 ### F3-06 · `;` separates commands
-- status: blocked
+- status: fixing
 - deps: F3-02
 - model: sonnet
 - done when:
-  - `;` ends a pipeline and starts the next one on the same line, as in Nushell. `mkdir d; touch d/x` makes the folder `d` and the file `d/x`. A pipeline's output is shown before the next one runs, and the line's result is the last pipeline's.
+  - `;` ends a pipeline and starts the next one on the same line, as in Nushell. `mkdir d; touch d/x` makes the folder `d` and the file `d/x`. Each pipeline's output is shown in order when the line ends (as `sleep` already waits after the line), and the line's result is the last pipeline's. (Reworded with Danny, 2026-12-05.)
   - An error in one pipeline stops the line there, as in Nushell. Later pipelines do not run, and files they would touch stay unchanged.
-  - `;` inside quotes, blocks and records keeps its current meaning. A trailing `;` and `;;` behave as in Nushell.
+  - `;` inside quotes and records keeps its current meaning. Inside `( )` and `{ }` blocks, `;` separates statements as in Nushell: `(mkdir g; touch g/x)` runs both, and `each { |x| let y = $x * 2; $y }` returns each `$y`; a block's result is its last statement's. A trailing `;` and `;;` behave as in Nushell. (Changed with Danny, 2026-12-05.)
   - The whole line is still one journal entry and one commit, so a crash cannot save half of it. e2e tests prove each bullet, and drsh.md documents `;`.
 
 ### F3-08 · Fix: load-sensitive and Windows-flaky tests

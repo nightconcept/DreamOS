@@ -18,3 +18,5 @@ Each reviewer agreed to defer. Danny: "defer all" or name rows to fix now.
 5. A stuck native call can run for days (needs a killable app process)
 6. Stuck-call cap can overshoot (bounded by the 64-session cap)
 7. Blank headless WebGL screenshot at DPR 2–3 (headless quirk); plus a one-time manual check on a real Retina screen and phone, or drop it
+
+### Resolved 2026-12-05: Danny took the orchestrator's recommendations. F3-06: Q1 → B (`;` separates statements in `( )` and `{ }`), Q2 → A (output in order at line end; bullet reworded). After-MVP batch: all 7 deferred (row files record it).
