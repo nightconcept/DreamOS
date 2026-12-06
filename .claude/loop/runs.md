@@ -269,3 +269,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 14:38 | F4-02 | merge | - | item/F4-02 | PASS r4, merged 179c748; 11 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-02-20261206-143525.log
 - 2026-12-06 14:38 | F4-03 | implementer | opus | item/F4-03 | started
 - 2026-12-06 14:50 | F5-01 | implementer | opus | item/F5-01 | started
+- 2026-12-06 15:14 | F5-01 | reviewer | opus | item/F5-01 | started r1; pushed item/F5-01 and started CI on 79ed71b
+- 2026-12-06 15:18 | F4-03 | reviewer | opus | item/F4-03 | started r1; pushed item/F4-03 and started CI on e879ee9
+- 2026-12-06 15:30 | loop | orchestrator | - | - | paused by Danny for a move to another computer; cron 5d263ae6 deleted; F4-03 and F5-01 panel seats stopped; HANDOFF.md written

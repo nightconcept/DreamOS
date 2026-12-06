@@ -415,7 +415,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
     - `dream run` in both modes, and when no instance is running
 
 ### F4-03 · Chat box: a window onto an external Claude Code session
-- status: implementing
+- status: reviewing
 - deps: F4-02
 - model: opus
 - done when:
@@ -442,7 +442,7 @@ A tool is a TypeScript app in `/apps`. drsh runs it with the app runtime from
 F2-06, so tools need no separate runtime.
 
 ### F5-01 · Tools in /apps
-- status: implementing
+- status: reviewing
 - deps: F4-02
 - model: opus
 - done when:

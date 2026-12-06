@@ -32,6 +32,12 @@ All state lives in files, so a compacted or new session can carry on.
 - **`/orchestrate stop`**: CronDelete the job. Let running agents finish.
 - **`/orchestrate status`**: run `loop.py status` and print its output.
 
+## Handoff
+
+If `HANDOFF.md` exists at the repo root, the loop was paused for a move to
+another computer. Before the first tick, follow it, then delete it in its own
+commit (`git rm HANDOFF.md`). Never start agents while it exists.
+
 ## Tick
 
 1. **Re-arm.** Cron jobs expire after 7 days. If the job in `.claude/loop/cron.md` is 6
