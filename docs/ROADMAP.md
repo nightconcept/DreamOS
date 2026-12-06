@@ -425,7 +425,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
   - e2e tests use a scripted stand-in for Claude Code. A message asks for a change, the stand-in calls `dream_run` over MCP, and both the change and the reply appear in the box. A browser screenshot shows the box open and closed in both themes.
 
 ### F4-04 · Fix: the web terminal's WebSocket refuses other origins
-- status: reviewing
+- status: done
 - deps: F4-01
 - model: opus
 - review: panel
