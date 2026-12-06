@@ -48,14 +48,22 @@ for (const ratio of [2, 3]) {
         await page.locator("#terminal .xterm").click();
         await page.keyboard.type("echo fits");
         await page.keyboard.press("Enter");
+        // The command has run when its output line `fits` is on screen with a
+        // fresh prompt under it. A bare prompt is not enough: the first prompt
+        // is already there before the shell has echoed what was typed, and the
+        // echo and the new prompt would then land on the screen after the
+        // blocks below are drawn.
         await expect
           .poll(() =>
             page.evaluate(() => {
               const b = window.dreamTerminal.buffer.active;
-              return b.getLine(b.baseY + b.cursorY).translateToString(true).trimEnd();
+              const lines = [];
+              for (let y = 0; y <= b.baseY + b.cursorY; y++) lines.push(b.getLine(y).translateToString(true).trimEnd());
+              const out = lines.lastIndexOf("fits");
+              return out >= 0 && lines[lines.length - 1] === "❯";
             }),
           )
-          .toBe("❯");
+          .toBe(true);
         const m = await page.evaluate(() => {
           const t = window.dreamTerminal;
           const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
@@ -112,6 +120,15 @@ for (const ratio of [2, 3]) {
         await page.evaluate(
           () => new Promise((done) => window.dreamTerminal.write(`\x1b[2J\x1b[H${"█".repeat(window.dreamTerminal.cols)}`, done)),
         );
+        // `write` calls back when the text is parsed, not when it is drawn: the
+        // DOM renderer paints the rows in a later animation frame. Wait until
+        // the first row in the page holds all the blocks, then for one more
+        // frame so the browser has painted them.
+        await page.waitForFunction(
+          (cols) => document.querySelector(".xterm-rows > div")?.textContent === "█".repeat(cols),
+          m.cols,
+        );
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
         const png = await page.screenshot({ path: join(SCREENSHOTS, `pixel-ratio-${ratio}-${name}.png`) });
         const probe = await page.evaluate(
           async ({ shot, ratio, cell, left, top }) => {
