@@ -4,7 +4,8 @@
   backlog.py            render the table into docs/repo/threat-model.md; this
                         also repairs a file left with git conflict markers
                         inside the generated section (a rebase conflict)
-  backlog.py --check    exit 1 if the table and the files disagree
+  backlog.py --check    exit 1 if the table and the files disagree, or the
+                        file holds any conflict marker
   backlog.py --open     list rows with no Closed by and no decision
   (add --root DIR to use another copy of the repo)
 
@@ -61,6 +62,9 @@ def current_block(text):
     return re.search(re.escape(BEGIN) + r".*" + re.escape(END), text, re.S)
 
 
+MARKER = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
+
+
 def main(argv):
     global ROOT, DIR, DOC
     sys.stdout.reconfigure(encoding="utf-8")  # rows hold non-ASCII (Windows is cp1252)
@@ -85,13 +89,16 @@ def main(argv):
         print(f"{n} open of {len(rows)} rows")
         return 0
     if "--check" in argv:
+        if MARKER.search(text):
+            print("threat-model.md has git conflict markers; run `just backlog`, or resolve by hand")
+            return 1
         if m.group(0) != block:
             print("threat-model.md backlog table differs from docs/repo/backlog/*.md; run `just backlog`")
             return 1
         print(f"backlog ok: {len(rows)} rows")
         return 0
     fixed = text[: m.start()] + block + text[m.end():]
-    if re.search(r"^(<{7}|={7}|>{7})( |$)", fixed, re.M):
+    if MARKER.search(fixed):
         sys.exit(f"{DOC}: conflict markers outside the generated table; resolve them by hand")
     DOC.write_text(fixed, encoding="utf-8", newline="\n")
     print(f"wrote {len(rows)} rows to {DOC.relative_to(ROOT)}")

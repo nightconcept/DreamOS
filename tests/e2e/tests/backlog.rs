@@ -186,3 +186,127 @@ fn a_rebase_conflict_in_the_table_is_repaired_by_render() {
     );
     assert!(backlog(at, &["--check"]).status.success());
 }
+
+/// Append `suffix` to line `idx` (0-based) of the threat model.
+fn edit_prose(at: &Path, idx: usize, suffix: &str) {
+    let path = at.join("docs/repo/threat-model.md");
+    let doc = fs::read_to_string(&path).unwrap();
+    let mut lines: Vec<String> = doc.lines().map(String::from).collect();
+    lines[idx].push_str(suffix);
+    fs::write(&path, lines.join("\n") + "\n").unwrap();
+}
+
+/// Start a rebase of `item` onto `dev` where each side adds a row (adjacent
+/// in the table) and edits one prose line of the threat model. Leaves the
+/// repo in the conflicted state.
+fn conflicted_rebase(at: &Path, item_line: usize, dev_line: usize) {
+    let row = |n: &str| {
+        fs::write(
+            at.join(format!("docs/repo/backlog/f9-98-r1-{n}.md")),
+            format!("from: F9-98 r1\nfinding: Gap {n}\nseverity: P2\nclosed-by:\ndecision:\n"),
+        )
+        .unwrap();
+    };
+    assert!(
+        !fs::read_to_string(at.join("docs/repo/threat-model.md"))
+            .unwrap()
+            .is_empty()
+    );
+    git_ok(at, &["init", "-q", "-b", "dev"]);
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "base"]);
+    git_ok(at, &["checkout", "-q", "-b", "item"]);
+    row("02");
+    edit_prose(at, item_line, " (ITEM PROSE)");
+    assert!(backlog(at, &[]).status.success());
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "item"]);
+    git_ok(at, &["checkout", "-q", "dev"]);
+    row("01");
+    edit_prose(at, dev_line, " (DEV PROSE)");
+    assert!(backlog(at, &[]).status.success());
+    git_ok(at, &["add", "-A"]);
+    git_ok(at, &["commit", "-q", "-m", "dev"]);
+    git_ok(at, &["checkout", "-q", "item"]);
+    let rebase = git(at, &["rebase", "dev"]);
+    assert!(!rebase.status.success(), "expected a conflict");
+}
+
+/// The documented merge flow: both sides edit prose outside the table (on
+/// different lines) and add adjacent rows. Leave the markers, run
+/// `just backlog`, `git add`, `git rebase --continue`: both prose edits stay.
+#[test]
+fn the_documented_merge_flow_keeps_prose_edits_from_both_sides() {
+    let tmp = copy_of_repo();
+    let at = tmp.path();
+    conflicted_rebase(at, 0, 19);
+    let doc_path = at.join("docs/repo/threat-model.md");
+    assert!(fs::read_to_string(&doc_path).unwrap().contains("<<<<<<<"));
+
+    let out = backlog(at, &[]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let doc = fs::read_to_string(&doc_path).unwrap();
+    assert!(!doc.contains("<<<<<<<") && !doc.contains(">>>>>>>") && !doc.contains("\n=======\n"));
+    assert!(doc.contains("(ITEM PROSE)"), "item's prose edit lost");
+    assert!(doc.contains("(DEV PROSE)"), "dev's prose edit lost");
+    assert!(doc.contains("| F9-98 r1 | Gap 01 |") && doc.contains("| F9-98 r1 | Gap 02 |"));
+
+    git_ok(at, &["add", "docs/repo/threat-model.md"]);
+    let cont = Command::new("git")
+        .current_dir(at)
+        .env("GIT_EDITOR", "true")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "rebase",
+            "--continue",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        cont.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cont.stderr)
+    );
+    let doc = fs::read_to_string(&doc_path).unwrap();
+    assert!(doc.contains("(ITEM PROSE)") && doc.contains("(DEV PROSE)"));
+    assert!(backlog(at, &["--check"]).status.success());
+}
+
+/// Both sides edit the same prose line, so a marker sits outside the table.
+/// `just backlog` must refuse and leave the file as it is.
+#[test]
+fn a_conflict_marker_outside_the_table_makes_render_refuse() {
+    let tmp = copy_of_repo();
+    let at = tmp.path();
+    conflicted_rebase(at, 0, 0);
+    let doc_path = at.join("docs/repo/threat-model.md");
+    let before = fs::read(&doc_path).unwrap();
+
+    let out = backlog(at, &[]);
+    assert!(!out.status.success(), "render must refuse");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains("conflict markers outside the generated table"),
+        "{err}"
+    );
+    assert_eq!(fs::read(&doc_path).unwrap(), before, "file must not change");
+}
+
+#[test]
+fn check_fails_when_the_file_has_any_conflict_marker() {
+    let tmp = copy_of_repo();
+    let path = tmp.path().join("docs/repo/threat-model.md");
+    assert!(backlog(tmp.path(), &["--check"]).status.success());
+    let doc = fs::read_to_string(&path).unwrap();
+    fs::write(&path, format!("<<<<<<< HEAD\n{doc}")).unwrap();
+    let out = backlog(tmp.path(), &["--check"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stdout).contains("conflict markers"));
+}

@@ -119,12 +119,15 @@ VISION tie-break), append one row to `.claude/loop/decisions.tsv`:
 
 1. Rebase `item/<id>` onto the dev branch. If the rebase has conflicts, abort
    it and start a fixer (`opus`) to resolve them, then review again.
-   One exception: if the only conflicted files are `docs/repo/threat-model.md`
-   (the generated backlog table) and/or files under `docs/repo/backlog/` that
-   each side added (not the same file), take either side of
-   `threat-model.md`, run `just backlog` (it also repairs conflict markers
-   inside the table), run `git add -A` and `git rebase --continue`. Only
-   generated docs changed, so the verdict stands.
+   One exception: if the only conflicted file is `docs/repo/threat-model.md`
+   (the generated backlog table), leave the conflict markers in it and run
+   `just backlog`. It re-renders the table and keeps both sides' edits outside
+   the table. Check that no markers remain (`grep -nE '^(<{7}|={7}|>{7})'
+   docs/repo/threat-model.md` prints nothing), run
+   `git add docs/repo/threat-model.md`, then `git rebase --continue`. If
+   `just backlog` refuses (a marker outside the generated table, or a conflict
+   in a backlog row file), abort the rebase and start a fixer. Only generated
+   docs changed, so the verdict stands.
    After a clean rebase, compare `git patch-id` of the reviewed head with the
    new head (`git diff <base>...<head> | git patch-id --stable`, per side).
    If the ids match, or the patches differ only in docs, the verdict stands.

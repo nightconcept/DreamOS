@@ -56,8 +56,9 @@ decision:
   decision. `just test` fails when the table and the files disagree.
 - **Rebase conflicts in the table:** two branches that change rows next to
   each other conflict in `threat-model.md`, never in the row files. If that
-  is the only conflicted file (besides new files under `docs/repo/backlog/`
-  that differ), take either side of `threat-model.md`, run `just backlog`,
-  `git add -A`, and `git rebase --continue`. `just backlog` also repairs
-  conflict markers left inside the generated table. Do not edit the table
-  by hand, and do not start a fixer for this conflict.
+  is the only conflicted file, leave the conflict markers, run `just backlog`
+  (it re-renders the table and keeps both sides' edits outside it), check that
+  no markers remain, `git add docs/repo/threat-model.md`, and
+  `git rebase --continue`. If `just backlog` refuses (markers outside the
+  generated table, or a conflict in a backlog row file), abort the rebase and
+  start a fixer. Do not edit the table by hand.
