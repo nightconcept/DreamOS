@@ -71,7 +71,9 @@ target/              every build and test output (gitignored)
   local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
   `bundled`: SQLite's C code built with the target's C compiler, so it
   builds on macOS, Linux, Windows MSVC and musl), getrandom (the OS
-  random source, for the RPC token), ureq (no default features: the
+  random source, for the RPC token and the `/hello` nonces), hmac and sha2
+  (RustCrypto, HMAC-SHA256 for the `/hello` proof; sha2 was already in the
+  tree through rust-embed), ureq (no default features: the
   blocking HTTP client of `dream run` and `dream mcp`, no TLS, no proxy),
   libc (Unix only, the test-only fault injection and the pid check of
   `client.rs`) and windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE` and the
@@ -184,8 +186,8 @@ target/              every build and test output (gitignored)
     new one. drsh runs a call as `Input::Request` and answers with one
     `Effect::Reply`.
   - `POST /mcp` (`mcp.rs`, F4-02) is MCP on the same port: the Streamable
-    HTTP transport, protocol 2025-11-25 (it also accepts 2025-06-18 and
-    2025-03-26). It is stateless: no `Mcp-Session-Id`, every request gets
+    HTTP transport, protocol 2025-11-25 (it also accepts 2025-06-18, not
+    2025-03-26, which needs batches). It is stateless: no `Mcp-Session-Id`, every request gets
     one `application/json` reply, a notification or response gets 202,
     and GET and DELETE get 405 (no server stream, no session). A request
     passes `/rpc`'s guards first (`Rpc::admit`: 403, 401, 415, 413), then
@@ -198,16 +200,26 @@ target/              every build and test output (gitignored)
     through `Rpc::run`, so they run in the same agents' session as `/rpc`.
     A result has `content` (the text) and `structuredContent`
     (`{"value", "text"}`); a failed call or a bad argument has
-    `isError: true`.
+    `isError: true`; `arguments` must be an object.
+  - `POST /hello` (`hello.rs`, `rpc.rs`) lets a client check that the port
+    is Dream before it sends the token. It needs no token, but has the
+    same 403 and 415 guards. `{"nonce": <64 lowercase hex digits>}` gets
+    `{"nonce": <server nonce>, "proof": <hex>}`, the proof being
+    HMAC-SHA256 keyed by the token over `dream hello 1\n<client
+    nonce>\n<server nonce>`.
   - `dream run "<line>" [--json]` and `dream mcp` (`client.rs`, F4-02) are
     clients of the port. Both read `DREAM_HOME/run.json` and the token for
-    each call, check that the pid is alive and the port answers (2 s at
-    most), and else fail with `no running Dream at <home> ...` (exit 1
+    each call, check that the pid is alive, that the URL is a loopback
+    address or one of this machine's own, and that the port proves it
+    holds the token (`POST /hello`; 2 s to connect, 5 s for the proof),
+    and else fail with `no running Dream at <home> ...` (exit 1
     for `dream run`; a JSON-RPC error reply for `dream mcp`, which keeps
     reading). `dream run` posts `shell.run` to `/rpc` and prints the text,
     or the value as one JSON line; a drsh error goes to stderr, exit 1.
-    `dream mcp` posts each stdin line to `/mcp` and writes each reply as
-    one stdout line; it keeps no state. The repo's `.mcp.json` registers
+    It prints control characters in the text as `?`, and a call waits at
+    most 10 min. `dream mcp` posts each stdin line to `/mcp` and writes
+    the response to the id it sent as one stdout line, and nothing else
+    from the port; it keeps no state. The repo's `.mcp.json` registers
     it for Claude Code (`mise exec -- cargo run --quiet --locked -p dream
     -- mcp`), with no token in the file.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text

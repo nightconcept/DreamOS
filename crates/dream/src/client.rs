@@ -1,23 +1,34 @@
 use std::io::{BufRead, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 use crate::home;
 
 const CONNECT: Duration = Duration::from_secs(2);
 
-/// A running Dream: its URL and its token.
+const HELLO_WAIT: Duration = Duration::from_secs(5);
+
+const CALL_WAIT: Duration = Duration::from_secs(600);
+
+const MAX_REPLY: u64 = 2 * crate::rpc::MAX_BODY as u64;
+
+/// A running Dream that has proved it holds the token: its URL, its token,
+/// and the HTTP agent that keeps the proved connection.
 pub struct Instance {
     url: String,
     token: String,
+    agent: ureq::Agent,
 }
 
 impl Instance {
-    /// The Dream that runs on `home`, if `run.json` names a live process
-    /// whose port answers. A file that a crash left is reported, not used.
+    /// The Dream that runs on `home`: `run.json` names a live process at a
+    /// loopback address or one of this machine's own addresses, and the
+    /// program on that port proves that it holds the token before the token
+    /// is sent (`POST /hello`). A file that a crash left is reported, not
+    /// used.
     pub fn find(home: &Path) -> Result<Instance, String> {
         let shown = crate::banner::tilde(home);
         let Some(run) = home::read_run(home)? else {
@@ -28,7 +39,8 @@ impl Instance {
         let stale = |why: &str| {
             format!(
                 "no running Dream at {shown}: its run.json names process {} at {}, {why} (a crash leaves the file); start Dream with `dream up`",
-                run.pid, run.url
+                run.pid,
+                crate::rpc::shown(&run.url)
             )
         };
         if !alive(run.pid) {
@@ -41,8 +53,8 @@ impl Instance {
         else {
             return Err(stale("which is not an address Dream writes"));
         };
-        if TcpStream::connect_timeout(&addr, CONNECT).is_err() {
-            return Err(stale("but nothing answers on that port"));
+        if !on_this_machine(addr.ip()) {
+            return Err(stale("which is not an address on this machine"));
         }
         let token = home::read_token(home)?.ok_or_else(|| {
             format!(
@@ -50,22 +62,32 @@ impl Instance {
                 home.join("token").display()
             )
         })?;
-        Ok(Instance {
-            url: run.url,
-            token,
-        })
-    }
-
-    fn post(&self, path: &str, body: &str) -> Result<(u16, String), String> {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .proxy(None)
             .max_redirects(0)
             .timeout_connect(Some(CONNECT))
+            .timeout_send_request(Some(CALL_WAIT))
+            .timeout_send_body(Some(CALL_WAIT))
+            .timeout_recv_response(Some(CALL_WAIT))
+            .timeout_recv_body(Some(CALL_WAIT))
             .build()
             .into();
+        let url = format!("http://{addr}");
+        match hello(&agent, &url, &token) {
+            Hello::Proved => Ok(Instance { url, token, agent }),
+            Hello::Closed => Err(stale("but nothing answers on that port")),
+            Hello::Silent => Err(stale("but the program on that port does not answer")),
+            Hello::NotDream => Err(stale(
+                "but the program on that port does not prove that it is this Dream (it must hold DREAM_HOME/token)",
+            )),
+        }
+    }
+
+    fn post(&self, path: &str, body: &str) -> Result<(u16, String), String> {
         let url = format!("{}{path}", self.url);
-        let mut response = agent
+        let mut response = self
+            .agent
             .post(&url)
             .header("Authorization", &format!("Bearer {}", self.token))
             .header("Content-Type", "application/json")
@@ -76,11 +98,84 @@ impl Instance {
         let text = response
             .body_mut()
             .with_config()
-            .limit(u64::MAX)
+            .limit(MAX_REPLY)
             .read_to_string()
             .map_err(|e| format!("cannot read Dream's reply from {url}: {e}"))?;
         Ok((status, text))
     }
+}
+
+enum Hello {
+    Proved,
+    Closed,
+    Silent,
+    NotDream,
+}
+
+fn hello(agent: &ureq::Agent, url: &str, token: &str) -> Hello {
+    let Ok(client) = crate::hello::nonce() else {
+        return Hello::NotDream;
+    };
+    let sent = agent
+        .post(&format!("{url}{}", crate::hello::PATH))
+        .config()
+        .timeout_global(Some(HELLO_WAIT))
+        .build()
+        .header("Content-Type", "application/json")
+        .send(json!({ "nonce": client }).to_string());
+    let mut response = match sent {
+        Ok(response) => response,
+        Err(ureq::Error::Timeout(_)) => return Hello::Silent,
+        Err(ureq::Error::Io(e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ) =>
+        {
+            return Hello::Silent;
+        }
+        Err(ureq::Error::Io(_) | ureq::Error::ConnectionFailed) => return Hello::Closed,
+        Err(_) => return Hello::NotDream,
+    };
+    if response.status().as_u16() != 200 {
+        return Hello::NotDream;
+    }
+    let Some(reply) = response
+        .body_mut()
+        .with_config()
+        .limit(1024)
+        .read_to_string()
+        .ok()
+        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
+    else {
+        return Hello::NotDream;
+    };
+    match (reply["nonce"].as_str(), reply["proof"].as_str()) {
+        (Some(server), Some(proof))
+            if crate::hello::is_nonce(server)
+                && server != client
+                && crate::hello::verify(token, &client, server, proof) =>
+        {
+            Hello::Proved
+        }
+        _ => Hello::NotDream,
+    }
+}
+
+fn on_this_machine(ip: IpAddr) -> bool {
+    ip.is_loopback() || (!ip.is_unspecified() && UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok())
+}
+
+fn terminal_safe(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                '?'
+            } else {
+                c
+            }
+        })
+        .collect()
 }
 
 #[cfg(unix)]
@@ -120,15 +215,19 @@ pub fn run(home: &Path, line: &str, as_json: bool) -> Result<bool, String> {
     let call =
         json!({ "jsonrpc": "2.0", "id": 1, "method": "shell.run", "params": { "line": line } });
     let (status, body) = instance.post("/rpc", &call.to_string())?;
-    let reply: Json = serde_json::from_str(&body)
-        .map_err(|_| format!("Dream answered HTTP {status}, not JSON-RPC: {body}"))?;
+    let reply: Json = serde_json::from_str(&body).map_err(|_| {
+        format!(
+            "Dream answered HTTP {status}, not JSON-RPC: {}",
+            crate::rpc::shown(&body)
+        )
+    })?;
     if let Some(error) = reply.get("error") {
         let message = error["message"].as_str().unwrap_or_default();
         let Some(text) = error["data"]["text"].as_str() else {
-            return Err(message.to_owned());
+            return Err(terminal_safe(message));
         };
         let mut err = std::io::stderr().lock();
-        writeln!(err, "{}", text.trim_end())
+        writeln!(err, "{}", terminal_safe(text.trim_end()))
             .and_then(|()| err.flush())
             .map_err(|e| format!("cannot write the error: {e}"))?;
         return Ok(false);
@@ -138,7 +237,11 @@ pub fn run(home: &Path, line: &str, as_json: bool) -> Result<bool, String> {
     let written = if as_json {
         writeln!(out, "{}", result["value"])
     } else {
-        write!(out, "{}", result["text"].as_str().unwrap_or_default())
+        write!(
+            out,
+            "{}",
+            terminal_safe(result["text"].as_str().unwrap_or_default())
+        )
     };
     written
         .and_then(|()| out.flush())
@@ -188,15 +291,23 @@ fn forward(home: &Path, line: &str) -> Option<String> {
     if status == 202 || body.trim().is_empty() {
         return None;
     }
-    match serde_json::from_str::<Json>(&body) {
-        Ok(mut reply) => {
-            if let Some(id) = &id
-                && reply.get("id").is_none_or(Json::is_null)
-            {
-                reply["id"] = id.clone();
-            }
-            Some(reply.to_string())
+    let Ok(Json::Object(reply)) = serde_json::from_str::<Json>(&body) else {
+        return failed(format!("Dream answered HTTP {status}, not JSON-RPC"));
+    };
+    let replied_id = reply.get("id").cloned().unwrap_or(Json::Null);
+    let answers = replied_id == *id.as_ref().unwrap_or(&Json::Null)
+        || (replied_id.is_null() && reply.contains_key("error"));
+    let outcome = ["result", "error"]
+        .into_iter()
+        .find_map(|key| reply.get(key).map(|value| (key, value)));
+    match outcome {
+        Some((key, value)) if answers && !reply.contains_key("method") => {
+            let mut response = Map::new();
+            response.insert("jsonrpc".to_owned(), json!("2.0"));
+            response.insert("id".to_owned(), id.clone().unwrap_or(replied_id));
+            response.insert(key.to_owned(), value.clone());
+            Some(Json::Object(response).to_string())
         }
-        Err(_) => failed(format!("Dream answered HTTP {status}, not JSON-RPC")),
+        _ => failed("Dream's reply is not the response to this request".to_owned()),
     }
 }

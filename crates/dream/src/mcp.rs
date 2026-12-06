@@ -13,7 +13,7 @@ use crate::rpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_
 pub const PATH: &str = "/mcp";
 
 /// The MCP protocol versions `/mcp` speaks, newest first.
-pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+pub const VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 const VERSION_HEADER: &str = "mcp-protocol-version";
 
@@ -243,7 +243,14 @@ async fn call(rpc: &Rpc, params: &Json) -> Result<Json, (i64, String)> {
             ),
         ));
     };
-    let request = match rpc::request(tool.method, tool.name, params.get("arguments")) {
+    let arguments = params.get("arguments");
+    if arguments.is_some_and(|a| !a.is_object() && !a.is_null()) {
+        return Ok(failed(&format!(
+            "the `arguments` of `{}` must be an object",
+            tool.name
+        )));
+    }
+    let request = match rpc::request(tool.method, tool.name, arguments) {
         Ok(request) => request,
         Err((_, message)) => return Ok(failed(&message)),
     };

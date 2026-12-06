@@ -23,9 +23,17 @@ model after the MVP.
 they have more guards than the page. `/mcp` runs the same guards as
 `/rpc`, from the same code (`Rpc::admit` in `rpc.rs`), and its tools run
 `/rpc`'s operations. `dream run` and `dream mcp` read the token from
-`DREAM_HOME/token` for each call; `.mcp.json` holds no token. They send it
-only to the URL in `run.json` after its pid and port check, with no proxy
-and no redirects.
+`DREAM_HOME/token` for each call; `.mcp.json` holds no token. They take
+from `run.json` only a live pid and a loopback address or one of this
+machine's own. Before they send the token, the program on that port must
+prove that it holds it: `POST /hello` with a fresh client nonce gets a
+server nonce and HMAC-SHA256 over both, keyed by the token, which the
+client checks in constant time. A program that is not Dream (a reused
+pid, pid 1 from the container's `run.json`, another program on the port)
+cannot answer, so it never gets the token, a line or file text. They use
+no proxy and no redirects, wait at most 2 s to connect and 5 s for the
+proof, and print a reply's control characters as `?`. `dream mcp` passes
+on only the response to the id it sent.
 
 - **The token.** Every call needs `Authorization: Bearer <token>` from
   `DREAM_HOME/token`, compared in constant time. No reply or log holds

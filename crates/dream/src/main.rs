@@ -11,6 +11,7 @@ mod clock;
 mod fault;
 mod fs;
 mod guard;
+mod hello;
 #[allow(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -62,7 +63,10 @@ enum Command {
     Up(UpArgs),
     #[command(about = "Run one line on the running Dream, over its port, and print the output")]
     Run {
-        #[arg(help = "The drsh line, for example \"ls | get name\"")]
+        #[arg(
+            allow_hyphen_values = true,
+            help = "The drsh line, for example \"ls | get name\""
+        )]
         line: String,
         #[arg(long, help = "Print the value as JSON instead of the rendered text")]
         json: bool,
