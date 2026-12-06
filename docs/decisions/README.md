@@ -79,3 +79,4 @@ be edited in place.
 | [0010](0010-one-computer-per-person.md) | No multiple users: one computer per person | Accepted |
 | [0011](0011-versioned-syscall-abi.md) | A versioned syscall ABI keeps apps working across kernel swaps | Accepted |
 | [0012](0012-content-addressed-packages-and-distros.md) | Packages and distros live in a content-addressed store | Accepted |
+| [0013](0013-lint-gates-for-architecture.md) | Lint and architecture checks are CI gates | Accepted |

@@ -351,13 +351,24 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Each fix removes the cause (for example a test that measures memory instead of racing a time limit, or a cleanup that waits for the process to release its files), not a longer timeout or a retry, and no assertion is weakened.
   - A repeat run proves it: each fixed test passes 30 times in a row while another `just test` runs at the same time, and on the CI run of the final commit. The backlog rows record the closing item and test.
 
+### F3-09 · Guardrails: architecture, comment and lint gates (decision 0013)
+- status: todo
+- deps: F3-08
+- model: opus
+- done when:
+  - CI has a lint job that runs `just lint` (Clippy on every crate and target, warnings denied) and fails the build on a warning. The tree passes it.
+  - A crate-boundary check (a script run by `just lint`, using `cargo metadata`) fails when a crate takes a forbidden dependency: only `dream` may use SQLite, the network server or the disk; `drsh` takes no I/O crate and no clock; `drsh-quickjs` reaches the world only through drsh's `Host`. Its error names the rule and the allowed path.
+  - A comment check fails on code comments outside decision 0013's keep list, and on an `#[allow(...)]` with no reason. Existing comments are either removed (with the code reshaped where it needed explaining) or listed in an allowlist that the check lets only shrink.
+  - Each check has an e2e test that shows it failing on a real past mistake from this repo's history (for example the misplaced doc comment from F3-03d, or a comment that justified a workaround), and passing on the fix.
+  - AGENTS.md, docs/repo/ci.md, docs/repo/agent-rules.md, the implement and review skills and the implementer, reviewer and fixer files follow decision 0013. agent-rules.md has a table pairing each rule with what enforces it. The review skill gains a comment pass (the keep list from 0013) and stops raising what a gate already checks.
+
 ## F4 · Agent interface
 
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06, F3-08
+- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06, F3-08, F3-09
 - review: panel
 - model: opus
 - done when:
