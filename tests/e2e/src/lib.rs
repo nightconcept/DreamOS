@@ -594,6 +594,67 @@ impl Dream {
     }
 }
 
+/// The end of a terminal WebSocket handshake: the socket, or the HTTP
+/// response that refused it.
+pub enum Handshake {
+    Open(Box<Terminal>),
+    Refused(Response),
+}
+
+impl Dream {
+    /// Open the WebSocket `path` (like `/ws/terminal?session=<key>`) with
+    /// these extra handshake `headers`, as a browser sends them (`Origin`,
+    /// `Sec-Fetch-Site`). A `Host` in `headers` replaces the one from the
+    /// URL; the socket still connects to this process.
+    pub fn socket_with(&self, path: &str, headers: &[(&str, &str)]) -> Result<Handshake, Error> {
+        use tungstenite::client::IntoClientRequest;
+        use tungstenite::http::{HeaderName, HeaderValue};
+        let addr = self
+            .url
+            .strip_prefix("http://")
+            .ok_or_else(|| Error::new(format!("url is not http: {}", self.url)))?;
+        let ws_url = format!("ws://{addr}{path}");
+        let mut request = ws_url.as_str().into_client_request()?;
+        for (name, value) in headers {
+            let name = HeaderName::from_bytes(name.as_bytes())
+                .map_err(|e| Error::new(format!("bad header name {name:?}: {e}")))?;
+            let value = HeaderValue::from_str(value)
+                .map_err(|e| Error::new(format!("bad header value {value:?}: {e}")))?;
+            request.headers_mut().insert(name, value);
+        }
+        let stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        match tungstenite::client(request, stream) {
+            Ok((ws, _)) => Ok(Handshake::Open(Box::new(Terminal {
+                ws,
+                screen: String::new(),
+                cursor: 0,
+                controls: Vec::new(),
+            }))),
+            Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
+                let (parts, body) = response.into_parts();
+                Ok(Handshake::Refused(Response {
+                    status: parts.status.as_u16(),
+                    headers: parts
+                        .headers
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.as_str().to_owned(),
+                                String::from_utf8_lossy(v.as_bytes()).into_owned(),
+                            )
+                        })
+                        .collect(),
+                    body: String::from_utf8_lossy(&body.unwrap_or_default()).into_owned(),
+                }))
+            }
+            Err(e) => Err(Error::new(format!(
+                "websocket handshake with {ws_url} failed: {e}"
+            ))),
+        }
+    }
+}
+
 /// Open a WebSocket to `addr` (`host:port`) at `path`.
 fn ws_connect(addr: &str, path: &str) -> Result<Terminal, Error> {
     let stream = TcpStream::connect(addr)?;

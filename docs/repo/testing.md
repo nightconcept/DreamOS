@@ -35,6 +35,7 @@ let mut dream = Dream::launch()?          // custom args and env
     .start()?;
 dream.expect_stdout("Data:", Duration::from_secs(5))?;  // dream.stdout(): all stdout so far
 let reload = dream.socket("/__dream/reload")?;           // any WebSocket path
+let open = dream.socket_with("/ws/terminal", &[("Origin", "http://x")])?;  // Handshake::Open(term) or ::Refused(resp)
 dream.interrupt()?;                                      // SIGINT (unix only)
 let status = dream.wait_exit(Duration::from_secs(5))?;
 dream_e2e::wait_until("the suite started", WAIT, || count() > 0)?;  // poll a condition

@@ -46,6 +46,30 @@ guards than the page:
   is refused before the journal and the shared history, so it never
   reaches a terminal on Up.
 
+## The terminal socket (F4-04)
+
+`/ws/terminal` runs lines like the agent port, with no token, and a
+WebSocket is not bound by the same-origin policy. So its handshake has the
+same `Host` rule as `/rpc`, from the same code (`crates/dream/src/guard.rs`),
+and a rule for `Origin` that lets Dream's own page in:
+
+- **The `Host`** is `localhost` or an IP address, with any port. A page that
+  rebinds its own name to 127.0.0.1 sends its name, and gets 403.
+- **An `Origin`** must be exactly `http://<Host>`: the page the browser
+  loaded from the address it now connects to. That is Dream's own page on
+  `localhost`, `127.0.0.1`, `[::1]` or the `--host` address in the banner,
+  and also behind a port mapping (a container), where the browser's port is
+  not Dream's. Any other origin (another site, another port, `https`,
+  `null`) gets 403.
+- **No `Origin`.** A browser always sends one on a WebSocket handshake, so a
+  handshake without one is not from a web page (the e2e harness, `curl`).
+  It is let in, unless it has `Sec-Fetch-Site` with any value other than
+  `same-origin`: that is browser fetch metadata from another site (or none),
+  and it gets 403. A program that runs as the user can open the socket; that
+  is the same trust as the user's own session.
+
+`/rpc` stays stricter: any `Origin` or `Sec-Fetch-Site` gets 403 there.
+
 ## Severity
 
 | Level | Means | Examples |

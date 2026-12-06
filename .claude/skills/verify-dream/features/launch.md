@@ -6,7 +6,9 @@
 and serves the terminal page at `/`. It prints a vite-style banner, and
 with `--ready-json` one JSON line with the URL first. The page loads
 xterm.js and opens the terminal socket `/ws/terminal`. `GET /api/config`
-gives the page its settings. Details: "Crates and commands" in
+gives the page its settings. The socket opens only for Dream's own page (an
+`Origin` of `http://<Host>`, or none) and a `Host` of `localhost` or an IP;
+another site gets 403 (F4-04). Details: "Crates and commands" in
 `docs/repo/architecture.md`.
 
 ## How to drive it

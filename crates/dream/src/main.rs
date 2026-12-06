@@ -9,6 +9,7 @@ mod boot;
 mod clock;
 mod fault;
 mod fs;
+mod guard;
 #[allow(
     clippy::disallowed_methods,
     clippy::disallowed_types,
@@ -30,7 +31,8 @@ use std::time::Instant;
 use axum::Router;
 use axum::extract::RawQuery;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use clap::{Args, Parser, Subcommand};
 use tokio::sync::watch;
@@ -175,20 +177,24 @@ async fn serve(
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
     let rpc = rpc::router(computer.clone(), token);
-    let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
-        let size = session::size_from_query(query.as_deref());
-        let key = session::session_from_query(query.as_deref());
-        let response = match session::DreamHost::new(
-            computer.clone(),
-            size,
-            key.as_deref(),
-            drsh::Client::Browser,
-        ) {
-            Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
-            Err(session::Full) => upgrade.on_upgrade(session::refuse),
+    let terminal =
+        move |headers: HeaderMap, upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
+            if let Err(why) = guard::own_page(&headers) {
+                return std::future::ready((StatusCode::FORBIDDEN, why).into_response());
+            }
+            let size = session::size_from_query(query.as_deref());
+            let key = session::session_from_query(query.as_deref());
+            let response = match session::DreamHost::new(
+                computer.clone(),
+                size,
+                key.as_deref(),
+                drsh::Client::Browser,
+            ) {
+                Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
+                Err(session::Full) => upgrade.on_upgrade(session::refuse),
+            };
+            std::future::ready::<Response>(response)
         };
-        std::future::ready::<Response>(response)
-    };
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
         .route(

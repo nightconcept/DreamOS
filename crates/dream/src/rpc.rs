@@ -1,4 +1,3 @@
-use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 
 use axum::Router;
@@ -56,7 +55,7 @@ pub fn router(computer: Arc<Computer>, token: String) -> Router {
 
 async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> Response {
     let (parts, body) = request.into_parts();
-    if let Err(why) = same_machine(&parts.headers) {
+    if let Err(why) = crate::guard::agent(&parts.headers) {
         return refuse(StatusCode::FORBIDDEN, FORBIDDEN, why);
     }
     if !authorized(&parts.headers, &rpc.token) {
@@ -339,36 +338,6 @@ fn refuse(status: StatusCode, code: i64, message: &str) -> Response {
     let mut response = reply(&error(&Json::Null, code, message));
     *response.status_mut() = status;
     response
-}
-
-fn same_machine(headers: &HeaderMap) -> Result<(), &'static str> {
-    if headers.contains_key(header::ORIGIN) || headers.contains_key("sec-fetch-site") {
-        return Err("forbidden: RPC takes no requests from web pages (this one has an Origin)");
-    }
-    let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
-    match host {
-        Some(host) if local_host(host) => Ok(()),
-        _ => Err("forbidden: the Host header must be localhost or an IP address"),
-    }
-}
-
-fn local_host(host: &str) -> bool {
-    let port_ok = |port: &str| {
-        port.is_empty()
-            || port
-                .strip_prefix(':')
-                .is_some_and(|p| p.parse::<u16>().is_ok())
-    };
-    if let Some(rest) = host.strip_prefix('[') {
-        return rest
-            .split_once(']')
-            .is_some_and(|(ip, port)| ip.parse::<Ipv6Addr>().is_ok() && port_ok(port));
-    }
-    let (name, port) = match host.find(':') {
-        Some(at) => host.split_at(at),
-        None => (host, ""),
-    };
-    port_ok(port) && (name.eq_ignore_ascii_case("localhost") || name.parse::<Ipv4Addr>().is_ok())
 }
 
 fn authorized(headers: &HeaderMap, token: &str) -> bool {
