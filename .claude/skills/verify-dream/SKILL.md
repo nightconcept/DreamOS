@@ -33,7 +33,8 @@ just verify up --name <item>-r<round>    # for example F3-04-r1; default name: t
 
 `up` starts `dream up --port 0 --no-open --ready-json` in the background with
 a new temp `DREAM_HOME`. The OS picks a free port. The helper reads the URL
-from dream's ready line (dream writes no port file). It prints the URL, the
+from dream's ready line (dream also writes `$DREAM_HOME/port`, but the
+helper does not read it). `down` removes the whole home, port file included. It prints the URL, the
 pid, the `DREAM_HOME` and the evidence folder, and saves them in
 `target/verify/current.json`. Only one Dream is up at a time: a second `up`
 fails and tells you to run `down`.
@@ -111,6 +112,10 @@ in the background, then drive another:
 just verify run --new-session "sleep 20sec" > target/verify/bg.txt &
 just verify run --new-session "ps" "kill (ps | first | get id)"
 ```
+
+The `kill` ends the background run too. Expect it to finish with `[closed]`
+and exit 1, and `just` to print `error: recipe verify failed ... exit code 1`.
+That is the expected result, not a failure.
 
 ## 4. Evidence
 
