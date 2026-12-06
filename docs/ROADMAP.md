@@ -324,7 +324,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Every existing row moves over unchanged, with its `Closed by` value. The orchestrate skill's merge step writes new P2s as files.
 
 ### F3-07 · Fix: flaky pixel-ratio browser test
-- status: implementing
+- status: reviewing
 - deps: F3-03d
 - model: sonnet
 - done when:
@@ -341,13 +341,23 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - `;` inside quotes, blocks and records keeps its current meaning. A trailing `;` and `;;` behave as in Nushell.
   - The whole line is still one journal entry and one commit, so a crash cannot save half of it. e2e tests prove each bullet, and drsh.md documents `;`.
 
+### F3-08 · Fix: load-sensitive and Windows-flaky tests
+- status: todo
+- deps: F3-05, F3-07
+- model: opus
+- done when:
+  - Each test in the backlog's flaky rows passes under load: `apps.rs an_app_that_needs_too_much_memory_is_stopped` (hit `time_limit` at load 20–33), `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` ("filesystem is full" under load), and the unidentified post-merge failure (row merge-f3-03c-01), found or closed with evidence.
+  - `tests/browser/verify-dream.spec.mjs` no longer fails on Windows with EPERM when it removes a temp folder (CI run 47605182964).
+  - Each fix removes the cause (for example a test that measures memory instead of racing a time limit, or a cleanup that waits for the process to release its files), not a longer timeout or a retry, and no assertion is weakened.
+  - A repeat run proves it: each fixed test passes 30 times in a row while another `just test` runs at the same time, and on the CI run of the final commit. The backlog rows record the closing item and test.
+
 ## F4 · Agent interface
 
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
 - status: todo
-- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06
+- deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06, F3-08
 - review: panel
 - model: opus
 - done when:
