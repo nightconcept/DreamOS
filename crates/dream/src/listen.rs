@@ -247,7 +247,10 @@ fn listen_with(addr: SocketAddr, strict: bool) -> io::Result<TcpListener> {
     // Linux checks for a listener, so it is safe there and avoids TIME_WAIT
     // failures after a quick restart.
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    socket.set_reuse_address(true)?;
+    {
+        let _ = strict;
+        socket.set_reuse_address(true)?;
+    }
     #[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
     if !strict {
         socket.set_reuse_address(true)?;

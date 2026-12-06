@@ -68,7 +68,7 @@ def render(rows):
 
 def main(argv):
     root = ROOT
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     if "--root" in argv:
         i = argv.index("--root")
         root = Path(argv[i + 1]).resolve()
