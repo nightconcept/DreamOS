@@ -11,7 +11,11 @@ fn root() -> PathBuf {
 
 fn python() -> &'static str {
     for name in ["python3", "python", "py"] {
-        if Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        if Command::new(name)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+        {
             return name;
         }
     }
@@ -83,6 +87,12 @@ fn open_lists_only_rows_with_no_closed_by_and_no_decision() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
     assert!(text.contains("`--top= 5` (space after `=`)"), "{text}");
-    assert!(!text.contains("`;` is not a command separator"), "moved to F3-06: {text}");
-    assert!(!text.contains("a_65th_session_is_refused"), "closed: {text}");
+    assert!(
+        !text.contains("`;` is not a command separator"),
+        "moved to F3-06: {text}"
+    );
+    assert!(
+        !text.contains("a_65th_session_is_refused"),
+        "closed: {text}"
+    );
 }
