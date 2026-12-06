@@ -382,7 +382,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
 Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13).
 
 ### F4-01 · RPC endpoint
-- status: reviewing
+- status: done
 - deps: F3-03a, F3-03b, F3-03c, F3-03d, F3-04, F3-06, F3-08, F3-09
 - review: panel
 - model: opus
