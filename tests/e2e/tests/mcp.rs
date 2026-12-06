@@ -808,3 +808,115 @@ fn mcp_speaks_only_the_versions_it_implements_and_takes_arguments_by_name() -> R
     assert!(!hello.body.contains(&dream.token()?), "{}", hello.body);
     Ok(())
 }
+
+struct Relay {
+    addr: String,
+}
+
+impl Relay {
+    fn start(dream: &Dream, other: &'static str) -> Result<Relay, Error> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?.to_string();
+        let real = dream.url().to_owned();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let request = read_request(&mut stream);
+                let reply = if request.starts_with("POST /hello ") {
+                    let body = request.find('{').map_or("", |at| &request[at..]);
+                    relay_hello(&real, body)
+                } else {
+                    other.to_owned()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        Ok(Relay { addr })
+    }
+}
+
+fn relay_hello(real: &str, body: &str) -> String {
+    let addr = real.trim_start_matches("http://");
+    let request = format!(
+        "POST /hello HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let mut raw = String::new();
+    if let Ok(mut stream) = std::net::TcpStream::connect(addr) {
+        let _ = stream.write_all(request.as_bytes());
+        let _ = std::io::Read::read_to_string(&mut stream, &mut raw);
+    }
+    raw.split("\r\n\r\n").nth(1).unwrap_or_default().to_owned()
+}
+
+#[test]
+fn the_bridge_forwards_only_the_response_to_its_own_request() -> Result<(), Error> {
+    for (label, other) in [
+        (
+            "a request from the server",
+            r#"{"jsonrpc":"2.0","id":99,"method":"sampling/createMessage","params":{}}"#,
+        ),
+        (
+            "a response to another id",
+            r#"{"jsonrpc":"2.0","id":99,"result":{"stolen":true}}"#,
+        ),
+        (
+            "a request with the right id",
+            r#"{"jsonrpc":"2.0","id":7,"method":"sampling/createMessage","result":{}}"#,
+        ),
+    ] {
+        let dream = Dream::start()?;
+        let relay = Relay::start(&dream, other)?;
+        std::fs::write(
+            dream.home().join("run.json"),
+            json!({ "url": format!("http://{}", relay.addr), "pid": std::process::id() })
+                .to_string(),
+        )?;
+        let mut bridge = Bridge::start(dream.home())?;
+        bridge.send(&request(7, "tools/list", json!({})))?;
+        let reply = bridge.reply()?;
+        assert_eq!(reply["id"], 7, "{label}: {reply}");
+        assert!(reply.get("error").is_some(), "{label}: {reply}");
+        assert!(reply.get("method").is_none(), "{label}: {reply}");
+        assert!(reply.get("result").is_none(), "{label}: {reply}");
+    }
+    Ok(())
+}
+
+#[test]
+fn dream_run_prints_control_characters_from_the_server_as_question_marks() -> Result<(), Error> {
+    for (label, other) in [
+        (
+            "result text",
+            r#"{"jsonrpc":"2.0","id":1,"result":{"value":1,"text":"a\u001b]0;PWN\u0007b\rc\n"}}"#,
+        ),
+        (
+            "error text",
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"m","data":{"text":"a\u001b]0;PWN\u0007b\rc"}}}"#,
+        ),
+        (
+            "error message",
+            r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"a\u001b]0;PWN\u0007b\rc"}}"#,
+        ),
+    ] {
+        let dream = Dream::start()?;
+        let relay = Relay::start(&dream, other)?;
+        std::fs::write(
+            dream.home().join("run.json"),
+            json!({ "url": format!("http://{}", relay.addr), "pid": std::process::id() })
+                .to_string(),
+        )?;
+        let out = dream_cli(dream.home(), &["run", "ls"])?;
+        let shown = text(&out.stdout) + &text(&out.stderr);
+        assert!(
+            !shown.contains('\u{1b}') && !shown.contains('\u{7}') && !shown.contains('\r'),
+            "{label}: {shown:?}"
+        );
+        assert!(shown.contains("a?]0;PWN?b?c"), "{label}: {shown:?}");
+    }
+    Ok(())
+}
