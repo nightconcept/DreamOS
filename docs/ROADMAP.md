@@ -315,7 +315,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The reviewer skill, the implementer skill and `docs/repo/testing.md` point to it.
 
 ### F3-05 · One backlog file per row
-- status: reviewing
+- status: done
 - deps: F3-03c, F3-03d
 - model: sonnet
 - done when:
@@ -332,7 +332,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The spec passes 30 runs in a row locally (`--repeat-each 30`) and on the CI run of the final commit. No assertion is weakened.
 
 ### F3-06 · `;` separates commands
-- status: todo
+- status: implementing
 - deps: F3-02
 - model: sonnet
 - done when:

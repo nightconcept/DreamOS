@@ -213,3 +213,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 20:03 | F3-05 | reviewer | opus | item/F3-05 | started r3
 - 2026-12-06 20:06 | F3-07 | implementer | sonnet | item/F3-07 | done eb91c5f (root cause: late echo overwrote blocks), CI green 47605972806
 - 2026-12-06 20:06 | F3-07 | reviewer | opus | item/F3-07 | started r1
+- 2026-12-06 20:08 | F3-05 | reviewer | opus | item/F3-05 | PASS r3, merged; P2s as backlog files
+- 2026-12-06 20:08 | F3-06 | implementer | sonnet | item/F3-06 | started

@@ -138,6 +138,10 @@ that are not closed and have no decision. See
 | F3-05 r1 | crates/dream e2e `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` flaked once under load ("filesystem is full", load ~7–8; 5/5 reruns green); likely the unidentified row merge-f3-03c-01 |  |
 | F3-05 r1 | tests/browser/pixel-ratio.spec.mjs:36 (DPR 2, dom renderer) is flaky: reads the last column before it is drawn (failed in F3-05 CI and after the F3-04 merge) | moved to F3-07 |
 | F3-05 r2 | Timing-based e2e tests fail under heavy machine load (load 20–27 during F3-07 repeat runs): `apps.rs an_app_that_needs_too_much_memory_is_stopped` hit `time_limit`; see also files.rs waiting-line flake |  |
+| F3-05 r2 | The backlog e2e tests do not cover "edit a finding" or "delete a file" against `--check` |  |
+| F3-05 r2 | Backlog file-name order breaks at round r10+ or past 99 rows per round |  |
+| F3-05 r2 | `scripts/backlog.py` uses `write_text(newline=)` (Python 3.10+); a plain `open(..., newline="\\n")` works everywhere |  |
+| F3-05 r3 | The merge rule's marker grep and the script's marker check differ slightly (harmless) |  |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified |  |
 
 <!-- backlog:end -->
