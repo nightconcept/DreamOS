@@ -776,7 +776,7 @@ cli    dream run \"<line>\" [--json] runs one line here, and prints its text or 
 pub fn topic_description(topic: &str) -> &'static str {
     match topic {
         "paths" => "Dream's filesystem layout: /home, /apps, /sys, /config and /tmp",
-        "agents" => "How an agent talks into Dream: run.json, the token, MCP, RPC and `dream run`",
+        "agents" => "How an agent talks into Dream: run.json, the token, MCP and RPC",
         _ => "",
     }
 }
