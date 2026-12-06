@@ -28,6 +28,8 @@ The MVP grammar:
   letters as one edit (`mkdri`, `sl`).
 - **Pipelines:** `cmd1 | cmd2 | cmd3`. Each command gets the value of the
   command before it as its input.
+- **Separator `;`:** `mkdir d; touch d/x` runs the first pipeline, then the
+  second, as in Nushell. See "Several pipelines on one line" below.
 - **Literals:** strings (`"text"` or a bare word), ints, floats (`1.5`, `.5`,
   `1e3`, as in Nushell), bools
   (`true`, `false`), `null`, and unit literals (`1kb`, `3mb`, `5sec`, `2min`).
@@ -54,6 +56,45 @@ The MVP grammar:
   that step's input (`1 | $in + 1` and `1 | echo $in` give 2 and 1); in `where`, it is the row, like `$it`. At the start
   of a line it is nothing. `in` cannot be bound by `let` or as a block
   parameter.
+
+### Several pipelines on one line
+
+`;` ends a pipeline and starts the next one. It needs no spaces
+(`mkdir d;touch d/x`). A bare `;` ends a bare word, so `echo a;b` runs
+`echo a` and then `b`.
+
+- **Order and output.** The pipelines run left to right, each after the
+  previous one has finished. Each pipeline's output is shown, in order, when
+  the line ends (the output of a line waits for its `sleep`, see "Sessions
+  and their cost"). A pipeline that gives nothing shows nothing. The line's
+  result, as the prompt's color shows it, is the last pipeline's. Nushell's
+  rules for showing an earlier result are subtle; drsh always shows it,
+  because an agent that types `ls; ls` expects two tables (decision 0006).
+- **State flows on.** A later pipeline sees the earlier ones' filesystem
+  changes, their `cd` and their `let`s (`let n = 4; $n + 1` gives 5). The
+  `let`s and the folder are kept when the line ends.
+- **Empty pipelines.** A trailing `;`, a doubled `;;` and a leading `;` are
+  allowed and do nothing, as in Nushell: `echo a;; echo b;` shows `a` and
+  `b`, and a line of only `;` does nothing. A `|` still needs a command after
+  it: `echo a |; echo b` is an error.
+- **An error stops the line.** The first pipeline that fails ends the line:
+  the later pipelines do not run, and their files stay as they were. Nushell
+  keeps what the earlier pipelines already did, because each command ran
+  at once. A Dream line is one unit (see below), so a failed line changes
+  nothing at all: the earlier pipelines' files, `let`s and `cd` are undone,
+  and their output is not shown. Only the error shows, and the prompt turns
+  red. `mkdir d; cp missing x; touch y` leaves no `d` and no `y`. A syntax
+  error anywhere in the line is found before the first pipeline runs.
+- **Where `;` is text.** In quotes (`"a;b"`), and inside `( )`, `[ ]` and
+  `{ }`, `;` is part of the word, as it was before this separator existed:
+  `(echo a;b)` and `[1] | each { echo a;b }` give `a;b`. A block holds one
+  pipeline, so `{ a; b }` is not two statements as in Nushell; to run
+  several pipelines, put the `;` outside the block (`[1] | each { echo a }; echo b`).
+- **One line, one journal entry, one commit.** The whole line is one input in
+  the journal and its filesystem changes make one commit (decision 0001), so a
+  crash cannot save half of it.
+- **Limits are for the whole line.** The work limit (1,000,000 steps) and the
+  output limit (1 MiB) count all the pipelines together, not each one.
 
 The parser has explicit limits on nesting depth and on input size. A line that
 goes past a limit fails with a clear error. A crafted line never crashes the

@@ -657,7 +657,7 @@ impl State {
             self.editor.forget_position();
         }
         out.text.push_str(&done.output);
-        if let Some((name, value, steps)) = done.bind {
+        for (name, value, steps) in done.bind {
             self.vars.insert(name.clone(), value);
             self.var_steps.insert(name, steps);
         }

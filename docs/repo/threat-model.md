@@ -120,7 +120,7 @@ that are not closed and have no decision. See
 | F3-03c r2 | The app date parser does not know zone names such as `EST`/`PDT` |  |
 | F3-03c r2 | The stuck-call test keeps a theoretical slow-runner race (it can only fail, never pass a broken build) |  |
 | F3-03c r2 | Text with colors can end with two resets (harmless) |  |
-| F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | moved to F3-06 |
+| F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | F3-06 · a_semicolon_starts_the_next_pipeline_on_the_same_line |
 | F3-03d r1 | `$DREAM_HOME/port` stays after Dream exits (a stale port makes the healthcheck unhealthy; harmless) |  |
 | F3-03d r1 | Wide (CJK) characters typed across a line wrap leave duplicated rows and throw off the repaint row count |  |
 | F3-03d r1 | At device pixel ratio 2–3 the headless WebGL screenshot is blank (a headless SwiftShader quirk; the terminal fits and the canvas size is right); a one-time manual check on a real Retina screen and phone is also open | deferred past the MVP (Danny, 2026-12-05) |

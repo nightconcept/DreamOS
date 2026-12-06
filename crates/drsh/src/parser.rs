@@ -31,6 +31,9 @@ pub enum Line {
         pipeline: Pipeline,
     },
     Run(Pipeline),
+    /// Two or more of the above, split by `;`, run in order (empty ones, from
+    /// `;;` or a trailing `;`, are dropped).
+    Seq(Vec<Line>),
 }
 
 /// `a | b | c`
@@ -188,42 +191,64 @@ pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Line, Erro
     if p.toks.is_empty() {
         return Ok(Line::Empty);
     }
-    let line = if matches!(p.peek(), Some(Tok::Word(w)) if w == "let") {
-        p.pos += 1;
-        let at = p.here();
-        let name = match p.next() {
-            Some(Tok::Word(w)) if w == "in" => return Err(reserved_in(at)),
-            Some(Tok::Word(w)) if is_identifier(&w) => w,
-            _ => {
-                return Err(
-                    Error::new(name::SYNTAX, "`let` needs a name, like `let x = 1`")
-                        .label("expected a name")
-                        .at(at),
-                );
-            }
-        };
-        let at = p.here();
-        match p.next() {
-            Some(Tok::Word(w)) if w == "=" => {}
-            _ => {
-                return Err(Error::new(
-                    name::SYNTAX,
-                    format!("`let {name}` needs `=` and a value, like `let {name} = 1`"),
-                )
-                .label("expected `=`")
-                .at(at));
-            }
+    let mut lines = Vec::new();
+    loop {
+        while matches!(p.peek(), Some(Tok::Semi)) {
+            p.pos += 1;
         }
-        Line::Let {
-            name,
-            pipeline: p.pipeline()?.0,
+        if p.peek().is_none() {
+            break;
         }
-    } else {
-        Line::Run(p.pipeline()?.0)
-    };
-    match p.peek() {
-        None => Ok(line),
-        Some(tok) => Err(p.unexpected(&format!("unexpected {}", describe(tok)))),
+        lines.push(p.statement()?);
+        match p.peek() {
+            None | Some(Tok::Semi) => {}
+            Some(tok) => return Err(p.unexpected(&format!("unexpected {}", describe(tok)))),
+        }
+    }
+    Ok(match lines.len() {
+        0 => Line::Empty,
+        1 => lines.remove(0),
+        _ => Line::Seq(lines),
+    })
+}
+
+impl Parser<'_> {
+    /// One `let` or one pipeline, up to a `;` or the end of the line.
+    fn statement(&mut self) -> Result<Line, Error> {
+        let p = self;
+        Ok(if matches!(p.peek(), Some(Tok::Word(w)) if w == "let") {
+            p.pos += 1;
+            let at = p.here();
+            let name = match p.next() {
+                Some(Tok::Word(w)) if w == "in" => return Err(reserved_in(at)),
+                Some(Tok::Word(w)) if is_identifier(&w) => w,
+                _ => {
+                    return Err(
+                        Error::new(name::SYNTAX, "`let` needs a name, like `let x = 1`")
+                            .label("expected a name")
+                            .at(at),
+                    );
+                }
+            };
+            let at = p.here();
+            match p.next() {
+                Some(Tok::Word(w)) if w == "=" => {}
+                _ => {
+                    return Err(Error::new(
+                        name::SYNTAX,
+                        format!("`let {name}` needs `=` and a value, like `let {name} = 1`"),
+                    )
+                    .label("expected `=`")
+                    .at(at));
+                }
+            }
+            Line::Let {
+                name,
+                pipeline: p.pipeline()?.0,
+            }
+        } else {
+            Line::Run(p.pipeline()?.0)
+        })
     }
 }
 
@@ -252,6 +277,7 @@ fn describe(tok: &Tok) -> String {
         Tok::Comma => "`,`".to_owned(),
         Tok::Colon => "`:`".to_owned(),
         Tok::Pipe => "`|`".to_owned(),
+        Tok::Semi => "`;`".to_owned(),
     }
 }
 
@@ -365,9 +391,12 @@ impl Parser<'_> {
         self.depth -= levels;
     }
 
-    /// True at the end of a pipeline: the end of the line, `)` or `}`.
+    /// True at the end of a pipeline: the end of the line, `;`, `)` or `}`.
     fn at_pipeline_end(&self) -> bool {
-        matches!(self.peek(), None | Some(Tok::RParen | Tok::RBrace))
+        matches!(
+            self.peek(),
+            None | Some(Tok::RParen | Tok::RBrace | Tok::Semi)
+        )
     }
 
     /// True at the end of an element: the end of a pipeline, or `|`.
@@ -383,7 +412,7 @@ impl Parser<'_> {
             if self.at_element_end() {
                 let pipe = self.last();
                 return Err(match self.peek() {
-                    Some(Tok::Pipe) | None if !elements.is_empty() => {
+                    Some(Tok::Pipe | Tok::Semi) | None if !elements.is_empty() => {
                         Error::new(name::MISSING, "`|` needs a command after it")
                             .label("nothing after this `|`")
                             .at(pipe)
@@ -596,7 +625,7 @@ impl Parser<'_> {
                         span: Span::new(span.start, cut - 1),
                         attached: true,
                     });
-                    let value = lexer::lex_at(&value, cut)?;
+                    let value = lexer::lex_at(&value, cut, false)?;
                     self.toks.splice(self.pos..=self.pos, value);
                     continue;
                 }

@@ -64,9 +64,9 @@ pub struct Success {
     pub output: String,
     /// How long to wait before the output is printed and the line ends.
     pub wait_ms: u64,
-    /// The variable that `let` binds when the line ends, and its steps
+    /// The variables that `let` binds when the line ends, and their steps
     /// (see [`MAX_VARS`]).
-    pub bind: Option<(String, Value, u64)>,
+    pub bind: Vec<(String, Value, u64)>,
     /// The current folder that `cd` sets when the line ends.
     pub cwd: Option<String>,
     /// `clear` ran: clear the screen before the output.
@@ -118,9 +118,10 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     apps.retain(|a| !crate::app::is_taken_name(a));
     let parsed = parser::parse(toks, line.len(), &apps)?;
     let cols = ctx.cols;
-    let var_steps = ctx.var_steps;
     let mut eval = Eval {
         vars: ctx.vars,
+        local: Vars::new(),
+        var_steps: ctx.var_steps.clone(),
         scope: Vec::new(),
         rows: Vec::new(),
         steps: 0,
@@ -136,32 +137,59 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         app_time: std::time::Duration::ZERO,
         interrupted: ctx.interrupted,
     };
-    let (value, bind) = match parsed {
-        Line::Empty => (Value::Nothing, None),
-        Line::Let { name, pipeline } => {
-            let value = eval.pipeline(&pipeline, Value::Nothing)?;
-            let steps = cost(&value)?;
-            let others: u64 = var_steps
-                .iter()
-                .filter(|(n, _)| **n != name)
-                .map(|(_, s)| *s)
-                .sum();
-            if others.saturating_add(steps) > MAX_VARS {
-                return Err(Error::whole(
-                    crate::error::name::VARIABLES_FULL,
-                    "the session variables would take more than 16 MiB together (the limit); \
-                     give one you no longer need a small value, like `let big = null`",
-                ));
-            }
-            (Value::Nothing, Some((name, value, steps)))
-        }
-        Line::Run(pipeline) => (eval.pipeline(&pipeline, Value::Nothing)?, None),
+    let statements = match parsed {
+        Line::Seq(lines) => lines,
+        one => vec![one],
     };
-    // Every step of the pipeline was checked, so `value` and `bind` are too.
+    let mut output = String::new();
+    let mut binds: Vec<(String, Value, u64)> = Vec::new();
+    for statement in &statements {
+        let was_clear = eval.clear;
+        let (value, bind) = match statement {
+            Line::Empty | Line::Seq(_) => (Value::Nothing, None),
+            Line::Let { name, pipeline } => {
+                let value = eval.pipeline(pipeline, Value::Nothing)?;
+                let steps = cost(&value)?;
+                let others: u64 = eval
+                    .var_steps
+                    .iter()
+                    .filter(|(n, _)| *n != name)
+                    .map(|(_, s)| *s)
+                    .sum();
+                if others.saturating_add(steps) > MAX_VARS {
+                    return Err(Error::whole(
+                        crate::error::name::VARIABLES_FULL,
+                        "the session variables would take more than 16 MiB together (the limit); \
+                         give one you no longer need a small value, like `let big = null`",
+                    ));
+                }
+                // The later statements of the line read it at once.
+                eval.local.insert(name.clone(), value.clone());
+                eval.var_steps.insert(name.clone(), steps);
+                (Value::Nothing, Some((name.clone(), value, steps)))
+            }
+            Line::Run(pipeline) => (eval.pipeline(pipeline, Value::Nothing)?, None),
+        };
+        // Every step of the pipeline was checked, so `value` and `bind` are too.
+        let text = terminal_text(&render::display(&value, cols, &mut eval.steps)?);
+        // `clear` empties the screen, and what came before it with it.
+        if eval.clear && !was_clear {
+            output.clear();
+        }
+        // The limit is on the whole line, not on each pipeline.
+        if output.len() + text.len() > MAX_OUTPUT {
+            return Err(output_too_big());
+        }
+        output.push_str(&text);
+        if let Some(bind) = bind {
+            binds.retain(|(n, ..)| *n != bind.0);
+            binds.push(bind);
+        }
+    }
     Ok(Success {
-        output: terminal_text(&render::display(&value, cols, &mut eval.steps)?),
+        output,
         wait_ms: eval.wait_ms,
-        bind,
+        bind: binds,
         cwd: eval.cd,
         clear: eval.clear,
     })
@@ -196,6 +224,10 @@ pub fn shown(text: &str) -> String {
 
 pub(crate) struct Eval<'v> {
     vars: &'v Vars,
+    /// Variables that `let` bound earlier in this line (they win over `vars`).
+    local: Vars,
+    /// The steps each variable takes, with this line's `let`s.
+    var_steps: BTreeMap<String, u64>,
     /// Block parameters, innermost last.
     pub(crate) scope: Vec<(String, Value)>,
     /// For each `where` that runs, the place of its row in `scope`.
@@ -520,6 +552,7 @@ impl Eval<'_> {
             .rev()
             .find(|(n, _)| n == var)
             .map(|(_, v)| v)
+            .or_else(|| self.local.get(var))
             .or_else(|| self.vars.get(var))
             .ok_or_else(|| {
                 Error::new(

@@ -36,6 +36,9 @@ pub enum Tok {
     Comma,
     Colon,
     Pipe,
+    /// `;` outside any bracket: it ends a pipeline. Inside `( )`, `[ ]` or
+    /// `{ }` the lexer leaves it as part of a word, as it always was.
+    Semi,
 }
 
 /// A token and where it is in the line.
@@ -46,8 +49,10 @@ pub struct Token {
 }
 
 /// Characters that end a bare word.
-fn is_delimiter(c: char) -> bool {
+/// `top` is true outside every bracket, where `;` ends a word too.
+fn is_delimiter(c: char, top: bool) -> bool {
     c.is_whitespace()
+        || (top && c == ';')
         || matches!(
             c,
             '|' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ':' | '"' | '\''
@@ -60,12 +65,13 @@ fn is_name_char(c: char) -> bool {
 }
 
 pub fn lex(line: &str) -> Result<Vec<Token>, Error> {
-    lex_at(line, 0)
+    lex_at(line, 0, true)
 }
 
 /// The tokens of `text`, which starts at byte `offset` of its line: every
-/// span, an error's too, is a place in that line.
-pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
+/// span, an error's too, is a place in that line. `top` is false for text
+/// that was inside a bracket, where `;` is no separator.
+pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error> {
     let line = text;
     let indices: Vec<(usize, char)> = line.char_indices().collect();
     let chars: Vec<char> = indices.iter().map(|&(_, c)| c).collect();
@@ -80,8 +86,11 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
         });
     };
     let mut i = 0;
+    // How many brackets are open. `;` is a separator only at 0.
+    let mut open: usize = usize::from(!top);
     while i < chars.len() {
         let c = chars[i];
+        let top = open == 0;
         if c.is_whitespace() {
             i += 1;
             continue;
@@ -95,9 +104,15 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
             '}' => Some(Tok::RBrace),
             ',' => Some(Tok::Comma),
             ':' => Some(Tok::Colon),
+            ';' if top => Some(Tok::Semi),
             _ => None,
         };
         if let Some(tok) = single {
+            match tok {
+                Tok::LParen | Tok::LBracket | Tok::LBrace => open += 1,
+                Tok::RBrace | Tok::RBracket => open = open.saturating_sub(1),
+                _ => {}
+            }
             push(tok, i, i + 1);
             i += 1;
             continue;
@@ -106,11 +121,13 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
         match c {
             ')' => {
                 push(Tok::RParen, i, i + 1);
+                open = open.saturating_sub(1);
+                let top = open == 0;
                 i += 1;
                 if chars.get(i) == Some(&'.') {
                     let from = i;
                     let path =
-                        lex_path(&chars, &mut i).map_err(|(e, at)| e.at(span(at, at + 1)))?;
+                        lex_path(&chars, &mut i, top).map_err(|(e, at)| e.at(span(at, at + 1)))?;
                     push(Tok::PathTail(path), from, i);
                 }
             }
@@ -133,11 +150,11 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
                 }
                 let var: String = chars[start + 1..i].iter().collect();
                 let path = if chars.get(i) == Some(&'.') {
-                    lex_path(&chars, &mut i).map_err(|(e, at)| e.at(span(at, at + 1)))?
+                    lex_path(&chars, &mut i, top).map_err(|(e, at)| e.at(span(at, at + 1)))?
                 } else {
                     Vec::new()
                 };
-                if i < chars.len() && !is_delimiter(chars[i]) {
+                if i < chars.len() && !is_delimiter(chars[i], top) {
                     return Err(Error::new(
                         name::SYNTAX,
                         format!(
@@ -151,7 +168,7 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
                 push(Tok::Var { name: var, path }, start, i);
             }
             _ => {
-                while i < chars.len() && !is_delimiter(chars[i]) {
+                while i < chars.len() && !is_delimiter(chars[i], top) {
                     i += 1;
                 }
                 push(Tok::Word(chars[start..i].iter().collect()), start, i);
@@ -163,13 +180,13 @@ pub fn lex_at(text: &str, offset: usize) -> Result<Vec<Token>, Error> {
 
 /// A column path that starts at `chars[*i] == '.'`: `.name.0`. An error
 /// comes with the character index of the bad `.`.
-fn lex_path(chars: &[char], i: &mut usize) -> Result<Vec<Member>, (Error, usize)> {
+fn lex_path(chars: &[char], i: &mut usize, top: bool) -> Result<Vec<Member>, (Error, usize)> {
     let mut path = Vec::new();
     while chars.get(*i) == Some(&'.') {
         let dot = *i;
         *i += 1;
         let start = *i;
-        while *i < chars.len() && !is_delimiter(chars[*i]) && chars[*i] != '.' {
+        while *i < chars.len() && !is_delimiter(chars[*i], top) && chars[*i] != '.' {
             *i += 1;
         }
         let member: String = chars[start..*i].iter().collect();

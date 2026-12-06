@@ -6,7 +6,7 @@ drsh is a Nushell-style pipeline language: `cmd arg --flag value`,
 pipelines with `|`, literals (strings, ints, floats, bools, `null`, units
 such as `1kb` and `5sec`), lists `[a, b]`, records `{a: 1}`, `let`
 variables, column paths `$x.name.0`, subexpressions `( … )`, blocks
-`{ |it| … }` and `$in`. See "The pipeline language" in `docs/repo/drsh.md`.
+`{ |it| … }`, `$in`, and `;` between pipelines. See "The pipeline language" in `docs/repo/drsh.md`.
 
 ## How to drive it
 
@@ -37,7 +37,13 @@ a
 [ok]
 ```
 
-A typo names the closest builtin: `sl` gives
+`;` runs pipelines in order, and a failed one stops the line and undoes it:
+
+```sh
+just verify run 'mkdir d; touch d/x' 'ls d | get name' 'mkdir e; cp nope e/x; touch e/y' 'ls | get name'
+```
+
+The last line fails and `e` is not made. A typo names the closest builtin: `sl` gives
 `[error drsh::parser::unknown_command]` with ``did you mean `ls`?``.
 
 ## Known limits
