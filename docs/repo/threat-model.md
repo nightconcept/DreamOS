@@ -136,14 +136,14 @@ that are not closed and have no decision. See
 | F3-04 r2 | After a killed `restart`, dream is ready but `run`/`doctor` refuse until `down` + `up` |  |
 | F3-04 r2 | A small window in `up` can leave an empty temp folder |  |
 | F3-04 r3 | SKILL.md:36-37: "It prints the URL…" now reads as if `down` prints it; line not wrapped |  |
-| F3-05 r1 | crates/dream e2e `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` flaked once under load ("filesystem is full", load ~7–8; 5/5 reruns green); likely the unidentified row merge-f3-03c-01 |  |
+| F3-05 r1 | crates/dream e2e `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` flaked once under load ("filesystem is full", load ~7–8; 5/5 reruns green); likely the unidentified row merge-f3-03c-01 | F3-08 · files.rs a_waiting_line_checks_the_limits_again_when_it_commits (B copies in one line, which holds the filesystem to its commit) |
 | F3-05 r1 | tests/browser/pixel-ratio.spec.mjs:36 (DPR 2, dom renderer) is flaky: reads the last column before it is drawn (failed in F3-05 CI and after the F3-04 merge) | F3-07 · pixel-ratio.spec.mjs (dom renderer waits for the drawn row) |
-| F3-05 r2 | Timing-based e2e tests fail under heavy machine load (load 20–27 during F3-07 repeat runs): `apps.rs an_app_that_needs_too_much_memory_is_stopped` hit `time_limit`; see also files.rs waiting-line flake |  |
+| F3-05 r2 | Timing-based e2e tests fail under heavy machine load (load 20–27 during F3-07 repeat runs): `apps.rs an_app_that_needs_too_much_memory_is_stopped` hit `time_limit`; see also files.rs waiting-line flake | F3-08 · apps.rs an_app_that_needs_too_much_memory_is_stopped (each way grows in big steps; no race with the time limit) |
 | F3-05 r2 | The backlog e2e tests do not cover "edit a finding" or "delete a file" against `--check` |  |
 | F3-05 r2 | Backlog file-name order breaks at round r10+ or past 99 rows per round |  |
 | F3-05 r2 | `scripts/backlog.py` uses `write_text(newline=)` (Python 3.10+); a plain `open(..., newline="\\n")` works everywhere |  |
 | F3-05 r3 | The merge rule's marker grep and the script's marker check differ slightly (harmless) |  |
-| F3-07 r1 | `verify-dream.spec.mjs` failed once on Windows with EPERM while removing its temp folder (CI run 47605182964) → F3-08 | moved to F3-08 |
-| merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified |  |
+| F3-07 r1 | `verify-dream.spec.mjs` failed once on Windows with EPERM while removing its temp folder (CI run 47605182964) → F3-08 | F3-08 · verify-dream.spec.mjs (down waits until Windows has closed dream's files) |
+| merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | F3-08 · not identified: a local run kept no log; its two known load flakes (files.rs, apps.rs rows f3-05-r1-01, f3-05-r2-01) are fixed, and 8 suite runs, two at a time, failed no other test |
 
 <!-- backlog:end -->

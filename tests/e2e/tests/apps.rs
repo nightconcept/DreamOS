@@ -574,6 +574,9 @@ fn the_apps_of_one_line_share_a_time_limit() -> Result<(), Error> {
     Ok(())
 }
 
+// Each way grows in big steps, so it reaches the 64 MiB limit in tens of
+// milliseconds: under heavy load it still reaches it long before the 2 s
+// time limit, and the test does not race the two limits.
 const HOG: &str = r#"export default command({
   name: "hog",
   description: "Use too much memory",
@@ -587,14 +590,16 @@ const HOG: &str = r#"export default command({
     if (args.how === "caught") {
       try {
         const all: string[] = [];
-        for (;;) all.push("x".repeat(1000000) + all.length);
+        const chunk = "x".repeat(1000000);
+        for (;;) all.push(chunk + all.length);
       } catch {
         throw null;
       }
     }
     if (args.how === "object") {
       const o: Record<string, number> = {};
-      for (let i = 0; ; i++) o["k" + i] = i;
+      const key = "k".repeat(100000);
+      for (let i = 0; ; i++) o[key + i] = i;
     }
     return 0;
   },

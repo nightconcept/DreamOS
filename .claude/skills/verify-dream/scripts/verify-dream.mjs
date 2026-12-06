@@ -716,13 +716,40 @@ function portOpen(port) {
   });
 }
 
+/**
+ * Wait at most `ms` for dream (`pid`) to be gone: on Windows, until the
+ * system has closed all its files too, so its DREAM_HOME can be removed.
+ * Gives false if it is still there then.
+ */
 async function waitGone(pid, ms) {
+  if (process.platform === "win32") return waitReleased(pid, ms);
   const deadline = Date.now() + ms;
   while (alive(pid)) {
     if (Date.now() > deadline) return false;
     await sleep(50);
   }
   return true;
+}
+
+/**
+ * Windows: wait at most `ms` until the process object of `pid` is signaled.
+ * A killed process gets its exit code (so `alive` is false) before the
+ * system has closed its handles; until then SQLite's files in DREAM_HOME
+ * are still open, and removing it fails with EPERM. The object is signaled
+ * only after every handle and mapped file of the process is closed. Node
+ * cannot wait on a pid it did not spawn, so PowerShell does.
+ */
+function waitReleased(pid, ms) {
+  const script = [
+    `try { $p = [System.Diagnostics.Process]::GetProcessById(${Number(pid)}) } catch { exit 0 }`,
+    `if ($p.WaitForExit(${Number(ms)})) { exit 0 } else { exit 1 }`,
+  ].join("; ");
+  const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    windowsHide: true,
+    timeout: ms + 30_000,
+  });
+  if (r.error) throw new Fail(`cannot wait for dream (pid ${pid}) to end: ${r.error.message}`, "this is a bug in verify-dream; report it with the command you ran");
+  return r.status === 0;
 }
 
 async function cmdDown(argv) {

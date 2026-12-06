@@ -879,10 +879,12 @@ fn a_waiting_line_checks_the_limits_again_when_it_commits() -> Result<(), Error>
     // A makes 7 copies of 1 MiB and waits. They fit now.
     let copies: Vec<String> = (1..=7).map(|i| format!("cp one.txt a{i}")).collect();
     start_waiting(&mut a, &format!("{} | sleep 2sec", copies.join(" | ")))?;
-    // B makes 9 meanwhile. A's 7 would now pass 16 MiB.
-    for i in 1..=9 {
-        ok(&mut b, &format!("cp one.txt b{i}"), "")?;
-    }
+    // B makes 9 meanwhile, in one line: it holds the filesystem from its
+    // first copy to its commit, so A's commit, which needs the filesystem
+    // too, comes after it however slow the machine is. (Nine lines would
+    // race A's 2 s wait, one commit each.) A's 7 would now pass 16 MiB.
+    let copies: Vec<String> = (1..=9).map(|i| format!("cp one.txt b{i}")).collect();
+    ok(&mut b, &copies.join(" | "), "")?;
     let got = end_of_wait(&mut a)?;
     assert!(
         got.starts_with(
