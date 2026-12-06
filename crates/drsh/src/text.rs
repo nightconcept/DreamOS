@@ -85,6 +85,11 @@ impl Eval<'_> {
     }
 
     /// `split row <separator>`, `split chars` and `split words`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn split(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         match c.name {
             "split row" => {
@@ -96,7 +101,13 @@ impl Eval<'_> {
                         .help("use `split chars` to split text into its characters")
                         .at(c.args[0].span));
                 }
-                self.split_into(c, input, |s| s.split(sep.as_str()).collect())
+                self.split_into(c, input, |s| {
+                    if s.len() < sep.len() {
+                        vec![s]
+                    } else {
+                        s.split(sep.as_str()).collect()
+                    }
+                })
             }
             "split chars" => {
                 c.arity(0, Some(0))?;
@@ -114,6 +125,10 @@ impl Eval<'_> {
     }
 
     /// The `str` subcommands.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn str(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         match c.name {
             "str upcase" | "str downcase" => {
@@ -189,6 +204,10 @@ impl Eval<'_> {
     /// `grep [--ignore-case] <text>`: the lines of a string, or the rows of
     /// a list or a table, that contain the text. A row of a table matches if
     /// any of its cells does. The text is plain, not a pattern (`grep -F`).
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn grep(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let needle = self.text_arg(&c.args[0], "the text to find")?;
@@ -245,6 +264,11 @@ impl Eval<'_> {
 
     /// `wrap <column>`: a record with one field, or for a list, a table
     /// with one column.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn wrap(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let column = self.text_arg(&c.args[0], "a column name")?;
