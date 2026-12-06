@@ -8,3 +8,6 @@ cleaned: 2026-12-05
 
 ## Paused 2026-12-05 22:29
 Danny paused the loop. Cron job 7df7764f deleted. F3-10's r1 fixer is finishing (c54d8d8, just ready READY, CI running); no new agents start. To resume: re-create the cron tick and start F3-10's r2 review.
+
+## Resumed 2026-12-06 08:19
+Cron job 4d435801 (7,27,47 * * * *), expires after 7 days.

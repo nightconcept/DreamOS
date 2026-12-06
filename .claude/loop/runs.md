@@ -234,3 +234,6 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 22:03 | F3-10 | reviewer | opus | item/F3-10 | CHANGES_REQUESTED r1 (P0 interrupted merge; 5 P1)
 - 2026-12-05 22:03 | F3-10 | fixer | opus | item/F3-10 | started r1
 - 2026-12-05 22:29 | loop | orchestrator | - | - | paused by Danny; cron 7df7764f deleted
+- 2026-12-06 08:19 | loop | orchestrator | - | - | resumed; cron 4d435801
+- 2026-12-06 08:19 | F3-10 | fixer | opus | item/F3-10 | pushed c54d8d8 but never reported; CI 47616966269 red on Windows (new test unwrap at loop_tooling.rs:1385)
+- 2026-12-06 08:19 | F3-10 | fixer | sonnet | item/F3-10 | started (Windows test failure)
