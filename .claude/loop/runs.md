@@ -237,3 +237,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 08:19 | loop | orchestrator | - | - | resumed; cron 4d435801
 - 2026-12-06 08:19 | F3-10 | fixer | opus | item/F3-10 | pushed c54d8d8 but never reported; CI 47616966269 red on Windows (new test unwrap at loop_tooling.rs:1385)
 - 2026-12-06 08:19 | F3-10 | fixer | sonnet | item/F3-10 | started (Windows test failure)
+- 2026-12-06 08:31 | F3-10 | fixer | sonnet | item/F3-10 | done 3cc1626 (CRLF in test), CI green 47672698117
+- 2026-12-06 08:31 | F3-10 | reviewer | opus | item/F3-10 | started r2
