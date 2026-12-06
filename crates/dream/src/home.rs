@@ -182,10 +182,15 @@ fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The held lock of a computer; dropping it frees the lock.
+pub struct Lock {
+    _file: File,
+}
+
 /// Take the lock of the computer in `dir` (`dream.lock`), so a second
 /// `dream` on the same `DREAM_HOME` stops with a clear error. The OS drops
 /// the lock when the process ends, however it ends.
-pub fn lock_computer(dir: &Path) -> Result<File, String> {
+pub fn lock_computer(dir: &Path) -> Result<Lock, String> {
     let path = dir.join("dream.lock");
     let file = OpenOptions::new()
         .create(true)
@@ -194,7 +199,7 @@ pub fn lock_computer(dir: &Path) -> Result<File, String> {
         .open(&path)
         .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Lock { _file: file }),
         Err(TryLockError::WouldBlock) => Err(format!(
             "another dream is already running on {} (its lock {} is held); stop it first",
             crate::banner::tilde(dir.parent().and_then(Path::parent).unwrap_or(dir)),
@@ -230,7 +235,6 @@ pub fn app_folders(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Open the file at `path` to read it.
-pub fn open(path: &Path) -> std::io::Result<File> {
+pub fn open(path: &Path) -> std::io::Result<impl std::io::Read> {
     File::open(path)
 }

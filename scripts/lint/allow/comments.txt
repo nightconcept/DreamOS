@@ -1595,8 +1595,6 @@ crates/drsh/src/value.rs	/// [`Value::from_json`] with `left` levels of nesting 
 crates/drsh/src/value.rs	/// `1.5`, `2.0`, `NaN`
 crates/drsh/src/value.rs	/// `2sec 500ms`, `1day 3hr`, `0sec`: the non-zero parts, largest first.
 crates/drsh/src/value.rs	/// `512 B`, `1.5 kB`, `3.0 MB`: decimal units, one decimal place.
-crates/drsh/src/value.rs	/// `n` as the nearest float: how an int meets a float in arithmetic and
-crates/drsh/src/value.rs	/// conversions, as in Nushell. Ints past 2^53 round.
 crates/drsh/src/value.rs	/// pass `cap` bytes.
 crates/drsh/src/value.rs	/// the recursion is bounded for any input.
 tests/browser/accessibility.spec.mjs	/** The row the cursor is on: the input line after `❯ `. */
@@ -1812,7 +1810,6 @@ tests/e2e/src/lib.rs	// thread ends, so a `Disconnected` result also means it fi
 tests/e2e/src/lib.rs	/// All stderr received so far, filled by a reader thread.
 tests/e2e/src/lib.rs	/// How long `Dream::start` waits for the ready line.
 tests/e2e/src/lib.rs	/// How long a start error waits for the stderr reader to reach EOF.
-tests/e2e/src/lib.rs	/// How often [`wait_until`] and [`wait_for`] look again.
 tests/e2e/src/lib.rs	/// Open a WebSocket to `addr` (`host:port`) at `path`.
 tests/e2e/src/lib.rs	/// Read one message, waiting at most `left`: text goes to the screen,
 tests/e2e/src/lib.rs	/// The returned receiver yields `Disconnected` once the thread has read EOF.

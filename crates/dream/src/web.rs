@@ -56,6 +56,10 @@ impl Assets {
 
     /// Serve `web/` from the source tree this binary was built from, and
     /// watch it for changes.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "--dev serves web/ from the source tree, not DREAM_HOME"
+    )]
     pub fn dev() -> Result<Assets, String> {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")

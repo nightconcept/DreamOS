@@ -76,7 +76,6 @@
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read as _};
 use std::path::PathBuf;
@@ -243,7 +242,7 @@ pub struct Computer {
     apps: Mutex<Arc<Apps>>,
     sessions: Mutex<Sessions>,
     /// Held while this process runs the computer: one writer.
-    _lock: File,
+    _lock: home::Lock,
 }
 
 impl Computer {

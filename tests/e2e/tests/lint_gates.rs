@@ -452,6 +452,27 @@ fn the_wall_clock_outside_the_clock_module_fails_clippy_and_names_the_owner() {
     passes(&clippy(dir.path()));
 }
 
+const DISK_OUTSIDE_THE_OWNER: &str = "pub async fn save(path: &std::path::Path) {\n    let _ = tokio::fs::write(path, b\"x\").await;\n    let _ = std::fs::File::create(path);\n}\n";
+
+#[test]
+fn disk_writes_outside_the_home_module_fail_clippy_and_name_the_owner() {
+    let dir = TempDir::new().unwrap();
+    fixture_crate(
+        dir.path(),
+        "clippy.toml",
+        "[dependencies]\ntokio = { version = \"1\", features = [\"fs\"] }\n",
+        DISK_OUTSIDE_THE_OWNER,
+    );
+    fails_with(
+        &clippy(dir.path()),
+        &[
+            "use of a disallowed method `tokio::fs::write`",
+            "use of a disallowed method `std::fs::File::create`",
+            "crates/dream/src/home.rs",
+        ],
+    );
+}
+
 fn drsh_lints() -> String {
     let manifest = fs::read_to_string(root().join("crates/drsh/Cargo.toml")).unwrap();
     let start = manifest

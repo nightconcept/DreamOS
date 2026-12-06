@@ -11,6 +11,7 @@ mod fault;
 mod fs;
 #[allow(
     clippy::disallowed_methods,
+    clippy::disallowed_types,
     reason = "the host disk (DREAM_HOME): the one module that reads and writes it"
 )]
 mod home;
