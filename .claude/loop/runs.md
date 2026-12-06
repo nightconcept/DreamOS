@@ -199,3 +199,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
 - 2026-12-06 16:40 | F3-04 | fixer | sonnet | item/F3-04 | done b4eea54 (rebased, port sentence, two-session note), CI green 47588256051
 - 2026-12-06 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
+- 2026-12-06 19:19 | F3-04 | reviewer | opus | item/F3-04 | r3 died (machine slept); retry
+- 2026-12-06 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
