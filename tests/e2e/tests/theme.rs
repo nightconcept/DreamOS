@@ -241,9 +241,9 @@ mod banner_in_a_terminal {
     use std::process::{Command, Stdio};
     use std::sync::mpsc;
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
-    use dream_e2e::dream_bin;
+    use dream_e2e::{Stopwatch, dream_bin};
 
     /// Run `dream up` with a pseudo-terminal as stdout, and return what it
     /// printed up to the `Data:` line.
@@ -287,9 +287,9 @@ mod banner_in_a_terminal {
             }
         });
         let mut seen = Vec::new();
-        let deadline = Instant::now() + Duration::from_secs(30);
+        let stopwatch = Stopwatch::start();
         while !String::from_utf8_lossy(&seen).contains("Data:") {
-            let left = deadline.saturating_duration_since(Instant::now());
+            let left = Duration::from_secs(30).saturating_sub(stopwatch.elapsed());
             match rx.recv_timeout(left) {
                 Ok(chunk) => seen.extend(chunk),
                 Err(_) => break,

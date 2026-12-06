@@ -39,6 +39,10 @@ impl Args<'_> {
     }
 
     /// Check the number of positional arguments.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn arity(&self, min: usize, max: Option<usize>) -> Result<(), Error> {
         let n = self.args.len();
         let plural = |k: usize| if k == 1 { "argument" } else { "arguments" };
@@ -353,6 +357,10 @@ impl Eval<'_> {
 
     /// The entries of the folder `path` (an error names `p`), charged by
     /// their number. The host bounds a folder by its entry limit.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn fs_list(&mut self, path: &str, p: &PathArg) -> Result<Vec<FsEntry>, Error> {
         let entries = self
             .vfs_list(path)
@@ -477,6 +485,10 @@ impl Eval<'_> {
 
     /// `cp [--recursive] <from> <to>` and `mv <from> <to>`. If `<to>` is a
     /// folder, the entry goes into it. A file replaces a file.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn copy_or_move(&mut self, c: &Args<'_>, copy: bool) -> Result<Value, Error> {
         c.arity(2, Some(2))?;
         let from = self.path_arg(&c.args[0])?;
@@ -585,6 +597,10 @@ impl Eval<'_> {
     }
 
     /// `open <path>`: `.json` and `.toml` as values, other files as text.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn open(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let target = self.path_arg(&c.args[0])?;
@@ -613,6 +629,10 @@ impl Eval<'_> {
     }
 
     /// `<value> | save [--force] <path>`
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn save(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let target = self.path_arg(&c.args[0])?;
@@ -811,6 +831,11 @@ impl Eval<'_> {
     }
 
     /// `help`: the commands by family. `help <cmd>`: its help text.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn help(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         if c.args.is_empty() {
             let mut all: Vec<&builtins::Builtin> = builtins::ALL.iter().collect();
@@ -917,6 +942,10 @@ impl Eval<'_> {
     }
 
     /// The table of `ps` and `/sys/procs`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn procs_value(&mut self) -> Value {
         let mut rows = Vec::new();
         for p in self.host.procs() {
@@ -942,6 +971,10 @@ impl Eval<'_> {
     }
 
     /// `kill <id>`
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn kill(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let arg = &c.args[0];
@@ -1048,6 +1081,10 @@ impl Eval<'_> {
     }
 
     /// The record of `sys` and `/sys/info`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn info_value(&mut self) -> Value {
         let uptime = self.host.uptime_ms() / 1000 * 1000;
         let sessions = self.host.procs().len();

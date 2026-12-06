@@ -506,17 +506,13 @@ fn a_65th_session_is_refused_with_a_clear_message() -> Result<(), Error> {
     // Once one ends, a new session opens.
     ok(&mut open[0], "kill 64", "")?;
     open[63].expect("Session ended: killed by session 1.", WAIT)?;
-    let deadline = std::time::Instant::now() + WAIT;
-    let mut again = loop {
+    let mut again = dream_e2e::wait_for("a session after a kill", WAIT, || {
         let mut term = dream.terminal_sized(120, 40)?;
-        if term.expect("❯", Duration::from_secs(2)).is_ok() {
-            break term;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "no session after a kill"
-        );
-    };
+        Ok(term
+            .expect("❯", Duration::from_secs(2))
+            .is_ok()
+            .then_some(term))
+    })?;
     ok(&mut again, "ps | length", "64")?;
     Ok(())
 }

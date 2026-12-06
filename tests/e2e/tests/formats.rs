@@ -3,9 +3,9 @@
 //! values round-trip where the format allows, and a filesize, a duration
 //! and a datetime are written as bytes, nanoseconds and RFC 3339 text.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -225,7 +225,7 @@ fn table_draws_a_value_as_text() -> Result<(), Error> {
 fn hostile_formats_fail_cleanly_and_fast() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     // A deep value: the pretty JSON pads each level, and stays bounded.
     let deep = format!("let d = {}1{}", "[".repeat(120), "]".repeat(120));
     ok(&mut term, &deep, "")?;

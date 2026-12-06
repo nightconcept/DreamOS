@@ -29,7 +29,7 @@ THEME_CSS = ROOT / "web" / "theme" / "tokyo-night.css"
 LOGO = ROOT / "docs" / "assets" / "dreamos-logo.png"
 PUBLISH = Path.home() / "git" / "home" / "skills" / "publish-artifact" / "scripts" / "publish.py"
 TITLE = "DreamOS · latest screens"
-LIMIT = 1_900_000  # Artifact Share caps a page at 2 MiB
+ARTIFACT_SHARE_PAGE_LIMIT = 1_900_000
 ADHOC = re.compile(r"^\d{4}-\d{2}-\d{2}T")
 
 
@@ -109,7 +109,7 @@ code {{ color: var(--accent); }}
     out.write_text(page)
     size = sum(f.stat().st_size for f in out.parent.rglob("*") if f.is_file()) if site else out.stat().st_size
     print(f"wrote {out.relative_to(ROOT)} ({len(shots)} screens, {size / 1e6:.2f} MB)")
-    if not site and size > LIMIT:
+    if not site and size > ARTIFACT_SHARE_PAGE_LIMIT:
         print(f"ERROR screens: page is {size / 1e6:.2f} MB; Artifact Share allows 2 MiB. Remove or shrink screenshots.")
         sys.exit(1)
     return out

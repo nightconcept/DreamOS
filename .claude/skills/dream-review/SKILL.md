@@ -103,11 +103,42 @@ behalf.
 
 ## 7. Correctness (second priority)
 
-- `drsh` stays pure: it has no I/O crates and no clock.
-- Only the `dream` crate writes to SQLite and the disk.
 - Errors are handled at the edges, and the code works across platforms.
 
-Never raise lint or formatting. They are never gates.
+Do not raise what a gate already checks (decision 0013). CI and `just
+ready` fail on them, so a finding about them only repeats the gate:
+
+- formatting (`cargo fmt --check`) and Clippy warnings (`just lint`);
+- crate boundaries: drsh's purity, SQLite, network and disk only in `dream`
+  (`scripts/lint/crates.py`);
+- banned APIs outside their owner module: the clock, the host disk, SQLite,
+  `tokio::spawn`, fixed sleeps in tests (Clippy `disallowed-methods`) and
+  Playwright's `waitForTimeout` (`scripts/lint/waits.py`);
+- comments outside the keep list and `allow` with no reason
+  (`scripts/lint/comments.py`).
+
+Raise an `#[allow(...)]` whose reason does not hold: the gate checks that a
+reason is there, not that it is true.
+
+## 7b. Comment pass
+
+Read every comment the diff adds or keeps near changed code. The comment
+check lets through what 0013 keeps; judge what no check can:
+
+- **A doc comment on `pub` API** must say what the item does for its caller.
+  It must not justify a workaround, narrate the change, or restate the
+  name. A stale or wrong doc comment is a P1 (docs that do not match the
+  code).
+- **A link comment** must explain a constraint the code cannot express, and
+  the link must say that constraint. A link that excuses a workaround is a
+  P1: fix the cause.
+- **`SAFETY:`** must prove the `unsafe` block's invariants, not assert them.
+- **`expect("...")` messages** must state the invariant that makes them safe.
+- **A comment-shaped name** (`do_thing_because_x_is_slow`) is a comment in
+  disguise; treat it the same way.
+- **The allowlists** in `scripts/lint/allow/` only shrink. A deleted comment
+  whose line stays in the list fails the gate; a reworded old comment is a
+  new comment.
 
 When the specs, the threat model and decision 0006 do not settle a choice,
 use the principles in `docs/VISION.md` as the tie-breaker.

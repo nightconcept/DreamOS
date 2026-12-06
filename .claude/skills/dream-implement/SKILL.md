@@ -49,6 +49,19 @@ a test to get code to pass. See [tests.md](tests.md) and
   `unwrap()`. Use `expect("<the invariant that makes this safe>")` only when
   an invariant guarantees the value; the message is the proof, not a comment
   (decision 0013 bans comments).
+- **No comments** (decision 0013). Say it in the code: a name, a type, a
+  smaller function, or an `expect("...")` message. The comment check keeps
+  only license headers, doc comments on `pub` items, `// SAFETY:` before
+  `unsafe`, and links to an issue, RFC or `docs/decisions/` record. Old
+  comments are in `scripts/lint/allow/comments.txt`: delete a line when you
+  delete its comment; never add one. Every `#[allow]` needs `reason = "..."`.
+- **Banned APIs live in one module.** Clippy names the owner in its error
+  (`clippy.toml`, `tests/e2e/clippy.toml`): the clock in `dream`'s
+  `clock.rs` and drsh-quickjs's `clock.rs`, the host disk in `home.rs`,
+  SQLite in `store/`, line evaluation in the session's `update`. Call the
+  owner; do not add an `allow` elsewhere. Tests never sleep: use
+  `dream_e2e::wait_until`, `wait_for` or `Terminal::expect`, and
+  `Stopwatch` to measure.
 - **Cross-platform.** Code and tests run on Linux, Windows and macOS. Use
   `std::path`, and never hard-code `/` or a shell.
 - **UX matters.** Output text, colors, spacing and the banner are the product.
@@ -81,8 +94,8 @@ not decide it yourself. Danny accepts decision records
 ## Finish (required)
 
 ```sh
-just fmt                  # tidy
-just lint                 # tidy: fix the warnings that your change introduced
+just fmt                  # format
+just lint                 # the lint gate: fix what it names, the way it says
 git commit                # Conventional Commits, trailer `Dream-Item: <id>`
 mise exec -- just ready   # required: the last line must start with READY
 ```
@@ -92,7 +105,7 @@ It rebases your branch onto the dev branch (and stops on a conflict), then
 runs check, lint, the format check, test and wasm-check; the container tests
 when Docker or container files changed; the Windows msvc check where it can
 run; and each test your branch added, 5 times. Heavy steps wait for the loop
-lock, so they never overlap another agent's run. Until F3-09, lint and format
-are reported, not gates: their failures give `READY (lint or format issues:
-<steps>)`. Its last line starts with `READY` or `NOT READY: failed: <steps>`.
+lock, so they never overlap another agent's run. Lint and format are gates
+(decision 0013). Its last line starts with `READY` or `NOT READY: failed:
+<steps>`.
 Leave the tree clean.

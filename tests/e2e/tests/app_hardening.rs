@@ -2,9 +2,9 @@
 //! the hardening backlog in `docs/repo/threat-model.md`).
 
 use std::fs;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -546,7 +546,7 @@ fn ctrl_c_in_the_same_message_as_enter_stops_the_app() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(&dream, "spin", SPIN)?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     // A paste: the line, Enter and Ctrl-C in one message.
     term.send("spin\r\x03")?;
     term.expect("❯\x1b[0m spin", WAIT)?;

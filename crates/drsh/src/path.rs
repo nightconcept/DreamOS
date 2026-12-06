@@ -106,6 +106,11 @@ pub fn join(dir: &str, name: &str) -> String {
 
 /// Does `name` match `pattern`? `*` matches any run of characters and `?`
 /// any one. Linear in the lengths: no backtracking blowup.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn glob(pattern: &str, name: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();

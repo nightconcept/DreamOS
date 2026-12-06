@@ -12,6 +12,10 @@
 //! # Ok(())
 //! # }
 //! ```
+#![allow(
+    clippy::disallowed_methods,
+    reason = "the harness owns test time: tests wait with wait_until, wait_for and Terminal::expect, and measure with Stopwatch"
+)]
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
@@ -742,5 +746,54 @@ impl Terminal {
             "{what}\n--- screen received ---\n{}\n--- end screen ---",
             self.screen
         ))
+    }
+}
+
+/// How often [`wait_until`] and [`wait_for`] look again.
+const POLL: Duration = Duration::from_millis(20);
+
+/// Wait until `done` returns true, looking again every 20 ms. The error
+/// names `what` and the timeout. Use it, not a fixed sleep, to wait for
+/// something a test can observe.
+pub fn wait_until(
+    what: &str,
+    timeout: Duration,
+    mut done: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    wait_for(what, timeout, || Ok(done().then_some(())))
+}
+
+/// Wait until `attempt` gives a value, and return it. An error from
+/// `attempt` ends the wait at once. The error names `what` and the timeout.
+pub fn wait_for<T>(
+    what: &str,
+    timeout: Duration,
+    mut attempt: impl FnMut() -> Result<Option<T>, Error>,
+) -> Result<T, Error> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = attempt()? {
+            return Ok(value);
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::new(format!("{what}: not within {timeout:?}")));
+        }
+        thread::sleep(POLL);
+    }
+}
+
+/// Measures how long a step takes, for tests of time limits.
+#[derive(Clone, Copy)]
+pub struct Stopwatch(Instant);
+
+impl Stopwatch {
+    /// Start measuring now.
+    pub fn start() -> Stopwatch {
+        Stopwatch(Instant::now())
+    }
+
+    /// The time since [`Stopwatch::start`].
+    pub fn elapsed(&self) -> Duration {
+        self.0.elapsed()
     }
 }

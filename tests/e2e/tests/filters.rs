@@ -3,9 +3,9 @@
 //! `flatten`, `columns`, `insert`, `update`, with `where` and `each`), and
 //! the pipelines of the ROADMAP item. They follow Nushell (decision 0006).
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -554,7 +554,7 @@ const THOUSAND: &str = "let t = ([0 1 2 3 4 5 6 7 8 9] | each { |a| [0 1 2 3 4 5
 fn hostile_filters_fail_cleanly_and_fast() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     let too_much = "the line does too much work (the limit is 1000000 steps)";
     ok(&mut term, THOUSAND, "")?;
     ok(&mut term, "$t | length", "1000")?;

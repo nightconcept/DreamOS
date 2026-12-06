@@ -103,6 +103,10 @@ impl JsonWriter {
         self.check()
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn value(&mut self, value: &Value, level: usize) -> Result<(), Fail> {
         self.check()?;
         match value {
@@ -155,6 +159,10 @@ impl JsonWriter {
         self.check()
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn object<'v>(
         &mut self,
         fields: impl ExactSizeIterator<Item = (&'v String, &'v Value)>,
@@ -197,6 +205,10 @@ pub fn from_toml(text: &str) -> Result<Value, String> {
 /// The deepest nesting of `[` and `{` in TOML text, outside strings and
 /// comments. A table header like `[a.b]` counts as one level, which is
 /// fine for a bound.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn toml_depth(text: &str) -> usize {
     let mut depth: usize = 0;
     let mut most = 0;

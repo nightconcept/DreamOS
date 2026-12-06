@@ -77,6 +77,10 @@ enum Open {
 /// Does the `{` just before `chars[i]` open a record? The parser's rule
 /// ([`crate::parser`], `block_next`): `{}` and `{key: …}`, a word or a
 /// string and then `:`, are records; anything else is a block.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn opens_record(chars: &[char], mut i: usize) -> bool {
     let skip = |i: &mut usize| {
         while chars.get(*i).is_some_and(|c| c.is_whitespace()) {
@@ -116,6 +120,11 @@ pub fn lex(line: &str) -> Result<Vec<Token>, Error> {
 /// The tokens of `text`, which starts at byte `offset` of its line: every
 /// span, an error's too, is a place in that line. `top` is false for text
 /// that was inside a list or a record, where `;` is no separator.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error> {
     let line = text;
     let indices: Vec<(usize, char)> = line.char_indices().collect();
@@ -231,6 +240,11 @@ pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error>
 
 /// A column path that starts at `chars[*i] == '.'`: `.name.0`. An error
 /// comes with the character index of the bad `.`.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn lex_path(chars: &[char], i: &mut usize, semi: bool) -> Result<Vec<Member>, (Error, usize)> {
     let mut path = Vec::new();
     while chars.get(*i) == Some(&'.') {
@@ -262,6 +276,11 @@ fn lex_path(chars: &[char], i: &mut usize, semi: bool) -> Result<Vec<Member>, (E
 /// A string that starts at `chars[*i]`, a quote. Double quotes take the
 /// escapes `\"`, `\\`, `\n`, `\t` and `\r`. Single quotes take none. An
 /// error comes with the character range it is about.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn lex_string(chars: &[char], i: &mut usize) -> Result<String, (Error, usize, usize)> {
     let open = *i;
     let quote = chars[*i];

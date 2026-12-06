@@ -56,6 +56,8 @@ tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
 scripts/             clean.py, release.py, backlog.py, ready.py (`just ready`), looplib.py (Python 3.13, stdlib only)
+scripts/lint/        the checks `just lint` runs after Clippy: crates.py, comments.py, waits.py; allow/ holds their shrink-only allowlists (decision 0013)
+clippy.toml          the banned APIs and the module that owns each (tests/e2e/clippy.toml for the tests)
 .claude/skills/      agent skills; verify-dream/ has the helper `just verify` runs and the feature map; orchestrate/scripts/loop.py runs the loop's mechanical steps
 .claude/loop/        loop state: runs.md, decisions.tsv, reviews/, templates/ (agent prompts), heavy.lock (gitignored)
 target/              every build and test output (gitignored)
@@ -228,6 +230,13 @@ target/              every build and test output (gitignored)
     so the conformance suite (`tests/e2e/tests/store.rs`) runs against each.
     A commit of a simple line takes about 10 ms p50 and 11 ms p95 on the
     development Mac (debug and release builds alike), round trip (PRD §17 target: p95 at most 50 ms).
+  - Owner modules (decision 0013; Clippy bans the APIs everywhere else and
+    names the owner): `clock.rs` is the Host clock, the one place `dream`
+    reads the wall clock or the monotonic clock; `home.rs` is the host
+    disk (`DREAM_HOME`: settings, the port file, the computer's lock and
+    the apps folders on disk); `store/sqlite.rs` is the one module that
+    opens SQLite; the session's `update` is the one place a line runs off
+    the tokio workers.
   - `fault.rs`: fault injection for the conformance suite, in debug builds
     only (a release build does not read the variable).
     `DREAM_FAULT=<point>:<text>` kills the process at `accept`,
@@ -263,7 +272,8 @@ target/              every build and test output (gitignored)
   rquickjs 0.15 (pinned; QuickJS's C code, built with the target's C
   compiler). `compile.rs` turns `main.ts` into a plain script with
   `export default` blanked out at the same places, strips the types, and
-  keeps the source map for errors. `sandbox.rs` is one QuickJS runtime and
+  keeps the source map for errors. `clock.rs` is the supervisor's clock
+  (`Deadline`), the one place this crate reads the time. `sandbox.rs` is one QuickJS runtime and
   context per load or call: an allocator with the memory limit, an
   interrupt handler with the time limit, the glue (`glue.js`) run first,
   and values built in Rust. Each load and call runs on its own thread with

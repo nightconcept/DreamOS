@@ -4,9 +4,9 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -356,7 +356,7 @@ fn a_runaway_app_is_stopped_at_its_time_limit() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(&dream, "spin", SPIN)?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     fails(&mut term, "spin", "drsh::app::time_limit", TIME_LIMIT)?;
     let took = started.elapsed();
     assert!(
@@ -384,6 +384,10 @@ const SLOW: &str = r#"export default command({
 const PAST_LIMIT: Duration = Duration::from_millis(2000);
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ratchet: a fixed sleep until an app call shows that it started"
+)]
 fn a_long_native_built_in_is_stopped_at_its_time_limit() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(&dream, "slow", SLOW)?;
@@ -391,7 +395,7 @@ fn a_long_native_built_in_is_stopped_at_its_time_limit() -> Result<(), Error> {
     let mut other = session(&dream)?;
     // The line uses the filesystem first, so it holds the filesystem lock.
     // (A line is drawn when its update ends, so the test waits a moment.)
-    let started = Instant::now();
+    let started = Stopwatch::start();
     term.send("ls | slow\r")?;
     std::thread::sleep(Duration::from_millis(300));
     // Another session's files wait at most until the call is stopped.
@@ -416,7 +420,7 @@ fn a_long_native_built_in_is_stopped_at_its_time_limit() -> Result<(), Error> {
     );
     assert_eq!(error.matches("Error:").count(), 1, "one error: {error}");
     // The built-in still runs on its thread, and nothing waits for it.
-    let started = Instant::now();
+    let started = Stopwatch::start();
     ok(&mut other, "ls | length", "0")?;
     still_works(&mut term)?;
     let took = started.elapsed();
@@ -428,6 +432,10 @@ fn a_long_native_built_in_is_stopped_at_its_time_limit() -> Result<(), Error> {
 }
 
 #[test]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "ratchet: a fixed sleep until an app call shows that it started"
+)]
 fn ctrl_c_stops_a_running_app() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(&dream, "slow", SLOW)?;
@@ -436,7 +444,7 @@ fn ctrl_c_stops_a_running_app() -> Result<(), Error> {
     for line in ["slow", "[1 2 3 4 5 6] | each { |x| spin }"] {
         // (A line is drawn when its update ends, so the test waits a
         // moment for it to start.)
-        let started = Instant::now();
+        let started = Stopwatch::start();
         term.send(&format!("{line}\r"))?;
         std::thread::sleep(Duration::from_millis(300));
         term.send("\x03")?;
@@ -526,7 +534,7 @@ fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
     }
     assert!(stopped >= 1);
     let term = &mut terms[0];
-    let started = Instant::now();
+    let started = Stopwatch::start();
     fails(
         term,
         "stuck",
@@ -558,7 +566,7 @@ fn the_apps_of_one_line_share_a_time_limit() -> Result<(), Error> {
     ok(&mut term, "work | describe", "int")?;
     let items: Vec<String> = (1..=400).map(|i| i.to_string()).collect();
     let line = format!("[{}] | each {{ |x| work }} | length", items.join(" "));
-    let started = Instant::now();
+    let started = Stopwatch::start();
     fails(
         &mut term,
         &line,
@@ -637,7 +645,7 @@ fn runaway_apps_in_several_sessions_do_not_block_another_session() -> Result<(),
     }
     // While they loop, a free session answers at once.
     let mut free = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     ok(&mut free, "echo free", "free")?;
     ok(&mut free, "ls | length", "0")?;
     let took = started.elapsed();
@@ -672,12 +680,12 @@ fn a_line_without_files_does_not_wait_for_a_line_that_holds_them() -> Result<(),
     // too, comes only when it ends.)
     let mut busy = session(&dream)?;
     busy.send("mkdir held | spin\r")?;
-    let sent = Instant::now();
+    let sent = Stopwatch::start();
     // Meanwhile lines that use no file run and are saved at once: an echo,
     // and the app from `/apps`. For 1.5 s, each one is quick.
     let mut lines = 0;
     while sent.elapsed() < Duration::from_millis(1500) {
-        let started = Instant::now();
+        let started = Stopwatch::start();
         ok(&mut free, "echo free", "free")?;
         ok(&mut free, "21 | double", "42")?;
         let took = started.elapsed();
@@ -711,11 +719,11 @@ fn more_running_lines_than_cores_do_not_stop_the_server() -> Result<(), Error> {
     for term in &mut loops {
         term.send("spin\r")?;
     }
-    let sent = Instant::now();
+    let sent = Stopwatch::start();
     // Lines run off the server's workers: for 1.5 s, the page and a free
     // session answer at once.
     while sent.elapsed() < Duration::from_millis(1500) {
-        let started = Instant::now();
+        let started = Stopwatch::start();
         ok(&mut free, "echo free", "free")?;
         assert_eq!(dream.get("/")?.status, 200);
         let took = started.elapsed();

@@ -1,6 +1,7 @@
-# Build and run the e2e suite (protocol + browser) on Linux and Windows, and
-# build the container image and run its e2e tests on Linux.
-# Policy (docs/repo/ci.md): build and test only. Never add lint or format steps.
+# Build and run the e2e suite (protocol + browser) on Linux and Windows,
+# build the container image and run its e2e tests on Linux, and run the lint
+# and format gates (docs/decisions/0013-lint-gates-for-architecture.md).
+# Policy: docs/repo/ci.md.
 name: ci
 
 on:
@@ -20,6 +21,39 @@ env:
   PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
 
 jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The full history: the allowlists in scripts/lint/allow/ may only
+      # shrink against the dev branch at the merge base.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@v3
+        with:
+          install_args: "rust just python"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+          cache-on-failure: true
+
+      - name: Rust components
+        run: rustup component add clippy rustfmt
+
+      - name: Format (cargo fmt --check)
+        run: cargo fmt --all --check
+
+      - name: Lint (just lint)
+        if: success() || failure()
+        run: just lint
+
   test:
     name: test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -56,6 +90,11 @@ jobs:
         if: steps.has.outputs.rust == 'true'
         with:
           tool: cargo-nextest
+
+      # tests/e2e/tests/lint_gates.rs runs Clippy on fixture crates.
+      - name: Rust components
+        if: steps.has.outputs.rust == 'true'
+        run: rustup component add clippy
 
       - name: Cache Playwright browsers
         if: steps.has.outputs.browser == 'true'

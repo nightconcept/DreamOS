@@ -62,6 +62,11 @@ pub struct Info<'a> {
 }
 
 /// `/home/notes` -> `~/notes`; more than 3 parts keep the last 3 after `…/`.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn short_folder(cwd: &str) -> String {
     let path = match cwd.strip_prefix("/home") {
         Some("") => "~".to_owned(),
@@ -80,6 +85,10 @@ pub fn short_folder(cwd: &str) -> String {
 ///
 /// The segments are left to right: clock, folder, apps, took. When the line
 /// does not fit, segments drop from the right. The clock never drops.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn info_line(info: &Info<'_>, on: &Segments) -> Option<String> {
     // (plain text for the width, role)
     let mut segments: Vec<(String, Role)> = Vec::new();

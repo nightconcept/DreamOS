@@ -38,7 +38,7 @@ use crate::error::{Error, Span, name};
 use crate::lexer::{self, Member};
 use crate::parser::{self, Block, Body, Call, Element, Expr, Kind, Op, Pipeline, Stmt};
 use crate::render;
-use crate::value::Value;
+use crate::value::{Value, widen};
 
 /// The longest line, in bytes.
 pub const MAX_INPUT: usize = 64 * 1024;
@@ -105,6 +105,10 @@ pub fn run(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     })
 }
 
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     if line.len() > MAX_INPUT {
         return Err(Error::whole(
@@ -256,6 +260,10 @@ impl Eval<'_> {
     }
 
     /// Charge for `bytes` of text that is copied or made: one step per 16.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Error> {
         self.charge(1 + bytes / 16)
     }
@@ -282,6 +290,10 @@ impl Eval<'_> {
     }
 
     /// The text of a value, at most [`MAX_OUTPUT`] bytes, charged by length.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn render(&mut self, value: &Value) -> Result<String, Error> {
         let text = value.render(MAX_OUTPUT).ok_or_else(output_too_big)?;
         self.charge(1 + text.len() as u64 / 16)?;
@@ -397,6 +409,10 @@ impl Eval<'_> {
     }
 
     /// The rows of a list or table input, for `cmd` (its name at `at`).
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn rows(&mut self, cmd: &str, at: Span, input: Value) -> Result<Vec<Value>, Error> {
         let kind = input.type_name();
         if let Value::Table { columns, rows } = &input {
@@ -704,6 +720,10 @@ pub(crate) fn output_too_big() -> Error {
 /// keys and column names included. It also fails when the value nests deeper
 /// than [`MAX_VALUE_DEPTH`]. The walk uses a stack, not recursion, and stops
 /// as soon as the budget runs out. Call it before the copy is made.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub(crate) fn charge_copy(total: &mut u64, value: &Value) -> Result<(), Error> {
     let text = |s: &str| 1 + s.len() as u64 / 16;
     let too_deep = || {
@@ -781,6 +801,11 @@ fn follow(total: &mut u64, value: &Value, path: &[Member]) -> Result<Value, Erro
 
 /// One member of a column path. A value that already exists is borrowed.
 /// A value that is made (a table row, a column) is charged as it is made.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a, Value>, Error> {
     let no_column = |column: &str| {
         Error::new(
@@ -861,7 +886,7 @@ fn step<'a>(total: &mut u64, value: &'a Value, member: &Member) -> Result<Cow<'a
 fn as_f64(value: &Value) -> Option<f64> {
     match value {
         // Mixed arithmetic is float arithmetic, as in Nushell.
-        Value::Int(n) => Some(*n as f64),
+        Value::Int(n) => Some(widen(*n)),
         Value::Float(f) => Some(*f),
         _ => None,
     }
@@ -1046,12 +1071,12 @@ pub(crate) fn binary(op: Op, left: &Value, right: &Value) -> Result<Value, Error
             match (left, right) {
                 (Int(a), Int(b)) => match a.checked_rem(*b) {
                     Some(0) => a.checked_div(*b).map(Int).ok_or_else(overflow),
-                    Some(_) => Ok(Float(*a as f64 / *b as f64)),
+                    Some(_) => Ok(Float(widen(*a) / widen(*b))),
                     // `i64::MIN / -1`
                     None => Err(overflow()),
                 },
                 (Filesize(a), Filesize(b)) | (Duration(a), Duration(b)) => {
-                    Ok(Float(*a as f64 / *b as f64))
+                    Ok(Float(widen(*a) / widen(*b)))
                 }
                 (Filesize(a), n) if as_f64(n).is_some() => {
                     scale(*a, n, true).map(Filesize).ok_or_else(overflow)
@@ -1077,9 +1102,9 @@ fn scale(amount: i64, by: &Value, divide: bool) -> Option<i64> {
     }
     let by = as_f64(by)?;
     let x = if divide {
-        amount as f64 / by
+        widen(amount) / by
     } else {
-        amount as f64 * by
+        widen(amount) * by
     }
     .round();
     // Checked against the i64 range, so the cast is exact.

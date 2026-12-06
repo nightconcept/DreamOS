@@ -14,8 +14,8 @@ Run it from the main checkout:
   loop.py merge <id>
       Needs a PASS review. First it commits any uncommitted loop state (status
       lines, runs.md, reviews) on the dev branch, so state is never lost or in
-      the way. Then it rebases item/<id> onto the dev branch (re-rendering a
-      backlog-table conflict, keeping both sides of a runs.md conflict),
+      the way. Then it rebases item/<id> onto the dev branch (keeping both
+      sides of a runs.md conflict),
       checks the rebased patch against the reviewed one, and refuses until CI
       is green on the commit, or on an earlier commit of the branch whose tree
       differs only in loop-state files (CI_SAME), so a state commit never
@@ -27,7 +27,7 @@ Run it from the main checkout:
       flaky backlog row and passes 3 reruns alone); otherwise the dev branch
       is reset to the journal's SHA and the item goes to fixing. The log stays
       in target/loop/. Then it writes the review's P2s as backlog rows,
-      re-renders the table, commits the loop state, and removes the worktree
+      commits the loop state, and removes the worktree
       and the branch. A merge that was killed is found by the next `merge` or
       `status` from its journal: a green suite is finished; anything else
       resets the dev branch to the journal's SHA and sets the item to fixing.
@@ -51,14 +51,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
-import looplib  # noqa: E402
-from looplib import LoopError, git, mise, run  # noqa: E402
+import looplib
+from looplib import LoopError, git, mise, run
 
 ROLES = ("implementer", "reviewer", "fixer")
 STATUS_FOR = {"implementer": "implementing", "reviewer": "reviewing", "fixer": "fixing"}
 FIX_MODEL = {"mechanical": "sonnet", "redesign": "opus"}
-STATE_PATHS = ("docs/ROADMAP.md", ".claude/loop/", "docs/repo/backlog/", looplib.BACKLOG_TABLE)
-# Loop-state files no test or CI step reads: a CI result carries over a change in them.
+STATE_PATHS = ("docs/ROADMAP.md", ".claude/loop/", "docs/repo/backlog/")
 CI_SAME = (
     "docs/ROADMAP.md", looplib.RUNS_LOG, ".claude/loop/decisions.tsv",
     ".claude/loop/escalations.md", ".claude/loop/cron.md", ".claude/loop/reviews",
@@ -517,8 +516,6 @@ def finish(repo, j):
             f"{test} has the open flaky row {row} and passed 3 reruns alone", log,
         )
     rows = write_p2_rows(repo, item, rnd, repo.review(item, rnd)["text"])
-    if rows:
-        run([sys.executable, str(repo.root / "scripts" / "backlog.py"), "--root", str(repo.root)], cwd=repo.root, check=True)
     repo.set_status(item, "done")
     flaky = j.get("flaky", [])
     note = f"; flaky kept: {', '.join(f[3] for f in flaky)}" if flaky else ""

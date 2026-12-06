@@ -4,9 +4,9 @@
 //! and `each` blocks. Hostile lines fail with one clean line, and the
 //! session (and every other session) keeps working.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 const CTRL_C: &str = "\x03";
@@ -916,7 +916,7 @@ fn comparisons_of_ints_are_exact() -> Result<(), Error> {
 fn memory_is_bounded_by_the_work_limit() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     // A 60,000-character key: copying the record costs by the key's size.
     let key = "k".repeat(60_000);
     term.send(&format!("let r = {{\"{key}\": 1}}\r"))?;
