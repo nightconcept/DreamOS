@@ -6,6 +6,8 @@ import { FitAddon } from "/vendor/xterm/addon-fit.mjs";
 import { Unicode11Addon } from "/vendor/xterm/addon-unicode11.mjs";
 import { WebLinksAddon } from "/vendor/xterm/addon-web-links.mjs";
 import { WebglAddon } from "/vendor/xterm/addon-webgl.mjs";
+import { ChatChannel } from "/chat.js";
+import { isChatToggle, mountChatBox } from "/chat-box.js";
 
 // JetBrains Mono, then Nerd Font symbols, then the system emoji font.
 const FONT_FAMILY = [
@@ -276,6 +278,11 @@ term.onResize(({ cols, rows }) => {
   }
 });
 connect();
+
+term.attachCustomKeyEventHandler((event) => !isChatToggle(event));
+const chatChannel = new ChatChannel();
+const chatBox = mountChatBox({ channel: chatChannel, onClose: () => term.focus() });
+window.dreamChat = { channel: chatChannel, box: chatBox };
 
 // For the browser tests: the xterm buffer API.
 window.dreamTerminal = term;

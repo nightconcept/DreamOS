@@ -138,3 +138,199 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* The chat box (F4-03): collapsed by default, a calm panel on the right when
+ * open (Ctrl+`). Flat like the terminal: bg-alt, one border line, the
+ * terminal's font. Under 600 px it covers the terminal. */
+:root {
+  --chat-width: min(440px, 42vw);
+}
+
+body[data-chat="open"] #screen {
+  right: var(--chat-width);
+}
+
+#chat {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: var(--chat-width);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-alt);
+  border-left: 1px solid var(--border);
+  color: var(--fg);
+  font: 13px/1.55 "JetBrains Mono", "Symbols Nerd Font Mono", monospace;
+  font-variant-ligatures: none;
+}
+
+#chat[hidden] {
+  display: none;
+}
+
+@media (width < 600px) {
+  body[data-chat="open"] #screen {
+    right: 0;
+  }
+
+  #chat {
+    width: 100%;
+    border-left: 0;
+  }
+}
+
+.chat-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 22px 20px 12px 20px;
+}
+
+.chat-title {
+  color: var(--fg-strong);
+  font-weight: 600;
+}
+
+.chat-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-status::before {
+  content: "●" / "";
+  margin-right: 6px;
+  color: var(--fg-muted);
+}
+
+.chat-status[data-state="on"]::before {
+  color: var(--success);
+}
+
+.chat-status[data-state="busy"]::before {
+  color: var(--warning);
+}
+
+.chat-key {
+  color: var(--fg);
+  font: inherit;
+}
+
+.chat-log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 20px 16px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.chat-log:focus-visible {
+  outline: 1px solid var(--focus);
+  outline-offset: -1px;
+}
+
+.chat-form:focus-within {
+  border-top-color: var(--focus);
+}
+
+.chat-msg {
+  margin: 0 0 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-user {
+  display: flex;
+  gap: 10px;
+  margin-top: 18px;
+  color: var(--fg-strong);
+}
+
+.chat-mark {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.chat-note {
+  color: var(--fg);
+  font-style: italic;
+}
+
+.chat-error {
+  color: var(--error);
+}
+
+.chat-call {
+  display: flex;
+  gap: 10px;
+}
+
+.chat-tool-name {
+  flex: none;
+  color: var(--accent-alt);
+}
+
+.chat-tool-name::before {
+  content: "▸ " / "";
+}
+
+.chat-tool-input {
+  color: var(--fg-strong);
+}
+
+.chat-result {
+  margin: 6px 0 0 0;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--border);
+  overflow-x: auto;
+  color: var(--fg);
+  font: inherit;
+  white-space: pre;
+}
+
+.chat-result.chat-empty {
+  font-style: italic;
+}
+
+.chat-result.chat-failed {
+  border-left-color: var(--error);
+  color: var(--error);
+  white-space: pre-wrap;
+}
+
+.chat-form {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 14px 20px 20px 20px;
+  border-top: 1px solid var(--border);
+}
+
+.chat-form .chat-mark {
+  line-height: 1.55;
+}
+
+#chat-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  resize: none;
+  background: transparent;
+  color: var(--fg-strong);
+  caret-color: var(--cursor);
+  font: inherit;
+  outline: none;
+}
+
+#chat-text::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}

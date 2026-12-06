@@ -2,6 +2,8 @@
 
 mod banner;
 mod boot;
+mod chat;
+mod claude;
 mod client;
 #[allow(
     clippy::disallowed_methods,
@@ -75,6 +77,18 @@ enum Command {
         about = "Bridge MCP over stdio to the running Dream's /mcp, for clients that speak only stdio"
     )]
     Mcp,
+    #[command(
+        about = "Run one Claude Code session on this host and show it in the running Dream's chat box (Ctrl+` on the page). Claude Code gets only Dream's MCP tools, no host tools"
+    )]
+    Chat {
+        #[arg(
+            long,
+            value_name = "PROGRAM",
+            default_value = "claude",
+            help = "The Claude Code program to run"
+        )]
+        claude: std::ffi::OsString,
+    },
 }
 
 #[derive(Args)]
@@ -110,6 +124,9 @@ fn main() -> ExitCode {
             home::resolve().and_then(|home| client::run(&home, &line, json))
         }
         Some(Command::Mcp) => home::resolve().and_then(|home| client::bridge(&home).map(|()| true)),
+        Some(Command::Chat { claude }) => {
+            home::resolve().and_then(|home| claude::chat(&home, &claude))
+        }
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
@@ -198,6 +215,7 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
+    let chat = chat::router(token.clone());
     let rpc = rpc::router(computer.clone(), token);
     let terminal =
         move |headers: HeaderMap, upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
@@ -224,6 +242,7 @@ async fn serve(
             get(move || std::future::ready(axum::Json(page_config.clone()))),
         )
         .merge(rpc)
+        .merge(chat)
         .merge(assets.router())
         .layer(axum::middleware::map_response(web::refuse_framing));
     let (stop, stopped) = watch::channel(false);
@@ -297,7 +316,7 @@ fn lan_address(wildcard: IpAddr) -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
-async fn stop_signal() {
+pub(crate) async fn stop_signal() {
     #[cfg(windows)]
     {
         use tokio::signal::windows;

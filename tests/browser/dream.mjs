@@ -75,3 +75,48 @@ export function startDream({ home, port = 0 }) {
     });
   });
 }
+
+/** The scripted stand-in for Claude Code (`tests/e2e/src/bin/claude-stand-in.rs`), built next to dream. */
+export function claudeStandIn() {
+  return join(dirname(dreamBin()), process.platform === "win32" ? "claude-stand-in.exe" : "claude-stand-in");
+}
+
+/**
+ * Start `dream chat --claude <stand-in>` on `home`, and wait until it says
+ * it is attached. Returns { stop }.
+ */
+export function startBridge({ home, claude = claudeStandIn() }) {
+  const child = spawn(dreamBin(), ["chat", "--claude", claude], {
+    env: { ...process.env, DREAM_HOME: home, NO_COLOR: "1" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  const exited = new Promise((done) => child.once("exit", done));
+  const stop = async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
+  };
+  return new Promise((ready, fail) => {
+    const timer = setTimeout(() => {
+      stop();
+      fail(new Error(`dream chat did not attach in ${READY_MS} ms:\n${output}`));
+    }, READY_MS);
+    const onData = (chunk) => {
+      output += chunk;
+      if (output.includes("Claude Code is attached")) {
+        clearTimeout(timer);
+        ready({ stop });
+      }
+    };
+    child.stdout.setEncoding("utf8").on("data", onData);
+    child.stderr.setEncoding("utf8").on("data", onData);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      fail(new Error(`cannot start ${dreamBin()} chat: ${e.message}`));
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      fail(new Error(`dream chat exited with ${code}:\n${output}`));
+    });
+  });
+}

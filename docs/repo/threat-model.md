@@ -89,6 +89,47 @@ and a rule for `Origin` that lets Dream's own page in:
 
 `/rpc` stays stricter: any `Origin` or `Sec-Fetch-Site` gets 403 there.
 
+## The chat box (F4-03)
+
+The chat box types into a Claude Code session that runs **on the host**
+(`dream chat`, decision 0008). Whoever can reach the chat channel can
+therefore drive a host process, so the boundary is in four places:
+
+- **The page socket.** `/ws/chat` has the terminal's guards, from the same
+  code (`guard::own_page`): a local `Host`, and Dream's own `Origin` or none.
+  The framing headers keep other sites from framing the page that holds it.
+  A page can only send `{"type": "say", "text"}` (at most 64 KiB). The
+  bridge builds the stream-json line itself, so a page cannot forge a
+  control message to Claude Code. The page draws every event as text
+  (`textContent`), never as HTML.
+- **The bridge socket.** `/ws/chat/bridge` has the agent port's guards: no
+  `Origin` or `Sec-Fetch-Site` and a local `Host` (403), and the token (401),
+  compared in constant time. One bridge at a time (409). Dream keeps only the
+  event types and fields it knows, and cuts each text at 64 KiB. Neither
+  socket runs a line or touches Dream's files: the chat gives no authority
+  over Dream.
+- **Claude Code's authority.** `dream chat` starts Claude Code with no
+  built-in tool (`--tools ""`, `--restricted`, and `--disallowedTools` for
+  every host tool), only the `dream` MCP server (`--strict-mcp-config`), and
+  `--permission-mode dontAsk --permission-prompts none --allowedTools
+  mcp__dream`: a tool that is not a `dream` tool is refused, and nobody is
+  asked. `--restricted` also ignores the user, project and local settings
+  files (their hooks), and `--disable-slash-commands` turns off skills. It
+  runs in the empty `DREAM_HOME/chat`. So Claude Code acts only on Dream,
+  through MCP with the agent token, like any agent. The tests are
+  `claude_code_gets_only_dreams_tools_and_no_host_tool_runs`
+  (`tests/e2e/tests/chat.rs`; the stand-in applies Claude Code's tool rules
+  and really writes the host file if they let a host tool through).
+- **The token.** `dream chat` sends the token only in its own handshake.
+  Claude Code gets no token in its arguments or environment: its `dream mcp`
+  reads `DREAM_HOME/token` itself. No chat event holds it
+  (`neither_the_page_nor_claude_code_ever_gets_the_token`).
+
+Claude Code still runs as the user, with the user's Claude login and
+network. A prompt that reaches the box can spend the user's Claude usage and
+make Claude Code change Dream, as the user could from the terminal. Managed
+(policy) settings of Claude Code still apply.
+
 ## Severity
 
 | Level | Means | Examples |

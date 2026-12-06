@@ -32,6 +32,9 @@ actors, a replaceable WASM microkernel, replay of any failure) is in [docs/PRD.m
 3. Your browser opens at `http://localhost:7777`. Type `help`.
 4. For live reload while you work on Dream: `just dev`
 5. To let an AI agent drive Dream, connect it to `dream mcp`.
+6. To talk to Claude Code from inside Dream, run `target/debug/dream chat`
+   on the host, then press Ctrl+` on the page. Claude Code gets only
+   Dream's tools there, no host tools.
 
 ## Requirements
 

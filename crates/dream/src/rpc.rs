@@ -415,7 +415,7 @@ pub fn refuse(status: StatusCode, code: i64, message: &str) -> Response {
     response
 }
 
-fn authorized(headers: &HeaderMap, token: &str) -> bool {
+pub(crate) fn authorized(headers: &HeaderMap, token: &str) -> bool {
     let Some(given) = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
