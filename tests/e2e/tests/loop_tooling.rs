@@ -1380,7 +1380,10 @@ fn a_flaky_row_whose_reruns_fail_resets_dev() {
 
 #[test]
 fn the_post_merge_suite_runs_whole_so_one_flaky_failure_cannot_hide_a_real_one() {
-    let justfile = fs::read_to_string(root().join("justfile")).unwrap();
+    // a Windows checkout may use CRLF line endings
+    let justfile = fs::read_to_string(root().join("justfile"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let at = justfile.find("\ntest-full:").expect("a test-full recipe");
     let recipe = &justfile[at..at + justfile[at..].find("\n\n").unwrap()];
     for part in [
