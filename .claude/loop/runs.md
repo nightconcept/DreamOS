@@ -259,3 +259,7 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 13:06 | F4-04 | merge | - | item/F4-04 | PASS r3, merged 1c2dd88; 0 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-04-20261206-130423.log
 - 2026-12-06 13:07 | F4-02 | implementer | opus | item/F4-02 | started
 - 2026-12-06 13:25 | F4-02 | reviewer | opus | item/F4-02 | started r1; pushed item/F4-02 and started CI on a2a91cd
+- 2026-12-06 13:36 | F4-02 | fixer | sonnet | item/F4-02 | started r1
+- 2026-12-06 13:46 | F4-02 | reviewer | opus | item/F4-02 | started r2; pushed item/F4-02 and started CI on deacdcc
+- 2026-12-06 14:04 | F4-02 | fixer | sonnet | item/F4-02 | started r2
+- 2026-12-06 14:09 | F4-02 | reviewer | opus | item/F4-02 | started r3; pushed item/F4-02 and started CI on c3fc849

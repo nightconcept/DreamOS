@@ -397,7 +397,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
   - e2e tests cover every method, the 401 case, and a change made over RPC that becomes visible to the terminal.
 
 ### F4-02 · MCP on the instance port, `dream run`, and the dream-instance skill
-- status: todo
+- status: reviewing
 - deps: F4-01, F4-04
 - model: opus
 - done when:
