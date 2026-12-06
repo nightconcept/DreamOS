@@ -563,7 +563,7 @@ the port (decision 0008).
 
 ### F9-05 · Self-hosting demo, end to end
 - status: todo
-- deps: F9-06, F4-03
+- deps: F9-06, F4-03, F9-07
 - model: opus
 - done when:
   - A scripted run of Claude Code, through the chat box bridge and the port only, does all of the following:
