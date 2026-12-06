@@ -192,6 +192,11 @@ target/              every build and test output (gitignored)
     current folder, with the shared history of all sessions (drsh.md,
     "History"), but no variables. An unknown key, or one
     that an open socket uses (a duplicated tab), gets a new session and key.
+    The handshake must come from Dream's own page (`guard.rs`, the same
+    module as `/rpc`'s guards; F4-04): a `Host` of `localhost` or an IP
+    address, an `Origin` of exactly `http://<Host>` or none, and no
+    `Sec-Fetch-Site` other than `same-origin`. Else it gets 403 and no
+    session.
     Each socket is one session: it starts
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
