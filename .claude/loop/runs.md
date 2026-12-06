@@ -193,3 +193,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 16:22 | F3-04 | fixer | sonnet | item/F3-04 | done f85a3da, CI green 47586745683
 - 2026-12-06 16:22 | F3-04 | reviewer | opus | item/F3-04 | started r2
 - 2026-12-06 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started
+- 2026-12-06 16:30 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r2 (stale 'no port file' sentence after F3-03d)
+- 2026-12-06 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2

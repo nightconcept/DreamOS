@@ -305,7 +305,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - A browser test runs at device pixel ratio 2, and the terminal fits the viewport there.
 
 ### F3-04 · `verify-dream`: one way for agents to drive Dream
-- status: reviewing
+- status: fixing
 - deps: F3-02
 - model: opus
 - done when:
