@@ -197,3 +197,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2
 - 2026-12-06 16:38 | F3-05 | implementer | sonnet | item/F3-05 | done 42476cf, CI green on rerun 47587681308 (pixel-ratio.spec.mjs:36 flaked once)
 - 2026-12-06 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
+- 2026-12-06 16:40 | F3-04 | fixer | sonnet | item/F3-04 | done b4eea54 (rebased, port sentence, two-session note), CI green 47588256051
+- 2026-12-06 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
