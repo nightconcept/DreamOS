@@ -363,7 +363,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The orchestrate skill uses these commands instead of the hand steps, and the hand-step text is deleted.
 
 ### F3-09 · Guardrails: architecture, comment and lint gates (decision 0013)
-- status: todo
+- status: implementing
 - deps: F3-08, F3-10
 - model: opus
 - done when:
