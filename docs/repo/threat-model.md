@@ -62,7 +62,7 @@ that are not closed and have no decision. See
 | F2-03 r1 | The `╰── label` row of an error is not cut to the terminal width, so it wraps on a phone | F3-03a · the_label_of_an_error_is_cut_to_a_narrow_terminal |
 | F2-03 r1 | A list of records with different columns renders as record summaries, where Nushell draws one table with empty cells | F3-03a · records_with_different_columns_draw_one_table_with_empty_cells |
 | F2-03 r1 | On a 6-column terminal the table is wider than the screen (documented minimum widths; no crash) |  |
-| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-03d · pixel-ratio.spec.mjs: the terminal fits the viewport and draws every column (DPR 2 and 3, desktop and phone) |
+| F2-03 r1 | Headless Chromium at device pixel ratio 2–3 draws the terminal about twice as large and cut off on the right. Verify on a real Retina screen and phone; add a DPR 2 browser test | F3-07 · pixel-ratio.spec.mjs (dom renderer waits for the drawn row) |
 | F2-04 r1 | `du /` and `cp --recursive` of a big folder can hit `too_much_work` on a full but legal filesystem (bytes charged 1 step per 16) | F3-03b · du_and_a_big_recursive_copy_work_on_a_full_filesystem |
 | F2-04 r2 | The filesystem `Mutex` is a std lock held on a tokio worker for a whole update: a line at the work limit blocks other sessions' workers for its duration | F3-03b · a_line_without_files_does_not_wait_for_a_line_that_holds_them |
 | F2-04 r2 | Typo hints use Levenshtein: transpositions (`mkdri`, `hepl`, `sl`) get no "did you mean"; use Damerau | F3-03a · a_swapped_pair_of_letters_gets_a_did_you_mean |
@@ -142,6 +142,7 @@ that are not closed and have no decision. See
 | F3-05 r2 | Backlog file-name order breaks at round r10+ or past 99 rows per round |  |
 | F3-05 r2 | `scripts/backlog.py` uses `write_text(newline=)` (Python 3.10+); a plain `open(..., newline="\\n")` works everywhere |  |
 | F3-05 r3 | The merge rule's marker grep and the script's marker check differ slightly (harmless) |  |
+| F3-07 r1 | `verify-dream.spec.mjs` failed once on Windows with EPERM while removing its temp folder (CI run 47605182964) → F3-08 | moved to F3-08 |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified |  |
 
 <!-- backlog:end -->

@@ -324,7 +324,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - Every existing row moves over unchanged, with its `Closed by` value. The orchestrate skill's merge step writes new P2s as files.
 
 ### F3-07 · Fix: flaky pixel-ratio browser test
-- status: reviewing
+- status: done
 - deps: F3-03d
 - model: sonnet
 - done when:
@@ -342,7 +342,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The whole line is still one journal entry and one commit, so a crash cannot save half of it. e2e tests prove each bullet, and drsh.md documents `;`.
 
 ### F3-08 · Fix: load-sensitive and Windows-flaky tests
-- status: todo
+- status: implementing
 - deps: F3-05, F3-07
 - model: opus
 - done when:
