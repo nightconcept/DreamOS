@@ -78,6 +78,7 @@ pub mod name {
     pub const CANNOT_SAVE: &str = "drsh::shell::cannot_save";
     pub const FILES_CHANGED: &str = "drsh::shell::files_changed";
     pub const NO_SUCH_PROCESS: &str = "drsh::shell::process_not_found";
+    pub const BUSY: &str = "drsh::shell::busy";
 }
 
 /// A line that failed. It is boxed, so a `Result` that may hold one stays

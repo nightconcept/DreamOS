@@ -25,6 +25,10 @@ let dream = dream.restart()?;           // kill (SIGKILL / TerminateProcess), sa
 let key = term.session_key(WAIT)?;      // the server's {"session":"<key>"} control message
 let term = dream.socket(&format!("/ws/terminal?session={key}"))?;  // the tab reconnects
 let page = dream.get("/")?;             // page.status, page.body
+let token = dream.token()?;             // DREAM_HOME/token
+let reply = dream.rpc("fs.read", json!({"path": "a.txt"}))?;   // the JSON-RPC response (HTTP 200 only)
+let resp = dream.rpc_raw(r#"{"jsonrpc":"2.0"}"#)?;  // POST /rpc with the token: resp.status, resp.body, resp.json()
+let resp = dream.post("/rpc", &[("Origin", "http://x")], "{}")?;  // raw HTTP/1.1 with exactly these headers
 let mut dream = Dream::launch()?          // custom args and env
     .args(["up", "--port", "0", "--dev"])
     .env("HOME", "/some/dir")

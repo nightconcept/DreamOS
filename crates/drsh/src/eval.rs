@@ -71,6 +71,8 @@ pub struct Success {
     pub cwd: Option<String>,
     /// `clear` ran: clear the screen before the output.
     pub clear: bool,
+    /// The value of the line's last statement (nothing for a `let`).
+    pub value: Value,
 }
 
 /// What a line runs with: the session's state, read only, and the host.
@@ -144,6 +146,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     let mut output = String::new();
     let mut binds: Vec<(String, Value, u64)> = Vec::new();
     let mut cleared = false;
+    let mut last = Value::Nothing;
     for statement in &parsed {
         eval.clear = false;
         let (value, bind) = match statement {
@@ -187,6 +190,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
             binds.retain(|(n, ..)| *n != bind.0);
             binds.push(bind);
         }
+        last = value;
     }
     Ok(Success {
         output,
@@ -194,6 +198,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         bind: binds,
         cwd: eval.cd,
         clear: cleared,
+        value: last,
     })
 }
 

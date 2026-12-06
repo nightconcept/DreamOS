@@ -17,6 +17,31 @@ model after the MVP.
 - `--host` with a non-loopback address is outside this model. The docs say
   that it exposes an unauthenticated terminal.
 
+## The agent port (F4-01)
+
+`POST /rpc` lets an agent run lines and change files, so it has more
+guards than the page:
+
+- **The token.** Every call needs `Authorization: Bearer <token>` from
+  `DREAM_HOME/token`, compared in constant time. No reply or log holds
+  it. On Unix the file is mode 0600. On Windows Dream sets no ACL: the
+  file has the access rules of `DREAM_HOME` (`%APPDATA%` is the user's
+  own folder). A process that runs as the user can read it; that is the
+  same trust as the user's own session.
+- **Not from web pages.** A request with an `Origin` or `Sec-Fetch-Site`
+  header (a browser always sends one with a POST) gets 403, and so does a
+  `Host` that is not `localhost` or an IP address (a page that rebinds
+  its own name to 127.0.0.1). It must also be `application/json`, which a
+  page cannot send to another origin without a CORS preflight, which
+  `/rpc` does not answer.
+- **Same binding and limits.** `/rpc` is on the same listeners as the
+  page (localhost unless `--host`). A body is at most 6 MiB + 64 KiB, a
+  batch at most 64 calls, and each call has the shell's line, work,
+  output and filesystem limits.
+- **Same rules.** A call runs as a line of the agents' session: Dream's
+  own filesystem only, `/sys` read-only, journaled before it runs with the
+  principal (`agent`), committed before the reply.
+
 ## Severity
 
 | Level | Means | Examples |

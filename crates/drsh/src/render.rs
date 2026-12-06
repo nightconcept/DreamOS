@@ -301,6 +301,22 @@ fn terminal_safe(text: &str) -> String {
     out
 }
 
+pub(crate) fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        if let Some(sgr) = sgr_len(rest) {
+            rest = rest.get(sgr..).unwrap_or_default();
+            continue;
+        }
+        rest = rest.get(c.len_utf8()..).unwrap_or_default();
+        if !(c == '\r' && rest.starts_with('\n')) {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The length of the color sequence (`ESC [`, digits, `;` and `:`, then
 /// `m`) at the start of `text`, if there is one.
 #[allow(

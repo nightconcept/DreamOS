@@ -19,7 +19,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::io::{self, BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -454,6 +454,77 @@ impl Dream {
         get(&format!("{}{path}", self.url))
     }
 
+    /// The RPC bearer token, from `DREAM_HOME/token`.
+    pub fn token(&self) -> Result<String, Error> {
+        let path = self.home.join("token");
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| Error::new(format!("cannot read {}: {e}", path.display())))?;
+        Ok(text.trim().to_owned())
+    }
+
+    /// POST `body` to `path` over plain HTTP/1.1, with exactly `headers`
+    /// and `Content-Length`, plus `Host: <this address>` unless `headers`
+    /// has a `Host`. Any HTTP status is `Ok`.
+    pub fn post(
+        &self,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> Result<Response, Error> {
+        let addr = self.url.trim_start_matches("http://");
+        let mut request = format!("POST {path} HTTP/1.1\r\n");
+        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+            request.push_str(&format!("Host: {addr}\r\n"));
+        }
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        if !headers
+            .iter()
+            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        {
+            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+        }
+        request.push_str("Connection: close\r\n\r\n");
+        request.push_str(body);
+        let mut stream = TcpStream::connect(addr)?;
+        stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+        stream.write_all(request.as_bytes())?;
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw)?;
+        Response::parse(&raw)
+    }
+
+    /// Call `method` with `params` on `/rpc`, as an agent does: with the
+    /// token and `Content-Type: application/json`. The JSON-RPC response,
+    /// or `Err` if the HTTP status is not 200.
+    pub fn rpc(&self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, Error> {
+        let call =
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+        let response = self.rpc_raw(&call.to_string())?;
+        if response.status != 200 {
+            return Err(Error::new(format!(
+                "{method}: HTTP {} {}",
+                response.status, response.body
+            )));
+        }
+        response.json()
+    }
+
+    /// POST `body` to `/rpc` with the token and `Content-Type:
+    /// application/json`. Any HTTP status is `Ok`.
+    pub fn rpc_raw(&self, body: &str) -> Result<Response, Error> {
+        let auth = format!("Bearer {}", self.token()?);
+        self.post(
+            "/rpc",
+            &[
+                ("Authorization", &auth),
+                ("Content-Type", "application/json"),
+            ],
+            body,
+        )
+    }
+
     /// Open the terminal WebSocket (`/ws/terminal`).
     pub fn terminal(&self) -> Result<Terminal, Error> {
         self.socket("/ws/terminal")
@@ -561,6 +632,75 @@ pub fn plain(text: &str) -> String {
 pub struct Page {
     pub status: u16,
     pub body: String,
+}
+
+/// An HTTP response with its headers (names in lowercase).
+pub struct Response {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+}
+
+impl Response {
+    fn parse(raw: &[u8]) -> Result<Response, Error> {
+        let text = String::from_utf8_lossy(raw);
+        let (head, rest) = text
+            .split_once("\r\n\r\n")
+            .ok_or_else(|| Error::new(format!("no HTTP head in {text:?}")))?;
+        let mut lines = head.split("\r\n");
+        let status = lines
+            .next()
+            .and_then(|l| l.split(' ').nth(1))
+            .and_then(|code| code.parse().ok())
+            .ok_or_else(|| Error::new(format!("no HTTP status in {head:?}")))?;
+        let headers: Vec<(String, String)> = lines
+            .filter_map(|l| l.split_once(':'))
+            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+            .collect();
+        let chunked = headers
+            .iter()
+            .any(|(k, v)| k == "transfer-encoding" && v.contains("chunked"));
+        let body = if chunked {
+            dechunk(rest)
+        } else {
+            rest.to_owned()
+        };
+        Ok(Response {
+            status,
+            headers,
+            body,
+        })
+    }
+
+    /// The value of the header `name` (any case), if there is one.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let name = name.to_ascii_lowercase();
+        self.headers
+            .iter()
+            .find(|(k, _)| *k == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// The body as JSON.
+    pub fn json(&self) -> Result<serde_json::Value, Error> {
+        serde_json::from_str(&self.body)
+            .map_err(|e| Error::new(format!("not JSON ({e}): {}", self.body)))
+    }
+}
+
+fn dechunk(mut rest: &str) -> String {
+    let mut out = String::new();
+    while let Some((size, after)) = rest.split_once("\r\n") {
+        let Ok(n) = usize::from_str_radix(size.trim(), 16) else {
+            break;
+        };
+        if n == 0 || after.len() < n {
+            break;
+        }
+        out.push_str(&after[..n]);
+        rest = after[n..].trim_start_matches("\r\n");
+    }
+    out
 }
 
 /// GET any URL. Any HTTP status is `Ok`; a refused connection is `Err`.

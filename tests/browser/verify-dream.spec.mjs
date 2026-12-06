@@ -88,6 +88,20 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(run.json.results[2].output).toMatch(/^Error: drsh::parser::unknown_command\n {2}× unknown command `nope`/);
     expect(run.json.results[4].output).toBe("4");
 
+    const rpc = helper(dir, "rpc", "shell.run", '{"line": "ls | get name"}');
+    expect(rpc.code, JSON.stringify(rpc.json)).toBe(0);
+    expect(rpc.json.reply.result.value).toEqual(["notes"]);
+    const written = helper(dir, "rpc", "fs.write", '{"path": "/home/notes/r.txt", "text": "from rpc"}');
+    expect(written.code, JSON.stringify(written.json)).toBe(0);
+    const failed = helper(dir, "rpc", "fs.read", '{"path": "nope.txt"}');
+    expect(failed.code).toBe(1);
+    expect(failed.json.reply.error.data.name).toBe("drsh::shell::not_found");
+    const refused = helper(dir, "rpc", "sys.info", "--no-token");
+    expect(refused.code).toBe(1);
+    expect(refused.json.status).toBe(401);
+    const seen = helper(dir, "run", "cat notes/r.txt");
+    expect(seen.json.results[0].output).toBe("from rpc");
+
     // The feature map has a file for each builtin family that `help` lists.
     const families = helper(dir, "run", "help | get family | uniq | to text");
     const names = families.json.results[0].output.split("\n").filter((f) => f !== "topic");
@@ -205,7 +219,7 @@ test("down cleans up a dream whose helper was killed before the ready line", asy
 
 test("verify-dream says what to do when Dream is not up", () => {
   const dir = verifyDir("not-up");
-  for (const cmd of [["run", "ls"], ["doctor"], ["shot"]]) {
+  for (const cmd of [["run", "ls"], ["doctor"], ["shot"], ["rpc", "sys.info"]]) {
     const r = helper(dir, ...cmd);
     expect(r.code, cmd.join(" ")).toBe(1);
     expect(r.json).toMatchObject({ ok: false, error: "Dream is not up", hint: "run: verify-dream up" });
@@ -218,7 +232,7 @@ test("verify-dream says what to do when Dream is not up", () => {
   expect(usage.json.error).toBe("no line to run");
   const unknown = helper(dir, "start");
   expect(unknown.code).toBe(2);
-  expect(unknown.json.hint).toContain("up, doctor, run, shot, restart, down");
+  expect(unknown.json.hint).toContain("up, doctor, run, shot, rpc, restart, down");
 });
 
 test("each feature file has the four headings", () => {

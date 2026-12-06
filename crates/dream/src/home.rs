@@ -238,3 +238,98 @@ pub fn app_folders(dir: &Path) -> Vec<String> {
 pub fn open(path: &Path) -> std::io::Result<impl std::io::Read> {
     File::open(path)
 }
+
+const TOKEN: &str = "token";
+
+const TOKEN_BYTES: usize = 32;
+
+/// The RPC bearer token: `<home>/token`. The first boot makes it, from the
+/// OS's random source, and later boots read it. On Unix the file is made
+/// with mode 0600, and a file that others can read is set back to 0600. On
+/// Windows it keeps the access rules of `DREAM_HOME` (`%APPDATA%` is the
+/// user's own). An empty file gets a new token.
+pub fn token(home: &Path) -> Result<String, String> {
+    let path = home.join(TOKEN);
+    match fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => {
+            let token = text.trim();
+            if !token.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(format!(
+                    "{} is not a token (it must be one word of plain text); delete it, and Dream makes a new one",
+                    path.display()
+                ));
+            }
+            owner_only(&path)?;
+            Ok(token.to_owned())
+        }
+        Ok(_) => new_token(home, &path),
+        Err(e) if e.kind() == ErrorKind::NotFound => new_token(home, &path),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+fn new_token(home: &Path, path: &Path) -> Result<String, String> {
+    let mut bytes = [0_u8; TOKEN_BYTES];
+    getrandom::fill(&mut bytes).map_err(|e| format!("cannot make a token: {e}"))?;
+    let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let temp = home.join(format!("{TOKEN}.{}.tmp", std::process::id()));
+    let written = private_file(&temp)
+        .and_then(|mut file| {
+            file.write_all(format!("{token}\n").as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("cannot write {}: {e}", path.display()));
+    }
+    Ok(token)
+}
+
+fn private_file(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+#[cfg(unix)]
+fn owner_only(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let fail = |e: std::io::Error| format!("cannot protect {}: {e}", path.display());
+    let mode = fs::metadata(path).map_err(fail)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(fail)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn owner_only(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
+const RUN: &str = "run.json";
+
+/// Write `<home>/run.json`: `{"url": ..., "pid": ...}`, in one step (a temp
+/// file, then a rename), so a reader never sees half of it.
+pub fn write_run(home: &Path, url: &str) -> std::io::Result<()> {
+    let pid = std::process::id();
+    let text = serde_json::json!({ "url": url, "pid": pid }).to_string();
+    let temp = home.join(format!("{RUN}.{pid}.tmp"));
+    let result =
+        fs::write(&temp, format!("{text}\n")).and_then(|()| fs::rename(&temp, home.join(RUN)));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Remove `<home>/run.json`, on a clean exit.
+pub fn remove_run(home: &Path) -> std::io::Result<()> {
+    match fs::remove_file(home.join(RUN)) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}

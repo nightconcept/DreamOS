@@ -3,11 +3,6 @@
 //
 // node .claude/skills/verify-dream/scripts/verify-dream.mjs <command> [options]
 // (or `just verify <command> [options]`). Run `help` for the commands.
-//
-// Node 24, standard library only (global WebSocket and fetch). `shot` runs
-// tests/browser/screenshot.mjs, which uses the repo's Playwright. It reaches
-// Dream only through its port (decisions 0006, 0008): HTTP and the terminal
-// WebSocket, never the files in DREAM_HOME. Runs on macOS, Linux and Windows.
 
 import { spawn, spawnSync } from "node:child_process";
 import {
@@ -41,6 +36,7 @@ Commands:
   doctor   Check that Dream is healthy (process, HTTP) and ready (a prompt)
   run      Type lines into the terminal socket; print each line's output
   shot     Open the page in a browser, type, and save a screenshot
+  rpc      Call a JSON-RPC method on /rpc, as an agent does, with the token
   restart  Stop dream (Ctrl-C, or --kill for a crash) and start it again
            on the same DREAM_HOME: to check what persists
   down     Stop dream, remove its DREAM_HOME, check nothing is left
@@ -120,6 +116,23 @@ session: its folder starts at ~, and it shares files and history.
   --wait-for <t>   Wait up to 10 s for this text on the screen.
 
 Needs Playwright: cd tests/browser && npm ci && npx playwright install chromium`,
+  rpc: `Usage: ${ME} rpc <method> [<params as JSON>] [--no-token] [--json]
+
+POSTs one JSON-RPC 2.0 call to /rpc, as an agent does: with the token from
+DREAM_HOME/token as \`Authorization: Bearer <token>\`. Calls run in the
+agents' session (kind agent in \`ps\`), on the same files and history as
+the terminal. Prints the reply's text and value, or its error.
+
+  Methods: shell.run {"line"}, fs.read {"path"}, fs.write {"path","text"},
+           fs.list {"path"}, fs.remove {"path","recursive"}, sys.info
+  --no-token   Send no token (the reply is HTTP 401).
+
+Example:
+  ${ME} rpc shell.run '{"line": "ls | length"}'
+  ${ME} rpc fs.write '{"path": "/home/a.txt", "text": "hi"}'
+
+Each call is appended to transcript.txt and transcript.jsonl. Exit 0 when
+the reply is HTTP 200 with a result; 1 for an error reply or another status.`,
   restart: `Usage: ${ME} restart [--kill] [--json]
 
 Stops the dream that \`up\` started and starts it again on the same
@@ -650,6 +663,62 @@ async function cmdRun(argv) {
   if (!ok) process.exitCode = 1;
 }
 
+async function cmdRpc(argv) {
+  const o = parseArgs(argv, { "no-token": "bool", json: "bool", help: "bool" });
+  if (o.help) return help("rpc");
+  const [method, params, ...extra] = o._;
+  if (!method) throw new Fail("no method to call", `give one: ${ME} rpc sys.info (see ${ME} help rpc)`, 2);
+  if (extra.length) throw new Fail(`unexpected argument ${extra[0]}`, "give the params as one JSON argument", 2);
+  let parsed;
+  if (params !== undefined) {
+    try {
+      parsed = JSON.parse(params);
+    } catch (e) {
+      throw new Fail(`the params are not JSON: ${e.message}`, `like: ${ME} rpc shell.run '{"line": "ls"}'`, 2);
+    }
+  }
+  const state = needState();
+  const headers = { "content-type": "application/json" };
+  if (!o["no-token"]) {
+    let token;
+    try {
+      token = readFileSync(join(state.home, "token"), "utf8").trim();
+    } catch (e) {
+      throw new Fail(`cannot read the token: ${e.code || e.message}`, `run: ${ME} doctor`);
+    }
+    headers.authorization = `Bearer ${token}`;
+  }
+  const call = { jsonrpc: "2.0", id: 1, method, ...(parsed === undefined ? {} : { params: parsed }) };
+  let res;
+  try {
+    res = await fetch(new URL("/rpc", state.url), {
+      method: "POST", headers, body: JSON.stringify(call), signal: AbortSignal.timeout(60_000),
+    });
+  } catch (e) {
+    throw new Fail(`POST /rpc failed: ${e.cause?.code || e.message}`, `run: ${ME} doctor`);
+  }
+  const body = await res.text();
+  let reply = null;
+  try {
+    reply = JSON.parse(body);
+  } catch {
+    reply = null;
+  }
+  const ok = res.status === 200 && Boolean(reply?.result);
+  const shown = reply?.result
+    ? `${reply.result.text}${reply.result.text && !reply.result.text.endsWith("\n") ? "\n" : ""}value: ${JSON.stringify(reply.result.value)}\n[ok]`
+    : reply?.error
+      ? `${reply.error.data?.text ?? ""}[error ${reply.error.code}${reply.error.data?.name ? ` ${reply.error.data.name}` : ""}] ${reply.error.message}`
+      : `[HTTP ${res.status}] ${body}`;
+  const head = `rpc ${method}${params === undefined ? "" : ` ${params}`}${o["no-token"] ? " (no token)" : ""}`;
+  appendFileSync(evidence(state, "transcript.txt"), `## ${head}\nHTTP ${res.status}\n${shown}\n\n`);
+  appendFileSync(evidence(state, "transcript.jsonl"), JSON.stringify({
+    rpc: method, time: new Date().toISOString(), params: parsed ?? null, status: res.status, reply: reply ?? body,
+  }) + "\n");
+  emit(o.json, { ok, status: res.status, reply: reply ?? body }, `❯ ${head}\nHTTP ${res.status}\n${shown}`);
+  if (!ok) process.exitCode = 1;
+}
+
 function showResult(r) {
   const status = r.status === "error" && r.error ? `error ${r.error}` : r.status;
   return `❯ ${r.line}\n${r.output ? `${r.output}\n` : ""}[${status}]`;
@@ -829,13 +898,13 @@ async function cmdRestart(argv) {
 The next run goes on with the saved session (folder and history, no variables).`);
 }
 
-const COMMANDS = { up: cmdUp, doctor: cmdDoctor, run: cmdRun, shot: cmdShot, restart: cmdRestart, down: cmdDown };
+const COMMANDS = { up: cmdUp, doctor: cmdDoctor, run: cmdRun, shot: cmdShot, rpc: cmdRpc, restart: cmdRestart, down: cmdDown };
 
 async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   if (!cmd || cmd === "help" || cmd === "--help" || cmd === "-h") return help(rest[0] || "main");
   const f = COMMANDS[cmd];
-  if (!f) throw new Fail(`unknown command ${JSON.stringify(cmd)}`, `commands: up, doctor, run, shot, restart, down (see ${ME} help)`, 2);
+  if (!f) throw new Fail(`unknown command ${JSON.stringify(cmd)}`, `commands: up, doctor, run, shot, rpc, restart, down (see ${ME} help)`, 2);
   await f(rest);
 }
 

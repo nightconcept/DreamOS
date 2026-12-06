@@ -278,6 +278,56 @@ pub enum Input {
     Keys(String),
     /// The timer with this id, from [`Effect::Timer`], has fired.
     Timer(u64),
+    /// A call from an agent (RPC). It runs like a line, with no echo and no
+    /// prompt, and ends with one [`Effect::Reply`].
+    Request(Request),
+}
+
+/// A call from an agent over Dream's port. Each one runs as a line of the
+/// session, through the same builtins and rules as a typed line: `shell.run`
+/// is the line itself, and the others are `cat`, `save --force`, `ls`,
+/// `rm` and `sys` on the path they name. A relative path starts at the
+/// session's folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    /// `shell.run`: a line, as if typed and entered. It goes in the history.
+    Run(String),
+    /// `fs.read`: the text of a file.
+    Read(String),
+    /// `fs.write`: write the text to a file, and replace it if it exists.
+    Write { path: String, text: String },
+    /// `fs.list`: the entries of a folder, or of the session's folder.
+    List(Option<String>),
+    /// `fs.remove`: remove a file, or a folder and all in it if `recursive`.
+    Remove { path: String, recursive: bool },
+    /// `sys.info`: facts about the computer, as `sys` gives them.
+    Info,
+}
+
+/// The answer to a [`Request`].
+pub type Reply = Result<Answer, Failure>;
+
+/// What a request gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// The value as plain JSON (as `to json` writes it): `null` for
+    /// nothing, and for a value that JSON has no form for (a float that is
+    /// not finite).
+    pub value: serde_json::Value,
+    /// The output as the terminal shows it, without colors, with `\n`
+    /// line breaks.
+    pub text: String,
+}
+
+/// Why a request failed: a shell error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    /// The error's name, like `drsh::fs::not_found`.
+    pub name: String,
+    /// The error's message, in one line.
+    pub message: String,
+    /// The error as the terminal shows it, without colors.
+    pub text: String,
 }
 
 /// What the shell asks the host to do.
@@ -288,6 +338,8 @@ pub enum Effect {
     /// Send [`Input::Timer`] with `id` after `after_ms` milliseconds. A newer
     /// timer replaces an older one.
     Timer { id: u64, after_ms: u64 },
+    /// The answer to the [`Input::Request`] that ran.
+    Reply(Reply),
 }
 
 /// The state of one shell session.
@@ -341,6 +393,29 @@ struct Running {
     exact_fit: bool,
     /// The line's output and its `let` binding, kept until the wait ends.
     done: eval::Success,
+    request: bool,
+}
+
+const BUSY: &str = "the session is still running a line; send the request when it ends";
+
+fn answer(done: &eval::Success) -> Answer {
+    let value = convert::to_json(&done.value, false, commands::TEXT_CAP)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(serde_json::Value::Null);
+    Answer {
+        value,
+        text: render::plain(&done.output),
+    }
+}
+
+fn failure(error: &error::Error, line: &str, host: &mut dyn Host) -> Failure {
+    let cols = host.term_size().cols;
+    Failure {
+        name: error.name().to_owned(),
+        message: error.message().to_owned(),
+        text: render::plain(&error.render(line, cols)),
+    }
 }
 
 /// Clear the screen and the scrollback, and put the cursor at the top.
@@ -389,6 +464,7 @@ impl Drsh {
             } => state.start(client, &version, stamp.as_deref(), host, &mut out),
             Input::Keys(text) => state.keys(&text, host, &mut out),
             Input::Timer(id) => state.timer(id, host, &mut out),
+            Input::Request(request) => state.request(request, host, &mut out),
         }
         (state, out.into_effects())
     }
@@ -399,6 +475,7 @@ impl Drsh {
 struct Out {
     text: String,
     timer: Option<(u64, u64)>,
+    reply: Option<Reply>,
 }
 
 impl Out {
@@ -409,6 +486,9 @@ impl Out {
         }
         if let Some((id, after_ms)) = self.timer {
             effects.push(Effect::Timer { id, after_ms });
+        }
+        if let Some(reply) = self.reply {
+            effects.push(Effect::Reply(reply));
         }
         effects
     }
@@ -644,6 +724,7 @@ impl State {
                     cells,
                     exact_fit,
                     done,
+                    request: false,
                 });
             }
             Ok(done) => {
@@ -674,6 +755,113 @@ impl State {
             self.cwd = cwd;
         }
         done.clear
+    }
+
+    fn request(&mut self, request: Request, host: &mut dyn Host, out: &mut Out) {
+        if self.running.is_some() {
+            let busy = error::Error::whole(error::name::BUSY, BUSY);
+            out.reply = Some(Err(failure(&busy, "", host)));
+            return;
+        }
+        let (line, vars) = match request {
+            Request::Run(line) => return self.run_request(line, host, out),
+            Request::Read(path) => ("cat $path", vec![("path", path)]),
+            Request::Write { path, text } => (
+                "$text | save --force $path",
+                vec![("path", path), ("text", text)],
+            ),
+            Request::List(None) => ("ls", Vec::new()),
+            Request::List(Some(path)) => ("ls $path", vec![("path", path)]),
+            Request::Remove {
+                path,
+                recursive: false,
+            } => ("rm $path", vec![("path", path)]),
+            Request::Remove {
+                path,
+                recursive: true,
+            } => ("rm --recursive $path", vec![("path", path)]),
+            Request::Info => ("sys", Vec::new()),
+        };
+        let vars: eval::Vars = vars
+            .into_iter()
+            .map(|(name, text)| (name.to_owned(), Value::String(text)))
+            .collect();
+        let cols = host.term_size().cols;
+        let outcome = eval::run(
+            line,
+            eval::Ctx {
+                vars: &vars,
+                var_steps: &BTreeMap::new(),
+                cols,
+                cwd: &self.cwd,
+                history: self.history.lines(),
+                version: &self.version,
+                stamp: self.stamp.as_deref(),
+                host,
+                interrupted: false,
+            },
+        );
+        host.fs_end(match &outcome {
+            Ok(_) => LineEnd::Commit,
+            Err(_) => LineEnd::Rollback,
+        });
+        out.reply = Some(match outcome {
+            Ok(done) => Ok(answer(&done)),
+            Err(e) => Err(failure(&e, line, host)),
+        });
+    }
+
+    fn run_request(&mut self, line: String, host: &mut dyn Host, out: &mut Out) {
+        let cols = host.term_size().cols;
+        let started = host.now();
+        self.history.push(&line);
+        let outcome = eval::run(
+            &line,
+            eval::Ctx {
+                vars: &self.vars,
+                var_steps: &self.var_steps,
+                cols,
+                cwd: &self.cwd,
+                history: self.history.lines(),
+                version: &self.version,
+                stamp: self.stamp.as_deref(),
+                host,
+                interrupted: false,
+            },
+        );
+        host.fs_end(match &outcome {
+            Ok(done) if done.wait_ms > 0 => LineEnd::Park,
+            Ok(_) => LineEnd::Commit,
+            Err(_) => LineEnd::Rollback,
+        });
+        match outcome {
+            Ok(done) if done.wait_ms > 0 => {
+                self.next_timer = self.next_timer.saturating_add(1);
+                out.timer = Some((self.next_timer, done.wait_ms));
+                self.running = Some(Running {
+                    timer: self.next_timer,
+                    started,
+                    cells: 0,
+                    exact_fit: false,
+                    done,
+                    request: true,
+                });
+            }
+            Ok(done) => out.reply = Some(Ok(self.settle(done))),
+            Err(e) => out.reply = Some(Err(failure(&e, &line, host))),
+        }
+    }
+
+    fn settle(&mut self, done: eval::Success) -> Answer {
+        let answer = answer(&done);
+        for (name, value, steps) in done.bind {
+            self.vars.insert(name.clone(), value);
+            self.var_steps.insert(name, steps);
+        }
+        if let Some(cwd) = done.cwd {
+            self.cwd = cwd;
+        }
+        answer
     }
 
     /// Repaint the `❯` of a line that was running, now that it has ended.
@@ -712,6 +900,13 @@ impl State {
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
         // A timer for a line that Ctrl-C already ended does nothing.
         if let Some(running) = self.running.take_if(|r| r.timer == id) {
+            if running.request {
+                out.reply = Some(match host.fs_resume(true) {
+                    Ok(()) => Ok(self.settle(running.done)),
+                    Err(e) => Err(failure(&commands::resume_error(e), "", host)),
+                });
+                return;
+            }
             // The line commits now. If it cannot, it fails: its output and
             // binding are dropped, and it changes nothing.
             if let Err(e) = host.fs_resume(true) {

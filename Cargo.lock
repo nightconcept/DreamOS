@@ -421,6 +421,7 @@ dependencies = [
  "clap",
  "drsh",
  "drsh-quickjs",
+ "getrandom 0.3.4",
  "libc",
  "notify",
  "open",

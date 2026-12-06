@@ -16,6 +16,7 @@ mod fs;
 )]
 mod home;
 mod listen;
+mod rpc;
 mod session;
 mod store;
 mod web;
@@ -123,6 +124,7 @@ async fn serve(
     // same DREAM_HOME stops before it takes a port. It boots before dream
     // says it is ready.
     let computer = session::Computer::new(home.join("computers").join("default"))?;
+    let token = home::token(home)?;
     let listen::Listeners {
         first,
         second,
@@ -139,6 +141,13 @@ async fn serve(
         eprintln!(
             "dream: cannot write the port file {}: {e}",
             home.join("port").display()
+        );
+    }
+
+    if let Err(e) = home::write_run(home, &ready) {
+        eprintln!(
+            "dream: cannot write the run file {}: {e}",
+            home.join("run.json").display()
         );
     }
 
@@ -165,10 +174,16 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
+    let rpc = rpc::router(computer.clone(), token);
     let terminal = move |upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
         let size = session::size_from_query(query.as_deref());
         let key = session::session_from_query(query.as_deref());
-        let response = match session::DreamHost::new(computer.clone(), size, key.as_deref()) {
+        let response = match session::DreamHost::new(
+            computer.clone(),
+            size,
+            key.as_deref(),
+            drsh::Client::Browser,
+        ) {
             Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
             Err(session::Full) => upgrade.on_upgrade(session::refuse),
         };
@@ -180,6 +195,7 @@ async fn serve(
             "/api/config",
             get(move || std::future::ready(axum::Json(page_config.clone()))),
         )
+        .merge(rpc)
         .merge(assets.router());
     let (stop, stopped) = watch::channel(false);
     #[allow(clippy::disallowed_methods, reason = "the Ctrl-C watcher runs no line")]
@@ -201,9 +217,16 @@ async fn serve(
             None => Ok(()),
         }
     };
-    tokio::try_join!(on_first, on_second)
+    let served = tokio::try_join!(on_first, on_second)
         .map(|_| ())
-        .map_err(|e| format!("server stopped: {e}"))
+        .map_err(|e| format!("server stopped: {e}"));
+    if let Err(e) = home::remove_run(home) {
+        eprintln!(
+            "dream: cannot remove the run file {}: {e}",
+            home.join("run.json").display()
+        );
+    }
+    served
 }
 
 fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {

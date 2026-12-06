@@ -26,7 +26,6 @@
 .claude/skills/verify-dream/scripts/verify-dream.mjs	/** The url in dream's ready line in `log` after byte `offset`, or null. */
 .claude/skills/verify-dream/scripts/verify-dream.mjs	/** Wait until `test()` is true; false on timeout or a closed socket. */
 .claude/skills/verify-dream/scripts/verify-dream.mjs	//
-.claude/skills/verify-dream/scripts/verify-dream.mjs	//
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// (or `just verify <command> [options]`). Run `help` for the commands.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// ---------------------------------------------------------------- args
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// ---------------------------------------------------------------- commands
@@ -39,9 +38,7 @@
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// A refused loopback connect takes about 2 s on Windows: wait longer.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// A run whose dream died: clean up what it left, then start fresh.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// Ask for the same port, so the page's address stays; dream takes the
-.claude/skills/verify-dream/scripts/verify-dream.mjs	// Dream only through its port (decisions 0006, 0008): HTTP and the terminal
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// Keep the order of --type and --key as given on the command line.
-.claude/skills/verify-dream/scripts/verify-dream.mjs	// Node 24, standard library only (global WebSocket and fetch). `shot` runs
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// Not JSON: ignore.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// Save the pid at once: if this helper is killed before the ready line,
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// Stop the line, so the session is free for the next run.
@@ -51,14 +48,12 @@
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// The state holds the pid from the spawn on, before the ready line.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// The status repaint of the submitted line's `❯` after a wait (`sleep`).
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// The submitted line, drawn again after its `❯` when Enter is pressed.
-.claude/skills/verify-dream/scripts/verify-dream.mjs	// WebSocket, never the files in DREAM_HOME. Runs on macOS, Linux and Windows.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// `down` can still find and stop the dream.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// break after it. A line with no output has no blank line (`clear` neither).
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// from its ready line in the log, if it printed one.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// next free one if it is still taken.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// node .claude/skills/verify-dream/scripts/verify-dream.mjs <command> [options]
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// spec: { flag: "bool" | "value" | "list" }
-.claude/skills/verify-dream/scripts/verify-dream.mjs	// tests/browser/screenshot.mjs, which uses the repo's Playwright. It reaches
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// that worked), red (31, after an error) or another color, then a space.
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// the info line (clock, folder ...)
 .claude/skills/verify-dream/scripts/verify-dream.mjs	// verify-dream: launch Dream, drive it like a user, keep the evidence, clean up.
@@ -352,11 +347,9 @@ crates/dream/src/session.rs	// The check reads the journal inside the store's tr
 crates/dream/src/session.rs	// The newest lines since the last save (at most what is kept).
 crates/dream/src/session.rs	// The page keeps the key, to go on with this session when it reconnects.
 crates/dream/src/session.rs	// The transition is saved; only old records stay longer.
-crates/dream/src/session.rs	// The update panicked (a bug) with the computer
 crates/dream/src/session.rs	// `booted` is an `Instant`: a monotonic clock.
 crates/dream/src/session.rs	// big, and a huge file is never read whole.
 crates/dream/src/session.rs	// kept until read, so one that came during an update is still here.
-crates/dream/src/session.rs	// locked: load it again now, not at the next line.
 crates/dream/src/session.rs	// never hides a conflict.
 crates/dream/src/session.rs	// none.
 crates/dream/src/session.rs	// one stays in the store. One that cannot read the history gives

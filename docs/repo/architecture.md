@@ -70,7 +70,8 @@ target/              every build and test output (gitignored)
   (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
   local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
   `bundled`: SQLite's C code built with the target's C compiler, so it
-  builds on macOS, Linux, Windows MSVC and musl), libc (Unix only, the
+  builds on macOS, Linux, Windows MSVC and musl), getrandom (the OS
+  random source, for the RPC token), libc (Unix only, the
   test-only fault injection) and windows-sys (Windows only,
   `SO_EXCLUSIVEADDRUSE`).
   - `dream --version` prints `dream <build info>`, for example
@@ -142,6 +143,39 @@ target/              every build and test output (gitignored)
     sends `reload` on the WebSocket `/__dream/reload` when a file in `web/`
     changes.
   - `GET /api/config` gives the page its settings: `{"theme":"auto","screen_reader":false}`.
+  - `POST /rpc` (`rpc.rs`, F4-01) is JSON-RPC 2.0 for agents (PRD §13,
+    decision 0008). The methods, each run as a line of the shell:
+    `shell.run {line}` (the line, as if typed; it goes in the shared
+    history), `fs.read {path}` (`cat`), `fs.write {path, text}`
+    (`save --force`), `fs.list {path?}` (`ls`), `fs.remove {path,
+    recursive?}` (`rm [--recursive]`) and `sys.info` (`sys`). Params come
+    by name or by position. A result is `{"value", "text"}`: the value in
+    plain JSON (as `to json` writes it; `null` for a float JSON cannot
+    hold) and the rendered output without colors. A shell error is the
+    error `-32000` with `data: {"name", "text"}`; the other codes are the
+    spec's (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), and
+    `-32001` (no token), `-32002` (refused origin) and `-32003` (no free
+    session). Batches (at most 64 calls) run in order, and a notification
+    gets no reply (204 when nothing replies). Before a call runs, the
+    request must pass, in order: no `Origin` or `Sec-Fetch-Site` header
+    and a `Host` of `localhost` or an IP address (else 403: no web page,
+    and no DNS rebinding); `Authorization: Bearer <token>`, compared in
+    constant time (else 401 with `WWW-Authenticate: Bearer`; no reply
+    holds the token); `Content-Type: application/json` (else 415); at
+    most 6 MiB + 64 KiB (a 1 MiB file with every byte escaped; else 413).
+    The shell's limits then hold for each call (the line, work, output and
+    filesystem limits). Every call runs in the **agents' session**
+    (`session::call`): one session of kind `agent` in `ps`, started at the
+    first call (its start is journaled with the client `agent`), with its
+    own folder and variables, on the same computer, filesystem, journal
+    and shared history as the terminals. Calls run one at a time, in
+    order, each as one transition: the input is journaled first as `rpc`
+    with `{"by": "agent", "method", "params"}` (the principal, decision
+    0010), and its changes commit before the reply. A line that waits
+    replies when its wait ends. `kill` of the agents' session, a failed
+    commit, or a caller that goes away ends it; the next call starts a
+    new one. drsh runs a call as `Input::Request` and answers with one
+    `Effect::Reply`.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,
@@ -233,8 +267,8 @@ target/              every build and test output (gitignored)
   - Owner modules (decision 0013; Clippy bans the APIs everywhere else and
     names the owner): `clock.rs` is the Host clock, the one place `dream`
     reads the wall clock or the monotonic clock; `home.rs` is the host
-    disk (`DREAM_HOME`: settings, the port file, the computer's lock and
-    the apps folders on disk); `store/sqlite.rs` is the one module that
+    disk (`DREAM_HOME`: settings, the port file, the RPC token,
+    `run.json`, the computer's lock and the apps folders on disk); `store/sqlite.rs` is the one module that
     opens SQLite; the session's `update` is the one place a line runs off
     the tokio workers.
   - `fault.rs`: fault injection for the conformance suite, in debug builds
@@ -291,8 +325,9 @@ target/              every build and test output (gitignored)
     State` (a saved session; `State::history()`, `State::history_count()`
     and `State::cwd()` give what the host saves), and
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
-    `Input` is `Start`, `Keys` or `Timer`. `Effect` is `Output` (text for the
-    terminal) or `Timer`. `Host` is the `sys` primitives: `now`, `term_size`,
+    `Input` is `Start`, `Keys`, `Timer` or `Request` (an agent's call,
+    `drsh::Request`). `Effect` is `Output` (text for the terminal),
+    `Timer` or `Reply` (the answer to a `Request`). `Host` is the `sys` primitives: `now`, `term_size`,
     `shell_config`, `last_login`, `record_login`, `running_apps`, the
     filesystem (`fs_stat`, `fs_list`, `fs_read`, `fs_write`, `fs_touch`,
     `fs_mkdir`, `fs_remove`, `fs_move`, `fs_copy`, and `fs_end` and
@@ -423,8 +458,14 @@ compatibility), but the names are familiar:
   Dream's own `/apps`, until F5-01 moves them all there. Only the `dream`
   crate reads them. (The shell config is Dream's own `/config/shell.toml`,
   not a host file.)
-- `token`: the RPC bearer token (0600)
-- `run.json`: the URL and process id of the running computer (removed on exit)
+- `token`: the RPC bearer token, 64 hex digits from the OS random source,
+  made at the first boot. On Unix it is made with mode 0600, and a later
+  boot sets a file that others can read back to 0600. On Windows it keeps
+  the access rules of `DREAM_HOME` (`%APPDATA%` is the user's own). An
+  empty file gets a new token; delete it to make a new one.
+- `run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}`, written
+  (temp file and rename) once `dream up` listens, and removed on a clean
+  exit. A crash leaves it; the next start replaces it.
 
 ## Fonts
 

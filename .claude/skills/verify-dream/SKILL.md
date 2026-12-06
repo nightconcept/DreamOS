@@ -9,7 +9,8 @@ One way for any agent to run Dream and show what it does. The helper is
 `.claude/skills/verify-dream/scripts/verify-dream.mjs` (Node 24, standard
 library only; `shot` uses the repo's Playwright). It runs on macOS, Linux
 and Windows. It reaches Dream only through its port, as decisions 0006 and
-0008 ask: HTTP and the terminal WebSocket, never the files in `DREAM_HOME`.
+0008 ask: HTTP, the terminal WebSocket and `/rpc`. Of the files in
+`DREAM_HOME` it reads only the RPC token, as every agent does.
 
 ```sh
 just verify help            # all commands; just verify help <command> for one
@@ -98,6 +99,18 @@ Read tool. The page opens its own session (folder `~`), with the same files
 and history. Needs Playwright:
 `cd tests/browser && npm ci && npx playwright install chromium`.
 
+**RPC** (what an agent does, F4-01): one JSON-RPC call to `/rpc`, with
+the token. Calls run in the agents' session, on the same files and history:
+
+```sh
+just verify rpc shell.run '{"line": "ls | get name"}'
+just verify rpc fs.write '{"path": "/home/a.txt", "text": "hi"}'
+just verify rpc sys.info --no-token          # HTTP 401
+```
+
+It prints the reply's text, its `value:` and `[ok]`, or the error with its
+code and name. Exit 1 for an error reply or a status other than 200.
+
 **Restart** (persistence):
 
 ```sh
@@ -164,6 +177,7 @@ limits. Start from the feature that your item or finding touches.
 | [math.md](features/math.md) | Math builtins |
 | [system.md](features/system.md) | System builtins (`help`, `ps`, `kill`, `which`, `sys` ...) |
 | [apps.md](features/apps.md) | TypeScript apps in `/apps` |
+| [rpc.md](features/rpc.md) | `POST /rpc`: agents' calls, the token, `run.json` |
 | [persistence.md](features/persistence.md) | What survives a restart or a crash |
 | [sessions-and-history.md](features/sessions-and-history.md) | Sessions, reconnects, shared history, concurrency |
 | [look.md](features/look.md) | Greeting, prompt, colors, tables, the page |

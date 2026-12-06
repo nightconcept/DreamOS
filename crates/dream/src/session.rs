@@ -88,7 +88,7 @@ use axum::extract::ws::{Message, WebSocket};
 use drsh::theme::Role;
 use drsh::{
     AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Host, Input, LineEnd, Login, Proc,
-    Size, State, Time,
+    Reply, Request, Size, State, Time,
 };
 use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
@@ -344,7 +344,27 @@ fn journal_form(input: &Input) -> Option<(&'static str, String)> {
         Input::Keys(keys) if keys.contains(['\r', '\n']) => Some(("keys", keys.clone())),
         Input::Keys(_) => None,
         Input::Timer(id) => Some(("timer", id.to_string())),
+        Input::Request(request) => Some(("rpc", request_journal(request))),
     }
+}
+
+fn request_journal(request: &Request) -> String {
+    let (method, params) = match request {
+        Request::Run(line) => ("shell.run", serde_json::json!({ "line": line })),
+        Request::Read(path) => ("fs.read", serde_json::json!({ "path": path })),
+        Request::Write { path, text } => (
+            "fs.write",
+            serde_json::json!({ "path": path, "text": text }),
+        ),
+        Request::List(path) => ("fs.list", serde_json::json!({ "path": path })),
+        Request::Remove { path, recursive } => (
+            "fs.remove",
+            serde_json::json!({ "path": path, "recursive": recursive }),
+        ),
+        Request::Info => ("sys.info", serde_json::json!({})),
+    };
+    serde_json::json!({ "by": Client::Agent.name(), "method": method, "params": params })
+        .to_string()
 }
 
 /// The `sys` primitives for one session.
@@ -373,10 +393,15 @@ pub struct DreamHost {
 }
 
 impl DreamHost {
-    /// Open a session on `computer`, with a terminal of `size`. It goes on
-    /// from the saved session `key`, if there is one and no open socket
-    /// uses it. [`Full`] if [`MAX_SESSIONS`] are open.
-    pub fn new(computer: Arc<Computer>, size: Size, key: Option<&str>) -> Result<Self, Full> {
+    /// Open a session of `kind` on `computer`, with a terminal of `size`.
+    /// It goes on from the saved session `key`, if there is one and no open
+    /// socket uses it. [`Full`] if [`MAX_SESSIONS`] are open.
+    pub fn new(
+        computer: Arc<Computer>,
+        size: Size,
+        key: Option<&str>,
+        kind: Client,
+    ) -> Result<Self, Full> {
         if lock(&computer.sessions).open.len() >= MAX_SESSIONS {
             return Err(Full);
         }
@@ -411,7 +436,7 @@ impl DreamHost {
                 id,
                 Open {
                     key: key.clone(),
-                    kind: Client::Browser,
+                    kind,
                     started: clock::now(),
                     last_input: clock::monotonic(),
                     kill: kill.clone(),
@@ -959,15 +984,19 @@ pub async fn refuse(mut socket: WebSocket) {
     let _ = socket.send(Message::Close(Some(close))).await;
 }
 
+fn start_input(client: Client) -> Input {
+    let stamp = env!("DREAM_BUILD_STAMP");
+    Input::Start {
+        client,
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        stamp: (!stamp.is_empty()).then(|| stamp.to_owned()),
+    }
+}
+
 /// Run one session until the socket closes.
 pub async fn run(mut socket: WebSocket, host: DreamHost) {
     let mut timer: Option<(u64, Pin<Box<Sleep>>)> = None;
-    let stamp = env!("DREAM_BUILD_STAMP");
-    let start = Input::Start {
-        client: Client::Browser,
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        stamp: (!stamp.is_empty()).then(|| stamp.to_owned()),
-    };
+    let start = start_input(Client::Browser);
     // Messages that came while an update ran, in order.
     let mut queue: VecDeque<Received> = VecDeque::new();
     // A Ctrl-C stopped an app call: the Ctrl-C key that did it is dropped,
@@ -1128,16 +1157,7 @@ async fn update(
                 return match done {
                     Ok((host, Ok((state, effects)))) => Some((host, state, effects)),
                     Err(_) => {
-                        // The update panicked (a bug) with the computer
-                        // locked: load it again now, not at the next line.
-                        let reload = tokio::task::spawn_blocking(move || {
-                            !lock_machine(&computer).broken
-                        });
-                        let why = if matches!(reload.await, Ok(true)) {
-                            BUG.to_owned()
-                        } else {
-                            "a bug stopped it, and Dream cannot load the last saved state".to_owned()
-                        };
+                        let why = after_panic(computer).await;
                         end_session(socket, &why).await;
                         None
                     }
@@ -1159,6 +1179,19 @@ async fn update(
                 queue.push_back(message);
             }
         }
+    }
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the session's update: the reload after a panic in it"
+)]
+async fn after_panic(computer: Arc<Computer>) -> String {
+    let reload = tokio::task::spawn_blocking(move || !lock_machine(&computer).broken);
+    if matches!(reload.await, Ok(true)) {
+        BUG.to_owned()
+    } else {
+        "a bug stopped it, and Dream cannot load the last saved state".to_owned()
     }
 }
 
@@ -1187,7 +1220,124 @@ async fn apply(
                     Box::pin(tokio::time::sleep(Duration::from_millis(after_ms))),
                 ));
             }
+            Effect::Reply(_) => {}
         }
     }
     Ok(())
+}
+
+/// The agents' session: the one session that every RPC call runs in, in
+/// order (decision 0008: agents act only through the port). It is a
+/// session like a terminal's, of kind `agent` in `ps`, with its own folder
+/// and variables, on the same computer, journal and shared history. It
+/// starts at the first call, and again after `kill` ends it or a call fails.
+pub struct Agent {
+    host: DreamHost,
+    state: State,
+}
+
+/// Why an agent's call has no reply.
+pub enum AgentError {
+    /// [`MAX_SESSIONS`] are open, so the agents' session cannot start.
+    Full,
+    /// The session ended, and nothing of the call was saved: why.
+    Ended(String),
+}
+
+impl AgentError {
+    fn store(e: &StoreError) -> AgentError {
+        AgentError::Ended(format!(
+            "Dream could not save this call ({e}). Nothing of it was saved."
+        ))
+    }
+}
+
+/// The agents' session, if one runs: [`call`] takes it while a call runs.
+pub type AgentSlot = tokio::sync::Mutex<Option<Agent>>;
+
+impl Agent {
+    async fn start(computer: Arc<Computer>) -> Result<Agent, AgentError> {
+        let mut host = DreamHost::new(computer, Size::default(), None, Client::Agent)
+            .map_err(|Full| AgentError::Full)?;
+        let first = host.first_state();
+        let (host, state, _) = step(host, first, start_input(Client::Agent)).await?;
+        Ok(Agent { host, state })
+    }
+}
+
+/// Run `request` in the agents' session, after the calls before it, and
+/// give its reply. A line that waits (`sleep`) replies when its wait
+/// ends. If the caller goes away, the session it held ends with it, as a
+/// closed tab's does: what committed stays, and a waiting line is dropped.
+pub async fn call(
+    computer: &Arc<Computer>,
+    slot: &AgentSlot,
+    request: Request,
+) -> Result<Reply, AgentError> {
+    let mut slot = slot.lock().await;
+    let agent = match slot.take() {
+        Some(agent) if agent.host.killed_by().is_none() => agent,
+        _ => Agent::start(computer.clone()).await?,
+    };
+    let Agent {
+        mut host,
+        mut state,
+    } = agent;
+    host.touched();
+    let mut input = Input::Request(request);
+    loop {
+        let effects;
+        (host, state, effects) = step(host, state, input).await?;
+        let mut timer = None;
+        let mut reply = None;
+        for effect in effects {
+            match effect {
+                Effect::Reply(r) => reply = Some(r),
+                Effect::Timer { id, after_ms } => timer = Some((id, after_ms)),
+                Effect::Output(_) => {}
+            }
+        }
+        if let Some(reply) = reply {
+            *slot = Some(Agent { host, state });
+            return Ok(reply);
+        }
+        let Some((id, after_ms)) = timer else {
+            return Err(AgentError::Ended(format!("{BUG}: the shell gave no reply")));
+        };
+        let kill = host.kill.clone();
+        tokio::select! {
+            () = tokio::time::sleep(Duration::from_millis(after_ms)) => {}
+            () = kill.notified() => {
+                let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
+                return Err(AgentError::Ended(format!(
+                    "the agents' session was killed{by}; its waiting line saved nothing"
+                )));
+            }
+        }
+        input = Input::Timer(id);
+    }
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the session's update: the one place a line runs, off the tokio workers"
+)]
+async fn step(
+    mut host: DreamHost,
+    state: State,
+    input: Input,
+) -> Result<(DreamHost, State, Vec<Effect>), AgentError> {
+    let computer = host.computer.clone();
+    let task = tokio::task::spawn_blocking(move || {
+        let done = host.update(state, input);
+        (host, done)
+    });
+    match task.await {
+        Ok((host, Ok((state, effects)))) => Ok((host, state, effects)),
+        Ok((_, Err(e))) => Err(AgentError::store(&e)),
+        Err(_) => Err(AgentError::Ended(format!(
+            "Dream could not save this call ({}). Nothing of it was saved.",
+            after_panic(computer).await
+        ))),
+    }
 }
