@@ -342,7 +342,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The whole line is still one journal entry and one commit, so a crash cannot save half of it. e2e tests prove each bullet, and drsh.md documents `;`.
 
 ### F3-08 · Fix: load-sensitive and Windows-flaky tests
-- status: reviewing
+- status: done
 - deps: F3-05, F3-07
 - model: opus
 - done when:

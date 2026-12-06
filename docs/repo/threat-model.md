@@ -144,6 +144,9 @@ that are not closed and have no decision. See
 | F3-05 r2 | `scripts/backlog.py` uses `write_text(newline=)` (Python 3.10+); a plain `open(..., newline="\\n")` works everywhere |  |
 | F3-05 r3 | The merge rule's marker grep and the script's marker check differ slightly (harmless) |  |
 | F3-07 r1 | `verify-dream.spec.mjs` failed once on Windows with EPERM while removing its temp folder (CI run 47605182964) → F3-08 | F3-08 · verify-dream.spec.mjs (down waits until Windows has closed dream's files) |
+| F3-08 r1 | `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` can still race in theory (B's one line must start within A's 2 s sleep); its comment "however slow the machine is" claims too much |  |
+| F3-08 r1 | If PowerShell fails to start in `waitReleased`, `down` reports "pid N still runs", which can mislead |  |
+| F3-08 r1 | Only one green Windows CI run so far for the EPERM fix (old rate ~1 in 30); watch the next few runs |  |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | F3-08 · not identified: a local run kept no log; its two known load flakes (files.rs, apps.rs rows f3-05-r1-01, f3-05-r2-01) are fixed, and 8 suite runs, two at a time, failed no other test |
 
 <!-- backlog:end -->
