@@ -76,6 +76,16 @@ and `just` prints `error: recipe verify failed`: expected, not a failure.
 
 ## Known limits
 
+- `shell.run` refuses a line with a control character (`\t`, `\n`, ESC,
+  ...) or past 64 KiB, as typed keys could never make it
+  (`drsh::parser::control_character`, `drsh::parser::line_too_long`). It is
+  not journaled and does not enter the history.
+- `fs.read` gives files up to the 1 MiB file limit. `fs.write` to a folder
+  that does not exist fails (`does not exist`); make it first.
+- `sys.info`'s `uptime` value is in nanoseconds (the text shows `3sec`).
+- `run.json` is removed on Ctrl-C and SIGTERM (Ctrl-Break or console close
+  on Windows); a SIGKILL or crash leaves it.
+
 - One agents' session runs the calls, one at a time, in order. Its folder
   and variables carry over between calls, but not across a restart.
 - `kill <id>` of the agents' session drops its folder and variables; the

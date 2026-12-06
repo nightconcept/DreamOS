@@ -243,19 +243,22 @@ const TOKEN: &str = "token";
 
 const TOKEN_BYTES: usize = 32;
 
+const MIN_TOKEN_CHARS: usize = 32;
+
 /// The RPC bearer token: `<home>/token`. The first boot makes it, from the
 /// OS's random source, and later boots read it. On Unix the file is made
 /// with mode 0600, and a file that others can read is set back to 0600. On
 /// Windows it keeps the access rules of `DREAM_HOME` (`%APPDATA%` is the
-/// user's own). An empty file gets a new token.
+/// user's own). An empty file gets a new token. A token shorter than
+/// [`MIN_TOKEN_CHARS`] (a cut-off file) stops the boot.
 pub fn token(home: &Path) -> Result<String, String> {
     let path = home.join(TOKEN);
     match fs::read_to_string(&path) {
         Ok(text) if !text.trim().is_empty() => {
             let token = text.trim();
-            if !token.bytes().all(|b| b.is_ascii_graphic()) {
+            if token.len() < MIN_TOKEN_CHARS || !token.bytes().all(|b| b.is_ascii_graphic()) {
                 return Err(format!(
-                    "{} is not a token (it must be one word of plain text); delete it, and Dream makes a new one",
+                    "{} is not a token (it must be one word of plain text, at least {MIN_TOKEN_CHARS} characters); delete it, and Dream makes a new one",
                     path.display()
                 ));
             }

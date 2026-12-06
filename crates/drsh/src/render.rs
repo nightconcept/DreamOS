@@ -274,7 +274,7 @@ fn plain_cell(text: &str, role: Role, align: Align) -> Cell {
 /// the screen, set the title or make a link in the terminal. Text with
 /// colors ends with a reset (`ESC [ 0 m`), so its colors (or hidden or
 /// inverse text) never reach the prompt after it.
-fn terminal_safe(text: &str) -> String {
+pub(crate) fn terminal_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut colored = false;

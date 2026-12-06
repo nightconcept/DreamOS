@@ -151,7 +151,12 @@ target/              every build and test output (gitignored)
     recursive?}` (`rm [--recursive]`) and `sys.info` (`sys`). Params come
     by name or by position. A result is `{"value", "text"}`: the value in
     plain JSON (as `to json` writes it; `null` for a float JSON cannot
-    hold) and the rendered output without colors. A shell error is the
+    hold; a duration, like `sys.info`'s `uptime`, is in nanoseconds) and
+    the rendered output without colors. `shell.run` refuses a line that
+    typed keys could not make (a control character, or past the 64 KiB
+    line limit) before it is journaled or enters the history. `fs.read`
+    gives the file's text, up to the 1 MiB file limit, without drawing it
+    (so the output limit does not cut it). A shell error is the
     error `-32000` with `data: {"name", "text"}`; the other codes are the
     spec's (`-32700`, `-32600`, `-32601`, `-32602`, `-32603`), and
     `-32001` (no token), `-32002` (refused origin) and `-32003` (no free
@@ -462,10 +467,13 @@ compatibility), but the names are familiar:
   made at the first boot. On Unix it is made with mode 0600, and a later
   boot sets a file that others can read back to 0600. On Windows it keeps
   the access rules of `DREAM_HOME` (`%APPDATA%` is the user's own). An
-  empty file gets a new token; delete it to make a new one.
+  empty file gets a new token; a token of fewer than 32 characters stops
+  the boot. Delete the file to make a new one.
 - `run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}`, written
   (temp file and rename) once `dream up` listens, and removed on a clean
-  exit. A crash leaves it; the next start replaces it.
+  exit: Ctrl-C or SIGTERM on Unix; Ctrl-C, Ctrl-Break, closing the console,
+  logoff or shutdown on Windows. A crash or SIGKILL leaves it; the next
+  start replaces it.
 
 ## Fonts
 

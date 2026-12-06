@@ -198,9 +198,9 @@ async fn serve(
         .merge(rpc)
         .merge(assets.router());
     let (stop, stopped) = watch::channel(false);
-    #[allow(clippy::disallowed_methods, reason = "the Ctrl-C watcher runs no line")]
+    #[allow(clippy::disallowed_methods, reason = "the stop watcher runs no line")]
     tokio::spawn(async move {
-        ctrl_c().await;
+        stop_signal().await;
         let _ = stop.send(true);
     });
     let wait = |mut stopped: watch::Receiver<bool>| async move {
@@ -268,12 +268,35 @@ fn lan_address(wildcard: IpAddr) -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
-/// Resolve when the user presses Ctrl-C (or Ctrl-Break on Windows).
-async fn ctrl_c() {
+async fn stop_signal() {
     #[cfg(windows)]
     {
-        let ctrl_break = async {
-            match tokio::signal::windows::ctrl_break() {
+        use tokio::signal::windows;
+        macro_rules! on {
+            ($signal:expr) => {
+                async {
+                    match $signal {
+                        Ok(mut signal) => {
+                            signal.recv().await;
+                        }
+                        Err(_) => std::future::pending().await,
+                    }
+                }
+            };
+        }
+        tokio::select! {
+            () = on!(windows::ctrl_c()) => {}
+            () = on!(windows::ctrl_break()) => {}
+            () = on!(windows::ctrl_close()) => {}
+            () = on!(windows::ctrl_logoff()) => {}
+            () = on!(windows::ctrl_shutdown()) => {}
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let on = |kind: SignalKind| async move {
+            match signal(kind) {
                 Ok(mut signal) => {
                     signal.recv().await;
                 }
@@ -281,16 +304,8 @@ async fn ctrl_c() {
             }
         };
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = ctrl_break => {}
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        // If the handler cannot be installed, the default Ctrl-C action
-        // (terminate) stays in place, so wait forever here.
-        if tokio::signal::ctrl_c().await.is_err() {
-            std::future::pending::<()>().await;
+            () = on(SignalKind::interrupt()) => {}
+            () = on(SignalKind::terminate()) => {}
         }
     }
 }

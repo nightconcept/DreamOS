@@ -54,6 +54,7 @@ pub mod name {
     pub const SYNTAX: &str = "drsh::parser::syntax";
     pub const TOO_DEEP: &str = "drsh::parser::nested_too_deep";
     pub const TOO_LONG: &str = "drsh::parser::line_too_long";
+    pub const CONTROL_CHARACTER: &str = "drsh::parser::control_character";
     pub const TYPE_MISMATCH: &str = "drsh::shell::type_mismatch";
     pub const DIVISION_BY_ZERO: &str = "drsh::shell::division_by_zero";
     pub const OVERFLOW: &str = "drsh::shell::overflow";

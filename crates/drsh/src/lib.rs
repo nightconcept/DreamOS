@@ -11,8 +11,9 @@
 //! Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)
 //! ```
 //!
-//! The `dream` crate feeds it [`Input`]s (session start, keystrokes, timers)
-//! and carries out the [`Effect`]s (terminal output, timers).
+//! The `dream` crate feeds it [`Input`]s (session start, keystrokes, timers,
+//! agents' requests) and carries out the [`Effect`]s (terminal output,
+//! timers, replies).
 
 mod app;
 mod builtins;
@@ -304,6 +305,40 @@ pub enum Request {
     Info,
 }
 
+impl Request {
+    /// Why the shell refuses this call before it runs: a `shell.run` line
+    /// that typed keys could not make. Such a line is longer than the line
+    /// limit, or holds a control character (typed keys never put one in a
+    /// line: an escape sequence is a key, and other control characters are
+    /// dropped). A refused call changes nothing: the host does not journal
+    /// it, and its line does not enter the history.
+    pub fn refusal(&self) -> Option<Failure> {
+        let Request::Run(line) = self else {
+            return None;
+        };
+        let error = untypable(line)?;
+        Some(Failure {
+            name: error.name().to_owned(),
+            message: error.message().to_owned(),
+            text: render::plain(&error.render("", Size::default().cols)),
+        })
+    }
+}
+
+fn untypable(line: &str) -> Option<error::Error> {
+    if line.len() > eval::MAX_INPUT {
+        return Some(eval::line_too_long());
+    }
+    let (at, c) = line.char_indices().find(|(_, c)| c.is_control())?;
+    Some(error::Error::whole(
+        error::name::CONTROL_CHARACTER,
+        format!(
+            "the line has a control character (U+{:04X}) at byte {at}; a typed line cannot hold one",
+            u32::from(c)
+        ),
+    ))
+}
+
 /// The answer to a [`Request`].
 pub type Reply = Result<Answer, Failure>;
 
@@ -407,6 +442,30 @@ fn answer(done: &eval::Success) -> Answer {
         value,
         text: render::plain(&done.output),
     }
+}
+
+const READ_LINE: &str = "let file = cat $path";
+
+fn file_answer(done: eval::Success) -> Result<Answer, error::Error> {
+    let file = done
+        .bind
+        .into_iter()
+        .find_map(|(_, value, _)| match value {
+            Value::String(text) => Some(text),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if file.len() > eval::MAX_OUTPUT {
+        return Err(eval::output_too_big());
+    }
+    let mut text = render::plain(&render::terminal_safe(&file));
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    Ok(Answer {
+        value: serde_json::Value::String(file),
+        text,
+    })
 }
 
 fn failure(error: &error::Error, line: &str, host: &mut dyn Host) -> Failure {
@@ -765,7 +824,7 @@ impl State {
         }
         let (line, vars) = match request {
             Request::Run(line) => return self.run_request(line, host, out),
-            Request::Read(path) => ("cat $path", vec![("path", path)]),
+            Request::Read(path) => (READ_LINE, vec![("path", path)]),
             Request::Write { path, text } => (
                 "$text | save --force $path",
                 vec![("path", path), ("text", text)],
@@ -806,12 +865,17 @@ impl State {
             Err(_) => LineEnd::Rollback,
         });
         out.reply = Some(match outcome {
+            Ok(done) if line == READ_LINE => file_answer(done).map_err(|e| failure(&e, line, host)),
             Ok(done) => Ok(answer(&done)),
             Err(e) => Err(failure(&e, line, host)),
         });
     }
 
     fn run_request(&mut self, line: String, host: &mut dyn Host, out: &mut Out) {
+        if let Some(error) = untypable(&line) {
+            out.reply = Some(Err(failure(&error, "", host)));
+            return;
+        }
         let cols = host.term_size().cols;
         let started = host.now();
         self.history.push(&line);

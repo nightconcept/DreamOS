@@ -41,6 +41,10 @@ guards than the page:
 - **Same rules.** A call runs as a line of the agents' session: Dream's
   own filesystem only, `/sys` read-only, journaled before it runs with the
   principal (`agent`), committed before the reply.
+- **Same input.** A `shell.run` line must be one typed keys could make: no
+  control character (so no escape sequence) and at most 64 KiB. Else it
+  is refused before the journal and the shared history, so it never
+  reaches a terminal on Up.
 
 ## Severity
 

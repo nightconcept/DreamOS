@@ -125,6 +125,127 @@ fn a_line_longer_than_the_shell_allows_is_refused_by_the_shell() -> Result<(), E
     Ok(())
 }
 
+fn agent_lines(dream: &Dream) -> Vec<String> {
+    let path = dream
+        .home()
+        .join("computers")
+        .join("default")
+        .join("dream.db");
+    let db =
+        rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap_or_else(|e| panic!("open {}: {e}", path.display()));
+    db.prepare("SELECT data FROM inputs WHERE kind = 'rpc' ORDER BY id")
+        .and_then(|mut q| {
+            q.query_map([], |r| r.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .unwrap_or_else(|e| panic!("read the journal: {e}"))
+        .iter()
+        .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+        .filter_map(|call| call["params"]["line"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn a_line_the_terminal_could_not_type_is_refused_before_the_history_and_the_journal()
+-> Result<(), Error> {
+    let dream = Dream::start()?;
+    result(&dream, "shell.run", json!({ "line": "echo first" }))?;
+
+    let escapes = "echo hi\u{1b}]0;PWNED\u{7}\u{1b}[2J\u{1b}[31mRED";
+    let error = failure(&dream, "shell.run", json!({ "line": escapes }))?;
+    assert_eq!(error["code"], -32000, "{error}");
+    assert_eq!(
+        error["data"]["name"], "drsh::parser::control_character",
+        "{error}"
+    );
+    assert_eq!(
+        error["message"],
+        "the line has a control character (U+001B) at byte 7; a typed line cannot hold one"
+    );
+    for line in [
+        "echo a\tb",
+        "echo a\nb",
+        "echo a\rb",
+        "echo \u{7f}",
+        "echo \u{9b}31m",
+    ] {
+        let error = failure(&dream, "shell.run", json!({ "line": line }))?;
+        assert_eq!(
+            error["data"]["name"], "drsh::parser::control_character",
+            "{line:?}: {error}"
+        );
+    }
+    let long = format!("echo {}", "x".repeat(64 * 1024));
+    let error = failure(&dream, "shell.run", json!({ "line": long }))?;
+    assert_eq!(
+        error["data"]["name"], "drsh::parser::line_too_long",
+        "{error}"
+    );
+
+    let history = result(
+        &dream,
+        "shell.run",
+        json!({ "line": "history | get command" }),
+    )?;
+    assert_eq!(
+        history["value"],
+        json!(["echo first", "history | get command"]),
+        "a refused line is not in the agents' history"
+    );
+    assert_eq!(
+        agent_lines(&dream),
+        ["echo first", "history | get command"],
+        "a refused line is not journaled"
+    );
+
+    let mut term = terminal(&dream)?;
+    term.send("\x1b[A")?;
+    term.expect("history | get command", WAIT)?;
+    term.send("\x1b[A")?;
+    term.expect("echo first", WAIT)?;
+    assert!(
+        !term.screen().contains("PWNED") && !term.screen().contains("\x1b]0;"),
+        "no agent's escape reaches the terminal on Up: {:?}",
+        term.screen()
+    );
+    Ok(())
+}
+
+#[test]
+fn fs_read_gives_back_every_file_fs_write_takes() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let limit = 1024 * 1024;
+    let files = [
+        ("full.txt", "y".repeat(limit)),
+        ("breaks.txt", "\n".repeat(limit)),
+        ("lines.txt", "x\n".repeat(limit / 2)),
+        ("crlf.txt", "a\r\n".repeat(limit / 3)),
+    ];
+    for (name, text) in &files {
+        result(&dream, "fs.write", json!({ "path": name, "text": text }))?;
+        let read = result(&dream, "fs.read", json!({ "path": name }))?;
+        assert!(
+            read["value"].as_str() == Some(text.as_str()),
+            "{name}: fs.read gives {} bytes of {}",
+            read["value"].as_str().map_or(0, str::len),
+            text.len()
+        );
+    }
+    let read = result(&dream, "fs.read", json!({ "path": "full.txt" }))?;
+    assert!(
+        read["text"].as_str() == Some(format!("{}\n", "y".repeat(limit)).as_str()),
+        "the text is the file as the terminal shows it"
+    );
+    let over = failure(
+        &dream,
+        "fs.write",
+        json!({ "path": "over.txt", "text": "y".repeat(limit + 1) }),
+    )?;
+    assert_eq!(over["code"], -32000, "a file past the limit is refused");
+    Ok(())
+}
+
 #[test]
 fn fs_write_read_list_and_remove_work_on_dreams_own_files() -> Result<(), Error> {
     let dream = Dream::start()?;
@@ -355,6 +476,40 @@ fn run_json_has_the_url_and_the_process_id() -> Result<(), Error> {
     let run: Value = serde_json::from_str(&text)
         .unwrap_or_else(|e| panic!("run.json is not JSON ({e}): {text}"));
     assert_eq!(run, json!({ "url": dream.url(), "pid": dream.pid() }));
+    Ok(())
+}
+
+#[test]
+fn a_token_file_cut_short_stops_the_boot() -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let home = launch.temp_path().join("home");
+    std::fs::create_dir_all(&home)?;
+    std::fs::write(home.join("token"), "abc\n")?;
+    let Err(error) = launch.start() else {
+        panic!("dream started with a 3-character token");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("is not a token (it must be one word of plain text, at least 32 characters)"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn run_json_is_removed_when_dream_is_asked_to_stop() -> Result<(), Error> {
+    let mut dream = Dream::start()?;
+    let path = dream.home().join("run.json");
+    assert!(path.is_file(), "run.json is written at start");
+    result(&dream, "sys.info", json!({}))?;
+    dream.terminate()?;
+    let status = dream.wait_exit(WAIT)?;
+    assert_eq!(status.code(), Some(0), "{status:?}");
+    assert!(
+        !path.exists(),
+        "run.json is removed after SIGTERM (Ctrl-Break on Windows)"
+    );
     Ok(())
 }
 

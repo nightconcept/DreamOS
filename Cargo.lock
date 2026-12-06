@@ -445,6 +445,7 @@ dependencies = [
  "tempfile",
  "tungstenite 0.30.0",
  "ureq",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]

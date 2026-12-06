@@ -113,10 +113,7 @@ pub fn run(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
 )]
 fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     if line.len() > MAX_INPUT {
-        return Err(Error::whole(
-            name::TOO_LONG,
-            format!("the line is too long (the limit is {MAX_INPUT} bytes)"),
-        ));
+        return Err(line_too_long());
     }
     let toks = lexer::lex(line)?;
     let mut apps = ctx.host.app_names();
@@ -710,6 +707,13 @@ pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), Error> {
         ));
     }
     Ok(())
+}
+
+pub(crate) fn line_too_long() -> Error {
+    Error::whole(
+        name::TOO_LONG,
+        format!("the line is too long (the limit is {MAX_INPUT} bytes)"),
+    )
 }
 
 /// The error for output past [`MAX_OUTPUT`].

@@ -250,6 +250,11 @@ impl Dream {
                 home = value.as_ref().map(PathBuf::from).unwrap_or_default();
             }
         }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
+        }
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -416,6 +421,37 @@ impl Dream {
                 "kill -INT {pid} failed: {}",
                 io::Error::last_os_error()
             )));
+        }
+        Ok(())
+    }
+
+    /// Ask dream to stop, as a service manager or the system does: SIGTERM
+    /// on Unix (`kill`, `docker stop`), Ctrl-Break on Windows (each `dream`
+    /// starts in its own console process group, so only it gets the event).
+    pub fn terminate(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            let pid = libc::pid_t::try_from(self.child.id())
+                .map_err(|e| Error::new(format!("pid does not fit pid_t: {e}")))?;
+            // SAFETY: kill(2) takes plain integers and has no memory effects.
+            if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+                return Err(Error::new(format!(
+                    "kill -TERM {pid} failed: {}",
+                    io::Error::last_os_error()
+                )));
+            }
+        }
+        #[cfg(windows)]
+        {
+            use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, GenerateConsoleCtrlEvent};
+            let group = self.child.id();
+            // SAFETY: GenerateConsoleCtrlEvent takes plain integers and has no memory effects.
+            if unsafe { GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, group) } == 0 {
+                return Err(Error::new(format!(
+                    "Ctrl-Break to process group {group} failed: {}",
+                    io::Error::last_os_error()
+                )));
+            }
         }
         Ok(())
     }

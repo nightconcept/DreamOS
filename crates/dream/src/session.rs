@@ -1,26 +1,8 @@
-//! One terminal session: the `/ws/terminal` socket driven through drsh.
-//!
-//! Text messages are keystrokes. A binary message is a JSON control message;
-//! the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
-//! from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
-//!
 //! All sessions share one [`Computer`]: its filesystem, its store and its
 //! list of processes. Once an update uses the filesystem, its session
 //! holds it to the end of the update, so a line that does not wait runs and
 //! commits with nothing in between. A line that waits commits when its wait ends, and only if no
 //! other commit changed a path it used (see "Concurrency" in `fs.rs`).
-//!
-//! # Transitions
-//!
-//! Each update that can change state is one transition (PRD §5):
-//!
-//! 1. An input that can run a line (keys with Enter, a timer, a session
-//!    start) is appended to the store's journal before it runs.
-//! 2. drsh runs it. Lines that commit are staged in the filesystem.
-//! 3. One store commit holds the staged lines, the files they changed, the
-//!    session's new history lines and folder, and the last login. Only
-//!    then is the output sent. If the commit fails, the staged lines are
-//!    undone, no output is sent, and the session ends with the error.
 //!
 //! # Saved sessions
 //!
@@ -367,7 +349,23 @@ fn request_journal(request: &Request) -> String {
         .to_string()
 }
 
-/// The `sys` primitives for one session.
+/// The `sys` primitives for one session: a terminal's (`/ws/terminal`, see
+/// [`run`]) or the agents' ([`Agent`], which runs the `/rpc` calls).
+///
+/// # Transitions
+///
+/// Each update that can change state is one transition (PRD §5):
+///
+/// 1. An input that can run a line (keys with Enter, a timer, a session
+///    start, an agent's call) is appended to the store's journal before it
+///    runs. An agent's call that the shell refuses before it runs
+///    ([`drsh::Request::refusal`]) is not.
+/// 2. drsh runs it. Lines that commit are staged in the filesystem.
+/// 3. One store commit holds the staged lines, the files they changed, the
+///    session's new history lines and folder, and the last login. Only
+///    then is the output (or the agent's reply) sent. If the commit fails,
+///    the staged lines are undone, nothing is sent, and the session ends
+///    with the error.
 pub struct DreamHost {
     computer: Arc<Computer>,
     id: u64,
@@ -993,7 +991,11 @@ fn start_input(client: Client) -> Input {
     }
 }
 
-/// Run one session until the socket closes.
+/// Run one terminal session until the socket closes.
+///
+/// Text messages are keystrokes. A binary message is a JSON control message;
+/// the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
+/// from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
 pub async fn run(mut socket: WebSocket, host: DreamHost) {
     let mut timer: Option<(u64, Pin<Box<Sleep>>)> = None;
     let start = start_input(Client::Browser);
@@ -1274,6 +1276,9 @@ pub async fn call(
     slot: &AgentSlot,
     request: Request,
 ) -> Result<Reply, AgentError> {
+    if let Some(refused) = request.refusal() {
+        return Ok(Err(refused));
+    }
     let mut slot = slot.lock().await;
     let agent = match slot.take() {
         Some(agent) if agent.host.killed_by().is_none() => agent,

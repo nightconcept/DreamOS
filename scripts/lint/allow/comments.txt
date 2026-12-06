@@ -297,10 +297,8 @@ crates/dream/src/listen.rs	/// specific address does not see such a socket on Wi
 crates/dream/src/listen.rs	/// the top), so ask with a plain bind of the wildcard itself. The test socket
 crates/dream/src/listen.rs	/// which it allows over TIME_WAIT. Only call that when nothing listens.
 crates/dream/src/main.rs	// (`--port`, `port` in config.toml, or the next free port). Dream runs
-crates/dream/src/main.rs	// (terminate) stays in place, so wait forever here.
 crates/dream/src/main.rs	// Documentation addresses (RFC 5737, RFC 3849): never contacted.
 crates/dream/src/main.rs	// Flags win over config.toml, which wins over the built-in defaults.
-crates/dream/src/main.rs	// If the handler cannot be installed, the default Ctrl-C action
 crates/dream/src/main.rs	// On `::` the page opens at `[::1]`, like the ready URL, not
 crates/dream/src/main.rs	// The computer boots before dream listens, so a second dream on the
 crates/dream/src/main.rs	// The container healthcheck reads the port from here, whatever chose it
@@ -316,7 +314,6 @@ crates/dream/src/main.rs	/// Address to listen on, for example 0.0.0.0 for every
 crates/dream/src/main.rs	/// Do not open the default browser (also: `open_browser = false` in config.toml)
 crates/dream/src/main.rs	/// Port to listen on (default: `port` in config.toml, else 7777). If it is
 crates/dream/src/main.rs	/// Print one JSON line {"url": ...} to stdout once listening, before the banner
-crates/dream/src/main.rs	/// Resolve when the user presses Ctrl-C (or Ctrl-Break on Windows).
 crates/dream/src/main.rs	/// Serve web/ from the source tree and reload the page when a file in it changes
 crates/dream/src/main.rs	/// Start the Dream server (on localhost unless --host is given; the default command)
 crates/dream/src/main.rs	/// The address other machines reach this one on: the source address of the
@@ -368,15 +365,6 @@ crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!    session's new history lines and folder, and the last login. Only
-crates/dream/src/session.rs	//!    start) is appended to the store's journal before it runs.
-crates/dream/src/session.rs	//!    then is the output sent. If the commit fails, the staged lines are
-crates/dream/src/session.rs	//!    undone, no output is sent, and the session ends with the error.
 crates/dream/src/session.rs	//!   `fs.rs`), the update's end drops the filesystem and loads it again
 crates/dream/src/session.rs	//!   computer, right away, rolls back the store's transaction and loads the
 crates/dream/src/session.rs	//!   fails. If it cut a filesystem change in two (the tree is torn, see
@@ -387,22 +375,15 @@ crates/dream/src/session.rs	//!   or sent.
 crates/dream/src/session.rs	//! # Locks
 crates/dream/src/session.rs	//! # Panics
 crates/dream/src/session.rs	//! # Saved sessions
-crates/dream/src/session.rs	//! # Transitions
 crates/dream/src/session.rs	//! (`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
 crates/dream/src/session.rs	//! (the filesystem and the last login), then the store. An update takes
 crates/dream/src/session.rs	//! - A panic inside a line is caught by drsh's per-line guard; the line
 crates/dream/src/session.rs	//! - A panic that nothing catches ends the session's update thread while it
-crates/dream/src/session.rs	//! 1. An input that can run a line (keys with Enter, a timer, a session
-crates/dream/src/session.rs	//! 2. drsh runs it. Lines that commit are staged in the filesystem.
-crates/dream/src/session.rs	//! 3. One store commit holds the staged lines, the files they changed, the
 crates/dream/src/session.rs	//! A panic is a bug, and no input reaches one today. If one happens, the
 crates/dream/src/session.rs	//! All sessions share one [`Computer`]: its filesystem, its store and its
 crates/dream/src/session.rs	//! Apps are the folders of Dream's own `/apps`, each with a `main.ts`
 crates/dream/src/session.rs	//! Each session has a key, which the server sends as the first message, a
-crates/dream/src/session.rs	//! Each update that can change state is one transition (PRD §5):
 crates/dream/src/session.rs	//! Either way the computer goes on from its last commit, and the session
-crates/dream/src/session.rs	//! One terminal session: the `/ws/terminal` socket driven through drsh.
-crates/dream/src/session.rs	//! Text messages are keystrokes. A binary message is a JSON control message;
 crates/dream/src/session.rs	//! The computer has two locks, always taken in this order: the machine
 crates/dream/src/session.rs	//! The other messages wait and are handled in order when the update ends.
 crates/dream/src/session.rs	//! `/apps` wins over one of the same name there. Only this crate reads
@@ -415,7 +396,6 @@ crates/dream/src/session.rs	//! binary JSON `{"session":"<key>"}`. The page keep
 crates/dream/src/session.rs	//! commits with nothing in between. A line that waits commits when its wait ends, and only if no
 crates/dream/src/session.rs	//! end of the update. It takes the store only for a moment to journal its
 crates/dream/src/session.rs	//! filesystem through a long app call. Each update runs on a blocking
-crates/dream/src/session.rs	//! from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
 crates/dream/src/session.rs	//! holds it to the end of the update, so a line that does not wait runs and
 crates/dream/src/session.rs	//! input, and then at its end to commit (or from the begin of a waiting
 crates/dream/src/session.rs	//! is unknown, or that an open socket already uses (a duplicated tab), gets
@@ -429,7 +409,6 @@ crates/dream/src/session.rs	//! reconnects (after a restart, too) gets its histo
 crates/dream/src/session.rs	//! state in memory may hold half of a line, so it is never committed:
 crates/dream/src/session.rs	//! that hit the bug ends with a message. `DREAM_FAULT=panic-in-change:<text>`
 crates/dream/src/session.rs	//! the machine only when it first uses the filesystem, and holds it to the
-crates/dream/src/session.rs	//! the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
 crates/dream/src/session.rs	//! the session reads its socket meanwhile: Ctrl-C while a line runs raises
 crates/dream/src/session.rs	//! the session's [`Interrupt`], which stops the line's app call at once.
 crates/dream/src/session.rs	//! them; drsh runs them on the QuickJS engine (`drsh-quickjs`).
