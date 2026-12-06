@@ -3,7 +3,7 @@
 ## What it is
 
 `POST /mcp` serves MCP on Dream's own port (F4-02): the Streamable HTTP
-transport, protocol 2025-11-25 (2025-06-18 and 2025-03-26 are accepted),
+transport, protocol 2025-11-25 (2025-06-18 is also accepted),
 stateless (no `Mcp-Session-Id`, no GET stream; GET and DELETE get 405).
 It has the same guards as `/rpc`, from the same code: the bearer token
 (401), no `Origin` and a local `Host` (403), JSON (415), the size limit
@@ -14,7 +14,9 @@ and `dream_info` run `shell.run`, `fs.read`, `fs.write`, `fs.list` and
 `dream mcp` is a stdio bridge: each stdin line goes to the running Dream's
 `/mcp`, and each reply is one stdout line. `dream run "<line>" [--json]`
 runs one line over `/rpc`. Both find Dream through `DREAM_HOME/run.json`
-and the token, and check that its pid is alive and its port answers. The
+and the token, check that its pid is alive and its URL is on this
+machine, and send the token only after the port proves that it holds it
+(`POST /hello`, an HMAC of the client's nonce). The
 repo's `.mcp.json` registers `dream` for Claude Code through the bridge.
 `help agents` sums it up in five lines. The agent guide is
 `.claude/skills/dream-instance/SKILL.md`.
@@ -83,8 +85,10 @@ The notification gets no line. `help agents` prints five lines (port,
   next message until it ends (the agents' session runs calls in order
   anyway).
 - A stale `run.json` (crash, SIGKILL) is reported, not used: `... names
-  process <pid> at <url>, which is gone` or `but nothing answers on that
-  port`. The port check waits at most 2 s.
+  process <pid> at <url>, which is gone`, `but nothing answers on that
+  port`, `but the program on that port does not answer` (5 s) or `does not
+  prove that it is this Dream`. A program that is not Dream never gets the
+  token. The connect waits at most 2 s; a call waits at most 10 min.
 - `.mcp.json` runs `mise exec -- cargo run`, so the first start compiles
   Dream; it holds no token (the bridge reads `DREAM_HOME/token`).
 - An MCP-only client of revision 2026-07-28 (no `initialize`) gets 400 for

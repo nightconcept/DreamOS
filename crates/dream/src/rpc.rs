@@ -55,6 +55,7 @@ pub fn router(computer: Arc<Computer>, token: String) -> Router {
     });
     Router::new()
         .route("/rpc", post(handle))
+        .route(crate::hello::PATH, post(hello))
         .route(
             crate::mcp::PATH,
             post(crate::mcp::handle)
@@ -69,6 +70,41 @@ async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) ->
         Ok(bytes) => rpc.body(&bytes).await,
         Err(refused) => refused,
     }
+}
+
+const HELLO_BODY: usize = 1024;
+
+async fn hello(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> Response {
+    let (parts, body) = request.into_parts();
+    if let Err(why) = crate::guard::agent(&parts.headers) {
+        return refuse(StatusCode::FORBIDDEN, FORBIDDEN, why);
+    }
+    if !is_json(&parts.headers) {
+        return refuse(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            INVALID_REQUEST,
+            "the request must be JSON, with `Content-Type: application/json`",
+        );
+    }
+    let asked = axum::body::to_bytes(body, HELLO_BODY)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok())
+        .and_then(|json| json.get("nonce").and_then(Json::as_str).map(str::to_owned))
+        .filter(|nonce| crate::hello::is_nonce(nonce));
+    let Some(client) = asked else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+            "send {\"nonce\": <64 lowercase hex digits>}",
+        );
+    };
+    let server = match crate::hello::nonce() {
+        Ok(nonce) => nonce,
+        Err(why) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, INTERNAL_ERROR, &why),
+    };
+    let proof = crate::hello::proof(&rpc.token, &client, &server);
+    reply(&json!({ "nonce": server, "proof": proof }))
 }
 
 impl Rpc {

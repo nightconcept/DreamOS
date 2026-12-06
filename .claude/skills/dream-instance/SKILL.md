@@ -23,16 +23,26 @@ change or inspect Dream. The only files an agent reads are `run.json` and
 
 - `DREAM_HOME/run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}`.
   `dream up` writes it once it listens and removes it on a clean exit.
-- A crash or SIGKILL leaves the file. `dream run` and `dream mcp` check that
-  the pid is alive and the port answers; else they say
+- A crash or SIGKILL leaves the file. `dream run` and `dream mcp` use it
+  only when the pid is alive, the URL is a loopback address or one of this
+  machine's own, and the program on that port proves that it holds the
+  token (below) before they send the token. Else they say
   `no running Dream at <home>: its run.json names process <pid> at <url>,
-  which is gone (...)`. Start Dream with `dream up`.
+  which is gone (...)` (or `nothing answers`, `does not answer`, `does not
+  prove that it is this Dream`). Start Dream with `dream up`.
 
 ## 2. Authenticate
 
 Send `Authorization: Bearer <token>`, where the token is the text of
 `DREAM_HOME/token` (64 hex digits, made at the first boot, mode 0600 on
 Unix). Never put the token in a file you commit, such as `.mcp.json`.
+
+To check that the port is Dream before you send the token, `POST
+<url>/hello` with `{"nonce": "<64 lowercase hex digits>"}` and no token.
+Dream answers `{"nonce": <its own>, "proof": <hex>}`, where the proof is
+HMAC-SHA256 keyed by the token over `dream hello 1\n<your nonce>\n<its
+nonce>`. A program without the token cannot make it. `dream run` and
+`dream mcp` do this for each call.
 
 The port also refuses web pages: a request with an `Origin` or
 `Sec-Fetch-Site` header, or a `Host` that is not `localhost` or an IP
@@ -48,8 +58,8 @@ address, gets 403.
 
 ### MCP
 
-The Streamable HTTP transport, protocol 2025-11-25 (2025-06-18 and
-2025-03-26 are accepted). It is stateless: no `Mcp-Session-Id`, no GET
+The Streamable HTTP transport, protocol 2025-11-25 (2025-06-18 is also
+accepted; 2025-03-26 is not, since it needs batches). It is stateless: no `Mcp-Session-Id`, no GET
 stream; each request gets one `application/json` reply, and a
 notification gets 202. Tools:
 

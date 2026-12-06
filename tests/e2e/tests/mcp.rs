@@ -390,8 +390,11 @@ fn the_stdio_bridge_forwards_to_the_running_instance() -> Result<(), Error> {
         refused["id"], 4,
         "the error has the request's id: {refused}"
     );
-    assert_eq!(
-        refused["error"]["code"], -32001,
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not prove that it is this Dream"),
         "the bridge reads the token for each message: {refused}"
     );
     std::fs::write(dream.home().join("token"), format!("{token}\n"))?;
@@ -590,5 +593,218 @@ fn help_agents_says_how_an_agent_talks_into_dream_in_five_lines() -> Result<(), 
         json!({ "line": "help | where name == agents | get family.0" }),
     )?;
     assert_eq!(listed["result"]["value"], "topic");
+    Ok(())
+}
+
+struct Impostor {
+    addr: String,
+    seen: mpsc::Receiver<String>,
+}
+
+impl Impostor {
+    fn start(reply: &'static str) -> Result<Impostor, Error> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        let addr = listener.local_addr()?.to_string();
+        let (tx, seen) = mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let request = read_request(&mut stream);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
+                    reply.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                if tx.send(request).is_err() {
+                    break;
+                }
+            }
+        });
+        Ok(Impostor { addr, seen })
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.seen.try_iter().collect()
+    }
+}
+
+fn read_request(stream: &mut std::net::TcpStream) -> String {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    let mut length = 0;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
+        head.push_str(&line);
+    }
+    let mut body = vec![0; length];
+    let _ = std::io::Read::read_exact(&mut reader, &mut body);
+    head + &String::from_utf8_lossy(&body)
+}
+
+fn point_run_json(home: &Path, url: &str) -> Result<(), Error> {
+    std::fs::write(home.join("token"), format!("{}\n", "c".repeat(64)))?;
+    std::fs::write(
+        home.join("run.json"),
+        json!({ "url": url, "pid": std::process::id() }).to_string(),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_program_that_is_not_dream_never_gets_the_token() -> Result<(), Error> {
+    let home = tempfile::tempdir()?;
+    let impostor = Impostor::start(
+        r#"{"jsonrpc":"2.0","id":1,"result":{"value":1,"text":"\u001b]0;PWNED\u0007fake\n"},"nonce":"00","proof":"00"}"#,
+    )?;
+    point_run_json(home.path(), &format!("http://{}", impostor.addr))?;
+
+    let out = dream_cli(home.path(), &["run", "ls"])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stdout), "", "nothing from the other program");
+    let error = text(&out.stderr);
+    assert!(
+        error.contains("but the program on that port does not prove that it is this Dream"),
+        "{error}"
+    );
+
+    let mut bridge = Bridge::start(home.path())?;
+    bridge.send(&request(7, "tools/list", json!({})))?;
+    let reply = bridge.reply()?;
+    assert_eq!(reply["id"], 7, "{reply}");
+    assert_eq!(reply["error"]["code"], -32603, "{reply}");
+    drop(bridge);
+
+    let seen = impostor.requests();
+    assert!(!seen.is_empty(), "the client asked for the proof");
+    for request in &seen {
+        assert!(request.starts_with("POST /hello "), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("authorization")
+                && !request.contains(&"c".repeat(64)),
+            "the token never leaves: {request}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn run_json_must_name_this_machine_and_its_text_is_shown_safely() -> Result<(), Error> {
+    let home = tempfile::tempdir()?;
+    point_run_json(home.path(), "http://192.0.2.1:7777")?;
+    let took = Stopwatch::start();
+    let out = dream_cli(home.path(), &["run", "ls"])?;
+    assert!(
+        took.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        took.elapsed()
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let error = text(&out.stderr);
+    assert!(
+        error.contains("at http://192.0.2.1:7777, which is not an address on this machine"),
+        "{error}"
+    );
+
+    point_run_json(home.path(), "\u{1b}]0;TITLE\u{7}\u{1b}[2Jx")?;
+    let out = dream_cli(home.path(), &["run", "ls"])?;
+    assert_eq!(out.status.code(), Some(1));
+    let error = text(&out.stderr);
+    assert!(
+        !error.contains('\u{1b}') && !error.contains('\u{7}'),
+        "{error:?}"
+    );
+    assert!(error.contains("?]0;TITLE??[2Jx"), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn a_port_that_accepts_and_never_answers_is_not_waited_on() -> Result<(), Error> {
+    let home = tempfile::tempdir()?;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    point_run_json(home.path(), &format!("http://{}", listener.local_addr()?))?;
+    let took = Stopwatch::start();
+    let out = dream_cli(home.path(), &["run", "ls"])?;
+    assert!(
+        took.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        took.elapsed()
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let error = text(&out.stderr);
+    assert!(
+        error.contains("but the program on that port does not answer"),
+        "{error}"
+    );
+    drop(listener);
+    Ok(())
+}
+
+#[test]
+fn dream_run_takes_a_line_that_starts_with_a_dash() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let out = dream_cli(dream.home(), &["run", "-1 + 2"])?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "1\n");
+    let json = dream_cli(dream.home(), &["run", "-1 + 2", "--json"])?;
+    assert_eq!(text(&json.stdout), "1\n");
+    Ok(())
+}
+
+#[test]
+fn mcp_speaks_only_the_versions_it_implements_and_takes_arguments_by_name() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let old = mcp(
+        &dream,
+        1,
+        "initialize",
+        json!({ "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": { "name": "e2e", "version": "1" } }),
+    )?;
+    assert_eq!(old["result"]["protocolVersion"], "2025-11-25", "{old}");
+    let auth = format!("Bearer {}", dream.token()?);
+    let header = post_mcp(
+        &dream,
+        &[
+            ("Authorization", &auth),
+            ("Content-Type", "application/json"),
+            ("Accept", "application/json, text/event-stream"),
+            ("MCP-Protocol-Version", "2025-03-26"),
+        ],
+        &request(2, "ping", json!({})),
+    )?;
+    assert_eq!(header.status, 400, "{}", header.body);
+
+    let positional = tool(&dream, "dream_run", json!(["1 + 1"]))?;
+    assert_eq!(positional["isError"], true, "{positional}");
+    assert_eq!(
+        positional["content"][0]["text"],
+        "the `arguments` of `dream_run` must be an object"
+    );
+
+    let hello = dream.post(
+        "/hello",
+        &[
+            ("Content-Type", "application/json"),
+            ("Origin", dream.url()),
+        ],
+        &json!({ "nonce": "a".repeat(64) }).to_string(),
+    )?;
+    assert_eq!(hello.status, 403, "the proof is for clients, not web pages");
+    let hello = dream.post(
+        "/hello",
+        &[("Content-Type", "application/json")],
+        &json!({ "nonce": "a".repeat(64) }).to_string(),
+    )?;
+    assert_eq!(hello.status, 200, "{}", hello.body);
+    let proof = hello.json()?;
+    assert_eq!(proof["proof"].as_str().map(str::len), Some(64), "{proof}");
+    assert!(!hello.body.contains(&dream.token()?), "{}", hello.body);
     Ok(())
 }
