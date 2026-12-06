@@ -749,8 +749,7 @@ impl Terminal {
     }
 }
 
-/// How often [`wait_until`] and [`wait_for`] look again.
-const POLL: Duration = Duration::from_millis(20);
+const POLL_EVERY: Duration = Duration::from_millis(20);
 
 /// Wait until `done` returns true, looking again every 20 ms. The error
 /// names `what` and the timeout. Use it, not a fixed sleep, to wait for
@@ -778,7 +777,7 @@ pub fn wait_for<T>(
         if Instant::now() >= deadline {
             return Err(Error::new(format!("{what}: not within {timeout:?}")));
         }
-        thread::sleep(POLL);
+        thread::sleep(POLL_EVERY);
     }
 }
 

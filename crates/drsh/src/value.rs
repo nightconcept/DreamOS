@@ -382,8 +382,6 @@ pub(crate) fn float_display(f: f64) -> String {
     }
 }
 
-/// `n` as the nearest float: how an int meets a float in arithmetic and
-/// conversions, as in Nushell. Ints past 2^53 round.
 #[allow(
     clippy::cast_precision_loss,
     reason = "the one int-to-float conversion; its rounding is drsh's number semantics"
