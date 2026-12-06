@@ -215,3 +215,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 20:06 | F3-07 | reviewer | opus | item/F3-07 | started r1
 - 2026-12-06 20:08 | F3-05 | reviewer | opus | item/F3-05 | PASS r3, merged; P2s as backlog files
 - 2026-12-06 20:08 | F3-06 | implementer | sonnet | item/F3-06 | started
+- 2026-12-06 20:19 | F3-06 | implementer | sonnet | item/F3-06 | done ed9c595 (atomic line on error; ; literal inside brackets), CI 47607593789 running
+- 2026-12-06 20:19 | F3-06 | reviewer | opus | item/F3-06 | started r1
