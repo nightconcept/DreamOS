@@ -264,3 +264,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 14:04 | F4-02 | fixer | sonnet | item/F4-02 | started r2
 - 2026-12-06 14:09 | F4-02 | reviewer | opus | item/F4-02 | started r3; pushed item/F4-02 and started CI on c3fc849
 - 2026-12-06 14:19 | F4-02 | orchestrator | - | item/F4-02 | merge refused: Windows CI red on c3fc849 (mcp.rs:549 message differs on Windows); status set to fixing by hand (loop.py gap, fixed in dstack)
+- 2026-12-06 14:19 | F4-02 | fixer | sonnet | item/F4-02 | started r3
+- 2026-12-06 14:33 | F4-02 | reviewer | opus | item/F4-02 | started r4; CI already success on a323aba: https://github.com/nightconcept/DreamOS/actions/runs/47709827402
