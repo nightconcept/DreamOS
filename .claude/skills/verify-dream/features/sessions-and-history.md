@@ -16,17 +16,17 @@ Each `run` reconnects with the saved key (`resumed` in `--json`);
 `--new-session` opens a new one, which starts in `~`.
 
 ```sh
-$V run 'cd /tmp' && $V run 'pwd'                       # same session
-$V run --new-session 'echo from-session-a'
-$V run --new-session 'history | last 2'                # shared history
+just verify run 'cd /tmp' && just verify run 'pwd'                       # same session
+just verify run --new-session 'echo from-session-a'
+just verify run --new-session 'history | last 2'                # shared history
 ```
 
 `ps` and `kill` need two sessions at once: run one in the background. The
 session that started first has the lowest id:
 
 ```sh
-$V run --new-session 'sleep 20sec' > target/verify/bg.txt &
-$V run --new-session 'ps | select id kind' 'kill (ps | first | get id)'
+just verify run --new-session 'sleep 20sec' > target/verify/bg.txt &
+just verify run --new-session 'ps | select id kind' 'kill (ps | first | get id)'
 cat target/verify/bg.txt
 ```
 
@@ -34,10 +34,10 @@ Concurrency: a waiting line whose files another session changes saves
 nothing.
 
 ```sh
-$V run --new-session '"note" | save note.txt' 'mkdir d'
-$V run --new-session 'mv note.txt d | sleep 4sec' > target/verify/bg.txt &
-$V run --new-session 'rm --recursive d' '"f" | save d'
-sleep 5; cat target/verify/bg.txt; $V run --new-session 'cat note.txt'
+just verify run --new-session '"note" | save note.txt' 'mkdir d'
+just verify run --new-session 'mv note.txt d | sleep 4sec' > target/verify/bg.txt &
+just verify run --new-session 'rm --recursive d' '"f" | save d'
+sleep 5; cat target/verify/bg.txt; just verify run --new-session 'cat note.txt'
 ```
 
 ## What proves it works

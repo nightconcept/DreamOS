@@ -3,8 +3,8 @@
 // the evidence and cleans up. These tests run it as an agent does, so the
 // skill cannot rot.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +26,12 @@ function verifyDir(name) {
 
 /** Run the helper; give its exit code and its parsed --json output. */
 function helper(dir, ...args) {
+  return helperWith({}, dir, ...args);
+}
+
+function helperWith(extraEnv, dir, ...args) {
   const r = spawnSync(process.execPath, [HELPER, ...args, "--json"], {
-    env: { ...process.env, DREAM_VERIFY_DIR: dir, DREAM_BIN: dreamBin() },
+    env: { ...process.env, DREAM_VERIFY_DIR: dir, DREAM_BIN: dreamBin(), ...extraEnv },
     encoding: "utf8",
     timeout: 120_000,
   });
@@ -153,6 +157,48 @@ test("verify-dream launches Dream, drives it, keeps the evidence and leaves noth
     expect(readFileSync(join(runDir, "dream.log"), "utf8")).toContain("DREAM v");
     expect(JSON.parse(readFileSync(join(runDir, "summary.json"), "utf8")).ok).toBe(true);
   } finally {
+    helper(dir, "down");
+  }
+});
+
+test("down cleans up a dream whose helper was killed before the ready line", async () => {
+  test.skip(process.platform === "win32", "the slow start uses a shell script");
+  test.setTimeout(60_000);
+  const dir = verifyDir("killed-helper");
+  // A slow binary: it waits 3 s, then becomes the real dream (same pid).
+  const slow = join(dir, "slow-dream.sh");
+  writeFileSync(slow, `#!/bin/sh\ntrap 'exit 130' INT TERM\nsleep 3 &\nwait $!\nexec "${dreamBin()}" "$@"\n`);
+  chmodSync(slow, 0o755);
+  const env = { DREAM_VERIFY_DIR: dir, DREAM_BIN: slow };
+  const up = spawn(process.execPath, [HELPER, "up", "--name", "killed", "--json"], { env: { ...process.env, ...env }, stdio: "ignore" });
+  const statePath = join(dir, "current.json");
+  let pid = null;
+  let home = null;
+  try {
+    for (let i = 0; i < 100 && !existsSync(statePath); i++) await new Promise((r) => setTimeout(r, 50));
+    // The state must exist while dream is still starting.
+    expect(existsSync(statePath), "current.json is written right after the spawn").toBe(true);
+    const saved = JSON.parse(readFileSync(statePath, "utf8"));
+    ({ pid, home } = saved);
+    expect(pid).toBeGreaterThan(0);
+    expect(saved.url, "dream is not ready yet").toBeNull();
+    const exited = new Promise((r) => up.once("exit", r));
+    up.kill("SIGKILL");   // the agent's command timeout, before the ready line
+    await exited;
+    expect(() => process.kill(pid, 0)).not.toThrow();   // the orphan still runs
+
+    const down = helper(dir, "down");
+    expect(down.code, JSON.stringify(down.json)).toBe(0);
+    expect(down.json.checks.map((c) => [c.name, c.ok])).toEqual([["process", true], ["port", true], ["home", true]]);
+    let running = true;
+    try { process.kill(pid, 0); } catch { running = false; }
+    expect(running).toBe(false);
+    expect(existsSync(home)).toBe(false);
+    expect(existsSync(statePath)).toBe(false);
+    expect(existsSync(join(dir, "killed", "summary.json"))).toBe(true);
+  } finally {
+    up.kill("SIGKILL");
+    if (pid) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
     helper(dir, "down");
   }
 });

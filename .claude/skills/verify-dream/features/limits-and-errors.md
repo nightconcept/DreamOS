@@ -14,8 +14,8 @@ MiB) and sessions (64). See "Limits", "Errors" and the files limits in
 
 ```sh
 DEEP=$(python3 -c 'print("(" * 130 + "1" + ")" * 130)')
-$V run '1 / 0' 'ls nothere' 'nope' 'rm -r x' "$DEEP" 'echo still-here'
-$V run '[1 2 3] | each { |n| 10 / ($n - 2) }' --cols 60
+just verify run '1 / 0' 'ls nothere' 'nope' 'rm -r x' "$DEEP" 'echo still-here'
+just verify run '[1 2 3] | each { |n| 10 / ($n - 2) }' --cols 60
 ```
 
 ## What proves it works

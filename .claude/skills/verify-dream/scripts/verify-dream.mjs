@@ -208,6 +208,7 @@ function readState() {
 function needState() {
   const state = readState();
   if (!state) throw new Fail("Dream is not up", `run: ${ME} up`);
+  if (!state.url) throw new Fail(`Dream (pid ${state.pid}) never reported it was ready`, `run: ${ME} down, then: ${ME} up`);
   return state;
 }
 
@@ -380,11 +381,25 @@ async function runLine(term, line, timeoutMs) {
 
 // ---------------------------------------------------------------- commands
 
+/** The url in dream's ready line in `log` after byte `offset`, or null. */
+function readyUrl(log, offset) {
+  if (!existsSync(log)) return null;
+  for (const l of readFileSync(log).subarray(offset).toString("utf8").split(/\r?\n/)) {
+    try {
+      const j = JSON.parse(l);
+      if (j && j.url) return j.url;
+    } catch {
+      // The banner, not the ready line.
+    }
+  }
+  return null;
+}
+
 /**
  * Start `dream up` in the background on `home`, its output appended to
  * `log`, and wait for its ready line. Gives { pid, url, args }.
  */
-async function startDream(bin, home, log, port) {
+async function startDream(bin, home, log, port, onSpawn) {
   const offset = existsSync(log) ? readFileSync(log).length : 0;
   const fd = openSync(log, "a");
   const args = ["up", "--port", String(port), "--no-open", "--ready-json"];
@@ -395,6 +410,9 @@ async function startDream(bin, home, log, port) {
     windowsHide: true,
   });
   closeSync(fd);
+  // Save the pid at once: if this helper is killed before the ready line,
+  // `down` can still find and stop the dream.
+  if (child.pid && onSpawn) onSpawn(child.pid, offset);
   let spawnError = null;
   child.once("error", (e) => (spawnError = e));
   const output = () => readFileSync(log).subarray(offset).toString("utf8");
@@ -402,14 +420,7 @@ async function startDream(bin, home, log, port) {
   const deadline = Date.now() + READY_MS;
   let url = null;
   while (Date.now() < deadline) {
-    for (const l of output().split(/\r?\n/)) {
-      try {
-        const j = JSON.parse(l);
-        if (j && j.url) { url = j.url; break; }
-      } catch {
-        // The banner, not the ready line.
-      }
-    }
+    url = readyUrl(log, offset);
     if (url || spawnError || child.exitCode !== null || child.signalCode !== null) break;
     await sleep(50);
   }
@@ -460,7 +471,7 @@ async function cmdUp(argv) {
   }
   const old = readState();
   if (old && alive(old.pid)) {
-    throw new Fail(`Dream is already up (pid ${old.pid}, ${old.url})`, `run: ${ME} down`);
+    throw new Fail(`Dream is already up (pid ${old.pid}, ${old.url ?? "not ready"})`, `run: ${ME} down`);
   }
   let stale = null;
   if (old) {
@@ -480,18 +491,24 @@ async function cmdUp(argv) {
   mkdirSync(runDir, { recursive: true });
   const home = mkdtempSync(join(tmpdir(), "dream-verify-"));
   const log = join(runDir, "dream.log");
+  const state = {
+    pid: null, url: null, port: null, home, bin, log_offset: 0,
+    run_dir: runDir, started: new Date().toISOString(), session: null, runs: 0, shots: 0,
+  };
   let started;
   try {
-    started = await startDream(bin, home, log, 0);
+    // The state holds the pid from the spawn on, before the ready line.
+    started = await startDream(bin, home, log, 0, (pid, offset) => {
+      Object.assign(state, { pid, log_offset: offset });
+      writeState(state);
+    });
   } catch (e) {
     rmSync(home, { recursive: true, force: true, maxRetries: 5 });
+    rmSync(STATE, { force: true });
     throw e;
   }
   const { pid, url, args } = started;
-  const state = {
-    pid, url, port: Number(new URL(url).port), home, bin,
-    run_dir: runDir, started: new Date().toISOString(), session: null, runs: 0, shots: 0,
-  };
+  Object.assign(state, { pid, url, port: Number(new URL(url).port) });
   writeState(state);
   appendFileSync(evidence(state, "transcript.txt"),
     `# verify-dream run ${name}\n# dream ${args.join(" ")} (pid ${state.pid}) at ${url}\n# DREAM_HOME ${home} (temp, removed by down)\n\n`);
@@ -719,8 +736,16 @@ async function cmdDown(argv) {
   const checks = [];
   const { gone, how } = await stopDream(state.pid, false);
   checks.push({ name: "process", ok: gone, detail: gone ? `pid ${state.pid} stopped: ${how}` : `pid ${state.pid} still runs; stop it by hand` });
-  const open = await portOpen(state.port);
-  checks.push({ name: "port", ok: !open, detail: open ? `port ${state.port} still answers; find its owner and stop it` : `port ${state.port} is closed` });
+  // A dream that never reported ready has no url in the state: take the port
+  // from its ready line in the log, if it printed one.
+  const url = state.url || readyUrl(join(state.run_dir, "dream.log"), state.log_offset || 0);
+  const port = url ? Number(new URL(url).port) : state.port;
+  if (port) {
+    const open = await portOpen(port);
+    checks.push({ name: "port", ok: !open, detail: open ? `port ${port} still answers; find its owner and stop it` : `port ${port} is closed` });
+  } else {
+    checks.push({ name: "port", ok: true, detail: "dream never printed its port, so there is none to close" });
+  }
   rmSync(state.home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   const left = existsSync(state.home);
   checks.push({ name: "home", ok: !left, detail: left ? `${state.home} is still there; remove it by hand` : `${state.home} is removed` });
@@ -760,8 +785,12 @@ async function cmdRestart(argv) {
   const log = evidence(state, "dream.log");
   // Ask for the same port, so the page's address stays; dream takes the
   // next free one if it is still taken.
-  const { pid, url } = await startDream(state.bin, state.home, log, state.port);
-  Object.assign(state, { pid, url, port: Number(new URL(url).port), restarts: (state.restarts || 0) + 1 });
+  state.restarts = (state.restarts || 0) + 1;
+  const { pid, url } = await startDream(state.bin, state.home, log, state.port, (newPid, offset) => {
+    Object.assign(state, { pid: newPid, url: null, log_offset: offset });
+    writeState(state);
+  });
+  Object.assign(state, { pid, url, port: Number(new URL(url).port) });
   writeState(state);
   appendFileSync(evidence(state, "transcript.txt"),
     `## restart ${state.restarts}: stopped pid ${before.pid} with ${how}; pid ${pid} at ${url}, same DREAM_HOME\n\n`);

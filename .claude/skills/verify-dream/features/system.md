@@ -10,7 +10,7 @@ lists the topics (family `topic`, today `paths`). See "System" in
 ## How to drive it
 
 ```sh
-$V run 'help' 'help ls' 'which ls' 'version' 'sys | reject uptime' \
+just verify run 'help' 'help ls' 'which ls' 'version' 'sys | reject uptime' \
        'date now | describe' 'ps' 'sleep 1sec' 'clear' \
        'kill (ps | first | get id)' 'kill 99'
 ```

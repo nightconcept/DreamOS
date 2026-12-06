@@ -14,12 +14,12 @@ Install the app through the shell, as an agent would through the port
 (single quotes keep the double quotes inside):
 
 ```sh
-$V run 'mkdir /apps/shout' \
+just verify run 'mkdir /apps/shout' \
   "'export default command({ name: \"shout\", description: \"Shout the input\", params: { mark: { type: \"string\", default: \"!\" } }, run(args, input) { return String(input).toUpperCase() + args.mark; } });' | save /apps/shout/main.ts" \
   '"hi" | shout' '"hi" | shout --mark "?"' 'which shout' 'help shout'
 ```
 
-For a longer app, put the lines in a file and use `$V run --file <path>`.
+For a longer app, put the lines in a file and use `just verify run --file <path>`.
 Try the errors: an app that throws, `while (true) {}`, and a folder named
 for a builtin (`/apps/ls`).
 

@@ -10,7 +10,7 @@ language. See "Math" in `docs/repo/drsh.md`.
 ## How to drive it
 
 ```sh
-$V run '[1 2 3] | math sum' '[1 2 3 4] | math avg' '[1kb 24b] | math sum' \
+just verify run '[1 2 3] | math sum' '[1 2 3 4] | math avg' '[1kb 24b] | math sum' \
        '[b a c] | math min' '[] | math sum' '7 / 2' '1 / 0' \
        '9223372036854775807 + 1'
 ```

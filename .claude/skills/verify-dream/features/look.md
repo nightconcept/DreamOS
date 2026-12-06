@@ -12,12 +12,12 @@ and values colored by ANSI roles. See "Session start and prompt" and
 ## How to drive it
 
 ```sh
-$V shot --name greeting
-$V shot --type "ls /\n" --wait-for /config --name table
-$V shot --type "nope\n" --wait-for unknown --name error
-$V shot --type "sleep 3sec\n" --wait-for took --name took
-$V shot --width 390 --height 844 --type "ls /\n" --wait-for /config --name phone
-$V run --new-session 'ls /' 'nope' --cols 40
+just verify shot --name greeting
+just verify shot --type "ls /\n" --wait-for /config --name table
+just verify shot --type "nope\n" --wait-for unknown --name error
+just verify shot --type "sleep 3sec\n" --wait-for took --name took
+just verify shot --width 390 --height 844 --type "ls /\n" --wait-for /config --name phone
+just verify run --new-session 'ls /' 'nope' --cols 40
 ```
 
 Then read each PNG with the Read tool. For exact colors, read `raw` in

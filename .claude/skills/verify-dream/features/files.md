@@ -12,7 +12,7 @@ are one unit. See "Files", "Layout" and "Concurrency" in
 ## How to drive it
 
 ```sh
-$V run 'mkdir notes/a' '"hello" | save notes/a/x.txt' 'cat notes/a/x.txt' \
+just verify run 'mkdir notes/a' '"hello" | save notes/a/x.txt' 'cat notes/a/x.txt' \
        'ls notes' 'cd notes' 'pwd' 'find *.txt | get name' 'du' \
        '{n: 1} | save n.json' 'open n.json | get n' 'help paths' \
        'ls /' 'open /sys/info | get version' 'rm /sys/info' 'rm a' 'ls nothere' 'mv /home /x'

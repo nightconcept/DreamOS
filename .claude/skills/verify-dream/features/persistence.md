@@ -12,15 +12,20 @@ are never saved. See "Saved" in `docs/repo/drsh.md` and "Transitions" and
 ## How to drive it
 
 ```sh
-$V run 'mkdir notes' 'cd notes' '"keep me" | save a.txt' \
+just verify run 'mkdir notes' 'cd notes' '"keep me" | save a.txt' \
        '"scratch" | save /tmp/s.txt' 'let x = 1'
-$V restart --kill        # a crash; plain `restart` is a clean Ctrl-C
-$V run 'pwd' 'cat a.txt' 'ls /tmp | length' '$x' 'history | last 3'
+just verify restart --kill        # a crash; plain `restart` is a clean Ctrl-C
+just verify run 'history | where command == "let x = 1" | length' 'pwd' 'cat a.txt' \
+       'ls /tmp | length' '$x'
 ```
 
 ## What proves it works
 
 ```text
+❯ history | where command == "let x = 1" | length
+1
+[ok]
+
 ❯ pwd
 /home/notes
 [ok]
@@ -39,8 +44,12 @@ Error: drsh::shell::variable_not_found
 [error drsh::shell::variable_not_found]
 ```
 
-`history | last 3` still holds the lines from before the restart, and
-`restart` reports the same `DREAM_HOME` with a new pid.
+Real output after `restart --kill`: the first line prints `1` (the history
+still holds `let x = 1` from before the restart), `pwd` gives `/home/notes`,
+`cat a.txt` gives `keep me`, `ls /tmp | length` gives `0` (the `/tmp` file
+is gone) and `$x` ends in `Error: drsh::shell::variable_not_found`
+(`× the variable `$x` is not defined`). `restart` prints "on the same
+DREAM_HOME" and a new pid; `--json` shows the path in `home`.
 
 ## Known limits
 

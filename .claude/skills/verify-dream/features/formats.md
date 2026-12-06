@@ -10,7 +10,7 @@ use the same forms for `.json` and `.toml` files. See "Formats" in
 ## How to drive it
 
 ```sh
-$V run '{a: 1} | to json --raw' '"{\"a\":1}" | from json | get a' \
+just verify run '{a: 1} | to json --raw' '"{\"a\":1}" | from json | get a' \
        '{a: 1, b: [1 2]} | to toml' '[1 2] | to text' \
        'let v = {a: [1 2], b: "x"}' '($v | to json | from json) == $v' \
        '{a: null} | to toml'

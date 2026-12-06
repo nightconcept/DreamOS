@@ -11,7 +11,7 @@ Math" in `docs/repo/drsh.md`.
 ## How to drive it
 
 ```sh
-$V run 'let t = [{n: a, v: 3} {n: b, v: 1} {n: c, v: 2}]' \
+just verify run 'let t = [{n: a, v: 3} {n: b, v: 1} {n: c, v: 2}]' \
        '$t | where v > 1 | get n | to text' '$t | sort-by v | first | get n' \
        '$t | select n | columns | to text' '$t | update v { $in * 10 } | get v | to text' \
        '$t | group-by n | columns | length' '[3 1 2] | sort-by --reverse | to text' \

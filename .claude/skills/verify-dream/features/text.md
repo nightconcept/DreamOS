@@ -10,7 +10,7 @@ The `text` family in `help`: `echo`, `lines`, `split row`, `split chars`,
 ## How to drive it
 
 ```sh
-$V run '"Hello World" | str downcase' '"a\nb\nc" | lines | length' \
+just verify run '"Hello World" | str downcase' '"a\nb\nc" | lines | length' \
        '"a b" | split row " " | to text' '"é" | str length' \
        '"one two" | str replace o 0 --all' '"x\ny\nxy" | grep x | to text' \
        'echo a b | describe' '[1 2] | wrap n | columns | to text'

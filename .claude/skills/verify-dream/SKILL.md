@@ -12,9 +12,13 @@ and Windows. It reaches Dream only through its port, as decisions 0006 and
 0008 ask: HTTP and the terminal WebSocket, never the files in `DREAM_HOME`.
 
 ```sh
-V="node .claude/skills/verify-dream/scripts/verify-dream.mjs"   # or: just verify
-$V help            # all commands; $V help <command> for one
+just verify help            # all commands; just verify help <command> for one
 ```
+
+`just verify <command> ...` is the one form used in this skill and its
+feature files. It passes every argument through as written, so quotes and
+pipes in a drsh line work (`just verify run "ls | length"`). The same thing
+without `just`: `node .claude/skills/verify-dream/scripts/verify-dream.mjs <command> ...`.
 
 Every command takes `--json` and then prints one JSON object. Exit code 0
 means done, 1 failed (the message says what to do), 2 bad usage. If node is
@@ -24,7 +28,7 @@ not on your PATH, put `mise exec --` in front.
 
 ```sh
 just build                      # the helper runs target/debug/dream (or DREAM_BIN)
-$V up --name <item>-r<round>    # for example F3-04-r1; default name: the UTC time
+just verify up --name <item>-r<round>    # for example F3-04-r1; default name: the UTC time
 ```
 
 `up` starts `dream up --port 0 --no-open --ready-json` in the background with
@@ -37,7 +41,7 @@ fails and tells you to run `down`.
 ## 2. Doctor
 
 ```sh
-$V doctor
+just verify doctor
 ```
 
 `healthy`: the process runs, `GET /` gives the Dream page, `GET /api/config`
@@ -51,7 +55,7 @@ the same. If it fails, read `dream.log` in the evidence folder.
 Enter, in one session:
 
 ```sh
-$V run "mkdir notes" "ls" --expect notes
+just verify run "mkdir notes" "ls" --expect notes
 ```
 
 ```text
@@ -84,7 +88,7 @@ $V run "mkdir notes" "ls" --expect notes
 **Browser page** (layout, colors, font, what a person sees):
 
 ```sh
-$V shot --type "ls /\n" --wait-for /config --name ls
+just verify shot --type "ls /\n" --wait-for /config --name ls
 ```
 
 It opens the page in headless Chromium, types, waits for the text, and saves
@@ -96,16 +100,16 @@ and history. Needs Playwright:
 **Restart** (persistence):
 
 ```sh
-$V restart          # Ctrl-C, then start again on the same DREAM_HOME and port
-$V restart --kill   # SIGKILL, as a crash would (Windows: always a kill)
+just verify restart          # Ctrl-C, then start again on the same DREAM_HOME and port
+just verify restart --kill   # SIGKILL, as a crash would (Windows: always a kill)
 ```
 
 **Two sessions at once** (sessions, `ps`, `kill`, concurrency): start one run
 in the background, then drive another:
 
 ```sh
-$V run --new-session "sleep 20sec" > target/verify/bg.txt &
-$V run --new-session "ps" "kill (ps | first | get id)"
+just verify run --new-session "sleep 20sec" > target/verify/bg.txt &
+just verify run --new-session "ps" "kill (ps | first | get id)"
 ```
 
 ## 4. Evidence
@@ -127,12 +131,14 @@ and the evidence path, so others can run the same commands again.
 ## 5. Cleanup
 
 ```sh
-$V down
+just verify down
 ```
 
 It stops dream (Ctrl-C, then a kill after 5 s), removes the temp
 `DREAM_HOME`, and checks that no process, port or folder is left. It prints
-each check and exits 1 if one fails. It keeps the evidence folder. With
+each check and exits 1 if one fails. It keeps the evidence folder. The state file holds the pid from the spawn on, so `down` also stops a
+dream whose helper was killed before the ready line (for example by a
+command timeout). With
 nothing up it does nothing, so it is safe to run at any time. Always run it
 before you finish, also after a failure.
 

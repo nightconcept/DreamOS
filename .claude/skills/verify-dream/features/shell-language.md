@@ -11,7 +11,7 @@ variables, column paths `$x.name.0`, subexpressions `( … )`, blocks
 ## How to drive it
 
 ```sh
-$V run 'let big = ([{n: a, v: 3} {n: b, v: 1}] | where v > 1)' '$big.n.0' \
+just verify run 'let big = ([{n: a, v: 3} {n: b, v: 1}] | where v > 1)' '$big.n.0' \
        '[1 2 3] | each { |x| $x * 2 } | to text' '1 | $in + 1' '1kb + 24b' \
        'sl'
 ```

@@ -12,9 +12,9 @@ gives the page its settings. Details: "Crates and commands" in
 ## How to drive it
 
 ```sh
-$V up --name launch
-$V doctor
-$V shot --name page
+just verify up --name launch
+just verify doctor
+just verify shot --name page
 ```
 
 The banner is in `dream.log` in the evidence folder. For flags the helper
