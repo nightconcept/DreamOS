@@ -5,3 +5,6 @@ created: 2026-12-04
 cadence: 7,27,47 * * * *
 session: started from the home repo; agents run as general-purpose with role files, and worktrees are created by hand
 cleaned: 2026-12-05
+
+## Paused 2026-12-05 22:29
+Danny paused the loop. Cron job 7df7764f deleted. F3-10's r1 fixer is finishing (c54d8d8, just ready READY, CI running); no new agents start. To resume: re-create the cron tick and start F3-10's r2 review.

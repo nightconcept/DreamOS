@@ -233,3 +233,4 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 21:47 | F3-10 | reviewer | opus | item/F3-10 | started r1
 - 2026-12-05 22:03 | F3-10 | reviewer | opus | item/F3-10 | CHANGES_REQUESTED r1 (P0 interrupted merge; 5 P1)
 - 2026-12-05 22:03 | F3-10 | fixer | opus | item/F3-10 | started r1
+- 2026-12-05 22:29 | loop | orchestrator | - | - | paused by Danny; cron 7df7764f deleted
