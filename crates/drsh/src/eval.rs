@@ -36,7 +36,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::Host;
 use crate::error::{Error, Span, name};
 use crate::lexer::{self, Member};
-use crate::parser::{self, Block, Call, Element, Expr, Kind, Line, Op, Pipeline};
+use crate::parser::{self, Block, Body, Call, Element, Expr, Kind, Op, Pipeline, Stmt};
 use crate::render;
 use crate::value::Value;
 
@@ -137,17 +137,13 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         app_time: std::time::Duration::ZERO,
         interrupted: ctx.interrupted,
     };
-    let statements = match parsed {
-        Line::Seq(lines) => lines,
-        one => vec![one],
-    };
     let mut output = String::new();
     let mut binds: Vec<(String, Value, u64)> = Vec::new();
-    for statement in &statements {
-        let was_clear = eval.clear;
+    let mut cleared = false;
+    for statement in &parsed {
+        eval.clear = false;
         let (value, bind) = match statement {
-            Line::Empty | Line::Seq(_) => (Value::Nothing, None),
-            Line::Let { name, pipeline } => {
+            Stmt::Let { name, pipeline } => {
                 let value = eval.pipeline(pipeline, Value::Nothing)?;
                 let steps = cost(&value)?;
                 let others: u64 = eval
@@ -168,13 +164,15 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
                 eval.var_steps.insert(name.clone(), steps);
                 (Value::Nothing, Some((name.clone(), value, steps)))
             }
-            Line::Run(pipeline) => (eval.pipeline(pipeline, Value::Nothing)?, None),
+            Stmt::Run(pipeline) => (eval.pipeline(pipeline, Value::Nothing)?, None),
         };
         // Every step of the pipeline was checked, so `value` and `bind` are too.
         let text = terminal_text(&render::display(&value, cols, &mut eval.steps)?);
-        // `clear` empties the screen, and what came before it with it.
-        if eval.clear && !was_clear {
+        // `clear` empties the screen, and what came before it with it: each
+        // `clear` of the line, not only the first.
+        if eval.clear {
             output.clear();
+            cleared = true;
         }
         // The limit is on the whole line, not on each pipeline.
         if output.len() + text.len() > MAX_OUTPUT {
@@ -191,7 +189,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         wait_ms: eval.wait_ms,
         bind: binds,
         cwd: eval.cd,
-        clear: eval.clear,
+        clear: cleared,
     })
 }
 
@@ -491,18 +489,48 @@ impl Eval<'_> {
         if let Some(name) = &block.param {
             self.scope.push((name.clone(), param));
         }
+        let first = match block.body.first() {
+            Some(Stmt::Let { pipeline, .. } | Stmt::Run(pipeline)) => pipeline.0.first(),
+            None => None,
+        };
         let result = if !block.uses_in {
-            self.pipeline(&block.body, input)
-        } else if matches!(block.body.0.first(), Some(Element::Expr(_))) {
+            self.body(&block.body, input)
+        } else if matches!(first, Some(Element::Expr(_))) {
             // A value first ignores its input: `$in` can keep it.
             self.scope.push(("in".to_owned(), input));
-            self.pipeline(&block.body, Value::Nothing)
+            self.body(&block.body, Value::Nothing)
         } else {
             // A call first takes the input, and `$in` needs it too.
-            self.charge_copy(&input)?;
-            self.scope.push(("in".to_owned(), input.clone()));
-            self.pipeline(&block.body, input)
+            self.charge_copy(&input).and_then(|()| {
+                self.scope.push(("in".to_owned(), input.clone()));
+                self.body(&block.body, input)
+            })
         };
+        self.scope.truncate(mark);
+        result
+    }
+
+    /// Run the statements of a block or of `( )`, as in Nushell: the first
+    /// one takes `input`, the others start with nothing, and the value is
+    /// the last one's (nothing after a `let`). The values before it are
+    /// dropped. A `let` binds for the rest of the body only.
+    fn body(&mut self, body: &Body, input: Value) -> Result<Value, Error> {
+        let mark = self.scope.len();
+        let mut input = Some(input);
+        let mut result = Ok(Value::Nothing);
+        for stmt in body {
+            let input = input.take().unwrap_or(Value::Nothing);
+            result = match stmt {
+                Stmt::Run(pipeline) => self.pipeline(pipeline, input),
+                Stmt::Let { name, pipeline } => self.pipeline(pipeline, input).map(|value| {
+                    self.scope.push((name.clone(), value));
+                    Value::Nothing
+                }),
+            };
+            if result.is_err() {
+                break;
+            }
+        }
         self.scope.truncate(mark);
         result
     }
@@ -524,7 +552,7 @@ impl Eval<'_> {
             }
             Kind::Var { name, path } => self.var(name, path),
             Kind::Column(path) => self.column(path),
-            Kind::Sub { pipeline, path } => self.sub(pipeline, path),
+            Kind::Sub { body, path } => self.sub(body, path),
             Kind::List(items) => self.list(items),
             Kind::Record(fields) => self.record(fields),
             Kind::Not(inner) => self.not(inner),
@@ -580,8 +608,8 @@ impl Eval<'_> {
         follow(&mut self.steps, row, path)
     }
 
-    fn sub(&mut self, pipeline: &Pipeline, path: &[Member]) -> Result<Value, Error> {
-        let value = self.pipeline(pipeline, Value::Nothing)?;
+    fn sub(&mut self, body: &Body, path: &[Member]) -> Result<Value, Error> {
+        let value = self.body(body, Value::Nothing)?;
         if path.is_empty() {
             return Ok(value);
         }

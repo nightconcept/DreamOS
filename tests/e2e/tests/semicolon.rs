@@ -1,5 +1,5 @@
 //! F3-06: `;` separates commands. A line is one or more pipelines, run in
-//! order. The whole line is still one journal entry and one commit, and an
+//! order, and `( )` and blocks hold statements split by `;` too. The whole line is still one journal entry and one commit, and an
 //! error in one pipeline stops the line and undoes the line's changes.
 
 use std::time::Duration;
@@ -97,23 +97,152 @@ fn an_error_stops_the_line_and_the_whole_line_changes_nothing() -> Result<(), Er
 }
 
 #[test]
-fn a_semicolon_in_quotes_blocks_and_records_is_text() -> Result<(), Error> {
+fn a_semicolon_in_quotes_lists_and_records_is_text() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
     run(&mut term, "echo \"a;b\"", "a;b")?;
     run(&mut term, "echo 'a; b'", "a; b")?;
     run(&mut term, "echo \"a;b\"; echo 'c;d'", "a;b\nc;d")?;
-    run(&mut term, "(echo a;b)", "a;b")?;
-    run(&mut term, "[1] | each { echo a;b } | get 0", "a;b")?;
     run(&mut term, "{k: a;b} | get k", "a;b")?;
+    run(&mut term, "{\"k\": a;b, j: c} | get j", "c")?;
     run(&mut term, "[a;b, c] | to json --raw", "[\"a;b\",\"c\"]")?;
+    run(&mut term, "[1] | each { \"a;b\" } | get 0", "a;b")?;
     // After the bracket closes, `;` separates again.
+    run(&mut term, "{k: a;b} | get k; echo z", "a;b\nz")?;
     run(&mut term, "(echo a); echo b", "a\nb")?;
+    Ok(())
+}
+
+#[test]
+fn a_semicolon_separates_statements_in_parens_and_blocks() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    // `( )` runs each statement; its value is the last one's.
+    run(&mut term, "(mkdir g; touch g/x)", "")?;
+    run(&mut term, NAMES, "[\"g\"]")?;
+    run(&mut term, "(ls g).name | to json --raw", "[\"g/x\"]")?;
+    run(&mut term, "(echo a; echo b)", "b")?;
+    run(&mut term, "(echo a; echo b) + c", "bc")?;
+    // A block's value is its last statement's; the values before are dropped.
     run(
         &mut term,
-        "[1] | each { echo a;b } | get 0; echo z",
-        "a;b\nz",
+        "[1] | each { echo a; echo b } | to json --raw",
+        "[\"b\"]",
     )?;
+    run(
+        &mut term,
+        "[1 2 3] | each { |x| let y = $x * 2; $y } | to json --raw",
+        "[2,4,6]",
+    )?;
+    // With no parameter, `$in` is the block's input in every statement.
+    run(
+        &mut term,
+        "[1 2] | each { let d = $in * 10; $d + $in } | to json --raw",
+        "[11,22]",
+    )?;
+    run(
+        &mut term,
+        "[3] | each { echo x; $in + 1 } | to json --raw",
+        "[4]",
+    )?;
+    // `update` and `find` blocks take statements too.
+    run(
+        &mut term,
+        "{n: 1} | update n { |r| let m = $r.n; $m + 1 } | get n",
+        "2",
+    )?;
+    run(
+        &mut term,
+        "(find { |e| let t = \"dir\"; $e.type == $t }).name | to json --raw",
+        "[\"g\"]",
+    )?;
+    // A trailing `;` and `;;` in a block are empty statements.
+    run(
+        &mut term,
+        "[1 2] | each { |x| $x + 1; } | to json --raw",
+        "[2,3]",
+    )?;
+    run(
+        &mut term,
+        "[1] | each { ;; echo a;; echo b; } | to json --raw",
+        "[\"b\"]",
+    )?;
+    // A block that ends in `let` gives nothing, as in Nushell.
+    run(
+        &mut term,
+        "[1] | each { |x| let y = $x } | to json --raw",
+        "[]",
+    )?;
+    // Nested: the inner statements run inside the outer.
+    run(&mut term, "(echo (echo a; echo b); echo c)", "c")?;
+    run(
+        &mut term,
+        "[1] | each { |x| [10] | each { |y| let s = $x + $y; $s } } | to json --raw",
+        "[[11]]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_let_in_a_block_binds_for_the_rest_of_that_block_only() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "(let q = 1; $q + 1)", "2")?;
+    let got = out(&mut term, "$q")?;
+    assert!(got.contains("the variable `$q` is not defined"), "{got}");
+    let got = out(&mut term, "[1] | each { |x| let y = 5; $y }; $y")?;
+    assert!(got.contains("the variable `$y` is not defined"), "{got}");
+    // An inner `let` shadows an outer one in the block, and the outer one
+    // keeps its value after it.
+    run(
+        &mut term,
+        "let y = 1; [5] | each { |x| let y = $x; $y } | to json --raw; $y",
+        "[5]\n1",
+    )?;
+    run(&mut term, "$y", "1")?;
+    // Each row starts afresh: the `let` of the row before is gone.
+    run(
+        &mut term,
+        "[1 2] | each { |x| let z = $x; $z } | to json --raw",
+        "[1,2]",
+    )?;
+    // A block parameter can be shadowed too.
+    run(
+        &mut term,
+        "[1] | each { |x| let x = 9; $x } | to json --raw",
+        "[9]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_second_clear_clears_what_came_before_it() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    run(&mut term, "echo ready", "ready")?;
+    term.send("echo a; clear; echo b; clear; echo c\r")?;
+    term.expect("\x1b[H\x1b[2J\x1b[3J", WAIT)?;
+    term.expect("❯", WAIT)?;
+    // Only what the last `clear` left shows, then the prompt.
+    let raw = term.matched();
+    let (_, after) = raw
+        .rsplit_once("\x1b[H\x1b[2J\x1b[3J")
+        .unwrap_or_else(|| panic!("no clear in {raw:?}"));
+    let first = plain(after).replace("\r\n", "\n");
+    assert_eq!(first.lines().next(), Some("c"), "{raw:?}");
+    Ok(())
+}
+
+#[test]
+fn an_app_installed_on_the_same_line_says_to_run_it_on_the_next() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let got = out(
+        &mut term,
+        "mkdir /apps/hi; \"x\" | save /apps/hi/main.ts; \"x\" | hi",
+    )?;
+    assert!(got.contains("unknown command `hi`"), "{got}");
+    assert!(got.contains("known only from the next line on"), "{got}");
     Ok(())
 }
 

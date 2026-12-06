@@ -39,7 +39,8 @@ The MVP grammar:
 - **Variables:** `let x = <pipeline>` binds a name. `$x` reads it.
 - **Column paths:** `$x.name.0` reads a field, then a list index.
 - **Subexpressions:** `( … )` runs a pipeline and gives its value, for
-  example `let n = (ls | length)`.
+  example `let n = (ls | length)`. It may hold several statements split by
+  `;`, as in Nushell; its value is the last one's: `(mkdir g; touch g/x)`.
 - **Row conditions:** `where` takes a condition with comparison (`==`, `!=`,
   `<`, `<=`, `>`, `>=`), boolean (`and`, `or`, `not`) and arithmetic (`+`,
   `-`, `*`, `/`) operators. A bare identifier is a column of the current row
@@ -50,7 +51,9 @@ The MVP grammar:
   So a column and a variable can never have the same spelling, and no rule
   picks one over the other.
 - **Blocks:** `each { |it| … }` runs the block once for each row, with the row
-  bound to `$it`. The parameter is optional: `each { $in * 2 }`.
+  bound to `$it`. The parameter is optional: `each { $in * 2 }`. A block
+  holds statements split by `;`, as in Nushell: see "Statements in `( )`
+  and blocks" below.
 - **`$in`:** the input, as in Nushell. In a block, it is the block's input
   (the row for `each`); in any step after `|`, a value or a call, it is
   that step's input (`1 | $in + 1` and `1 | echo $in` give 2 and 1); in `where`, it is the row, like `$it`. At the start
@@ -85,16 +88,52 @@ The MVP grammar:
   and their output is not shown. Only the error shows, and the prompt turns
   red. `mkdir d; cp missing x; touch y` leaves no `d` and no `y`. A syntax
   error anywhere in the line is found before the first pipeline runs.
-- **Where `;` is text.** In quotes (`"a;b"`), and inside `( )`, `[ ]` and
-  `{ }`, `;` is part of the word, as it was before this separator existed:
-  `(echo a;b)` and `[1] | each { echo a;b }` give `a;b`. A block holds one
-  pipeline, so `{ a; b }` is not two statements as in Nushell; to run
-  several pipelines, put the `;` outside the block (`[1] | each { echo a }; echo b`).
+- **Where `;` is text.** In quotes (`"a;b"`), in a list (`[a;b]`) and in a
+  record (`{k: a;b}`), `;` is part of the word, as it was before this
+  separator existed. A `{` is a record when the same rule as for `insert`
+  and `update` says so (`{}`, or a key and `:`); any other `{` is a block.
+  Inside `( )` and blocks, `;` separates statements (next section).
+- **`clear` mid-line.** `clear` empties the screen and drops the output of
+  the pipelines before it, each time it runs: `echo a; clear; echo b; clear;
+  echo c` shows only `c`.
 - **One line, one journal entry, one commit.** The whole line is one input in
   the journal and its filesystem changes make one commit (decision 0001), so a
   crash cannot save half of it.
 - **Limits are for the whole line.** The work limit (1,000,000 steps) and the
   output limit (1 MiB) count all the pipelines together, not each one.
+- **An app installed on the line runs from the next line.** The whole line
+  is parsed before it runs, against the apps that exist then. So
+  `mkdir /apps/hi; … | save /apps/hi/main.ts; hi` fails with `unknown
+  command`, and its help says to run `hi` on the next line.
+
+### Statements in `( )` and blocks
+
+Inside `( )` and a block `{ … }` (of `each`, `insert`, `update`, `find`,
+with or without a parameter), `;` separates statements, as in Nushell:
+
+- **The value is the last statement's.** The values of the statements
+  before it are dropped, not shown, as in Nushell (`do { ls; "What?!" }`
+  gives only `"What?!"`). `[1] | each { echo a; echo b }` gives `[b]`, and
+  `(echo a; echo b)` gives `b`. A body that ends in a `let` gives nothing.
+  At the top of a line it is different: each pipeline's output is shown
+  (see above).
+- **Each statement runs in order**, with the effects of the ones before:
+  `(mkdir g; touch g/x)` makes the folder `g` and the file `g/x`.
+- **`let` binds for the rest of that body only.** `each { |x| let y = $x
+  * 2; $y }` gives each `$y`. After the `)` or `}` the name is gone (or has
+  its outer value again), and each run of a block starts afresh, as in
+  Nushell. A `let` in a block may shadow a variable or the parameter.
+- **Input.** The first statement takes the block's input; the later ones
+  start with nothing. `$in` is the block's input in every statement:
+  `each { let d = $in * 10; $d + $in }`.
+- **Empty statements.** A trailing `;` and `;;` in a body do nothing:
+  `each { |x| $x + 1; }` is `each { |x| $x + 1 }`. A body with nothing at
+  all (`()`) is still an error.
+- `where` takes a row condition, not a block; a `( )` inside the condition
+  may hold statements.
+- The depth, work and output limits count the statements of every body,
+  and the line stays one unit: an error in a block stops the whole line and
+  undoes it.
 
 The parser has explicit limits on nesting depth and on input size. A line that
 goes past a limit fails with a clear error. A crafted line never crashes the
@@ -452,7 +491,7 @@ that.
 |---|---|
 | `help [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
 | `history` | A table with one `command` column: the session's history (see [History](#history)), this line last |
-| `clear` | Nothing. It clears the screen and the scrollback |
+| `clear` | Nothing. It clears the screen and the scrollback, and drops the output of the pipelines before it on the same line |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
 | `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
 | `which <command>...` | A table: `command`, `path` and `type` (`builtin`, `keyword` or `app`), as in Nushell; `path` is the app's `main.ts`, empty for a builtin or a keyword. A subcommand may be two words: `which ls date now` names `ls` and `date now`. The word operators `and`, `or` and `not` are no commands: `which` does not find them |

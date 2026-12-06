@@ -36,8 +36,9 @@ pub enum Tok {
     Comma,
     Colon,
     Pipe,
-    /// `;` outside any bracket: it ends a pipeline. Inside `( )`, `[ ]` or
-    /// `{ }` the lexer leaves it as part of a word, as it always was.
+    /// `;` at the top of the line or inside `( )` or a block `{ }`: it ends
+    /// a statement. Inside `[ ]` or a record `{k: v}` the lexer leaves it as
+    /// part of a word, as it always was.
     Semi,
 }
 
@@ -49,10 +50,10 @@ pub struct Token {
 }
 
 /// Characters that end a bare word.
-/// `top` is true outside every bracket, where `;` ends a word too.
-fn is_delimiter(c: char, top: bool) -> bool {
+/// `semi` is true where `;` separates statements, where it ends a word too.
+fn is_delimiter(c: char, semi: bool) -> bool {
     c.is_whitespace()
-        || (top && c == ';')
+        || (semi && c == ';')
         || matches!(
             c,
             '|' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ':' | '"' | '\''
@@ -64,13 +65,57 @@ fn is_name_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
+/// What an open bracket holds, which decides what `;` means inside it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// `( … )` or a block `{ … }`: statements, split by `;`.
+    Statements,
+    /// `[ … ]` or a record `{k: v}`: `;` is part of a word.
+    Values,
+}
+
+/// Does the `{` just before `chars[i]` open a record? The parser's rule
+/// ([`crate::parser`], `block_next`): `{}` and `{key: …}`, a word or a
+/// string and then `:`, are records; anything else is a block.
+fn opens_record(chars: &[char], mut i: usize) -> bool {
+    let skip = |i: &mut usize| {
+        while chars.get(*i).is_some_and(|c| c.is_whitespace()) {
+            *i += 1;
+        }
+    };
+    skip(&mut i);
+    match chars.get(i) {
+        None | Some('}') => return true,
+        Some(&q @ ('"' | '\'')) => {
+            i += 1;
+            while let Some(&c) = chars.get(i) {
+                i += 1;
+                if c == q {
+                    break;
+                }
+                if c == '\\' && q == '"' {
+                    i += 1;
+                }
+            }
+        }
+        Some(&c) if c != '$' && !is_delimiter(c, false) => {
+            while chars.get(i).is_some_and(|&c| !is_delimiter(c, false)) {
+                i += 1;
+            }
+        }
+        Some(_) => return false,
+    }
+    skip(&mut i);
+    chars.get(i) == Some(&':')
+}
+
 pub fn lex(line: &str) -> Result<Vec<Token>, Error> {
     lex_at(line, 0, true)
 }
 
 /// The tokens of `text`, which starts at byte `offset` of its line: every
 /// span, an error's too, is a place in that line. `top` is false for text
-/// that was inside a bracket, where `;` is no separator.
+/// that was inside a list or a record, where `;` is no separator.
 pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error> {
     let line = text;
     let indices: Vec<(usize, char)> = line.char_indices().collect();
@@ -86,11 +131,12 @@ pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error>
         });
     };
     let mut i = 0;
-    // How many brackets are open. `;` is a separator only at 0.
-    let mut open: usize = usize::from(!top);
+    // The brackets that are open, innermost last. `;` is a separator at the
+    // top and in statements.
+    let mut open: Vec<Open> = if top { Vec::new() } else { vec![Open::Values] };
     while i < chars.len() {
         let c = chars[i];
-        let top = open == 0;
+        let top = open.last() != Some(&Open::Values);
         if c.is_whitespace() {
             i += 1;
             continue;
@@ -109,8 +155,13 @@ pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error>
         };
         if let Some(tok) = single {
             match tok {
-                Tok::LParen | Tok::LBracket | Tok::LBrace => open += 1,
-                Tok::RBrace | Tok::RBracket => open = open.saturating_sub(1),
+                Tok::LParen => open.push(Open::Statements),
+                Tok::LBracket => open.push(Open::Values),
+                Tok::LBrace if opens_record(&chars, i + 1) => open.push(Open::Values),
+                Tok::LBrace => open.push(Open::Statements),
+                Tok::RBrace | Tok::RBracket => {
+                    open.pop();
+                }
                 _ => {}
             }
             push(tok, i, i + 1);
@@ -121,8 +172,8 @@ pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error>
         match c {
             ')' => {
                 push(Tok::RParen, i, i + 1);
-                open = open.saturating_sub(1);
-                let top = open == 0;
+                open.pop();
+                let top = open.last() != Some(&Open::Values);
                 i += 1;
                 if chars.get(i) == Some(&'.') {
                     let from = i;
@@ -180,13 +231,13 @@ pub fn lex_at(text: &str, offset: usize, top: bool) -> Result<Vec<Token>, Error>
 
 /// A column path that starts at `chars[*i] == '.'`: `.name.0`. An error
 /// comes with the character index of the bad `.`.
-fn lex_path(chars: &[char], i: &mut usize, top: bool) -> Result<Vec<Member>, (Error, usize)> {
+fn lex_path(chars: &[char], i: &mut usize, semi: bool) -> Result<Vec<Member>, (Error, usize)> {
     let mut path = Vec::new();
     while chars.get(*i) == Some(&'.') {
         let dot = *i;
         *i += 1;
         let start = *i;
-        while *i < chars.len() && !is_delimiter(chars[*i], top) && chars[*i] != '.' {
+        while *i < chars.len() && !is_delimiter(chars[*i], semi) && chars[*i] != '.' {
             *i += 1;
         }
         let member: String = chars[start..*i].iter().collect();

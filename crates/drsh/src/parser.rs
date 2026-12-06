@@ -21,19 +21,20 @@ use crate::value::Value;
 /// The deepest nesting a line may have.
 pub const MAX_DEPTH: usize = 128;
 
-/// A whole line.
+/// A whole line, the body of a block, or the inside of `( )`: statements
+/// split by `;`, run in order. Empty ones, from `;;` or a trailing `;`, are
+/// dropped, so an empty line has none.
+pub type Body = Vec<Stmt>;
+
+/// One statement.
 #[derive(Debug)]
-pub enum Line {
-    Empty,
+pub enum Stmt {
     /// `let name = <pipeline>`
     Let {
         name: String,
         pipeline: Pipeline,
     },
     Run(Pipeline),
-    /// Two or more of the above, split by `;`, run in order (empty ones, from
-    /// `;;` or a trailing `;`, are dropped).
-    Seq(Vec<Line>),
 }
 
 /// `a | b | c`
@@ -88,12 +89,13 @@ pub enum AppArg {
     Value(Expr),
 }
 
-/// `{ |it| <pipeline> }`, or `{ <pipeline> }` with no parameter. In both,
-/// `$in` is the block's input, as in Nushell.
+/// `{ |it| <statements> }`, or `{ <statements> }` with no parameter. In
+/// both, `$in` is the block's input, as in Nushell. The block's value is its
+/// last statement's.
 #[derive(Debug)]
 pub struct Block {
     pub param: Option<String>,
-    pub body: Pipeline,
+    pub body: Body,
     /// `$in` appears in the block (perhaps in an inner block): the input
     /// must be kept for it.
     pub uses_in: bool,
@@ -119,7 +121,7 @@ pub enum Kind {
     /// A bare identifier in a row condition: a column of the current row.
     Column(Vec<Member>),
     Sub {
-        pipeline: Box<Pipeline>,
+        body: Body,
         path: Vec<Member>,
     },
     List(Vec<Expr>),
@@ -180,7 +182,7 @@ enum Mode {
 
 /// Parse the tokens of a line that is `len` bytes long. `apps` are the
 /// names of the apps that a call may name, besides the builtins.
-pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Line, Error> {
+pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Body, Error> {
     let mut p = Parser {
         toks,
         pos: 0,
@@ -189,32 +191,43 @@ pub fn parse(toks: Vec<Token>, len: usize, apps: &[String]) -> Result<Line, Erro
         apps,
     };
     if p.toks.is_empty() {
-        return Ok(Line::Empty);
+        return Ok(Vec::new());
     }
-    let mut lines = Vec::new();
-    loop {
-        while matches!(p.peek(), Some(Tok::Semi)) {
-            p.pos += 1;
-        }
-        if p.peek().is_none() {
-            break;
-        }
-        lines.push(p.statement()?);
-        match p.peek() {
-            None | Some(Tok::Semi) => {}
-            Some(tok) => return Err(p.unexpected(&format!("unexpected {}", describe(tok)))),
-        }
+    let (body, _) = p.statements()?;
+    match p.peek() {
+        None => Ok(body),
+        Some(tok) => Err(p.unexpected(&format!("unexpected {}", describe(tok)))),
     }
-    Ok(match lines.len() {
-        0 => Line::Empty,
-        1 => lines.remove(0),
-        _ => Line::Seq(lines),
-    })
 }
 
 impl Parser<'_> {
-    /// One `let` or one pipeline, up to a `;` or the end of the line.
-    fn statement(&mut self) -> Result<Line, Error> {
+    /// Statements split by `;`, up to the end of the line, `)` or `}`, and
+    /// the height of the highest. With nothing at all before the end, the
+    /// pipeline's own error says that a command or a value is missing.
+    fn statements(&mut self) -> Result<(Body, usize), Error> {
+        let mut body = Vec::new();
+        let mut height = 0;
+        if !matches!(self.peek(), Some(Tok::Semi)) {
+            let (stmt, h) = self.statement()?;
+            body.push(stmt);
+            height = h;
+        }
+        loop {
+            while matches!(self.peek(), Some(Tok::Semi)) {
+                self.pos += 1;
+            }
+            if self.at_pipeline_end() {
+                return Ok((body, height));
+            }
+            let (stmt, h) = self.statement()?;
+            body.push(stmt);
+            height = height.max(h);
+        }
+    }
+
+    /// One `let` or one pipeline, up to a `;`, `)`, `}` or the end of the
+    /// line, and its height.
+    fn statement(&mut self) -> Result<(Stmt, usize), Error> {
         let p = self;
         Ok(if matches!(p.peek(), Some(Tok::Word(w)) if w == "let") {
             p.pos += 1;
@@ -242,12 +255,11 @@ impl Parser<'_> {
                     .at(at));
                 }
             }
-            Line::Let {
-                name,
-                pipeline: p.pipeline()?.0,
-            }
+            let (pipeline, h) = p.pipeline()?;
+            (Stmt::Let { name, pipeline }, h)
         } else {
-            Line::Run(p.pipeline()?.0)
+            let (pipeline, h) = p.pipeline()?;
+            (Stmt::Run(pipeline), h)
         })
     }
 }
@@ -505,11 +517,24 @@ impl Parser<'_> {
             .help("a number is like `1`, `-2`, `1.5`, `.5` or `1e3`; a unit literal like `1kb` or `5sec`")
             .at(at)),
             other => {
+                let folder = format!("apps/{other}");
+                let installs = self.toks.iter().any(
+                    |t| matches!(&t.tok, Tok::Word(w) | Tok::Str(w) if w.contains(&folder)),
+                );
+                let help = if installs {
+                    format!(
+                        "the line is read before it runs, so an app it installs is known only \
+                         from the next line on; run `{}` there",
+                        shown(other)
+                    )
+                } else {
+                    "run `help` to see the commands".to_owned()
+                };
                 let error = Error::new(
                     name::UNKNOWN_COMMAND,
                     format!("unknown command `{}`", shown(other)),
                 )
-                .help("run `help` to see the commands")
+                .help(help)
                 .at(at);
                 Err(match closest(other) {
                     Some(near) => error.label(format!("did you mean `{near}`?")),
@@ -820,7 +845,7 @@ impl Parser<'_> {
             None
         };
         let start = self.pos;
-        let (body, height) = self.pipeline()?;
+        let (body, height) = self.statements()?;
         let uses_in = self.toks[start..self.pos]
             .iter()
             .any(|t| matches!(&t.tok, Tok::Var { name, .. } if name == "in"));
@@ -933,8 +958,7 @@ impl Parser<'_> {
     /// `( … )`, after the `(` at `open`.
     fn sub(&mut self, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
-        let (pipeline, height) = self.pipeline()?;
-        let pipeline = Box::new(pipeline);
+        let (body, height) = self.statements()?;
         if self.next() != Some(Tok::RParen) {
             return Err(Error::new(name::UNCLOSED, "a `(` has no closing `)`")
                 .label("this `(` is not closed")
@@ -949,7 +973,7 @@ impl Parser<'_> {
             _ => Vec::new(),
         };
         self.leave(1);
-        let kind = Kind::Sub { pipeline, path };
+        let kind = Kind::Sub { body, path };
         Ok((
             Expr {
                 kind,
