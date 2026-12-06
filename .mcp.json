@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "dream": {
+      "type": "stdio",
+      "command": "mise",
+      "args": ["exec", "--", "cargo", "run", "--quiet", "--locked", "-p", "dream", "--", "mcp"]
+    }
+  }
+}

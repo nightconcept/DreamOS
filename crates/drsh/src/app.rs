@@ -278,8 +278,8 @@ pub fn is_operator(name: &str) -> bool {
     matches!(name, "and" | "or" | "not")
 }
 
-/// The topics of `help` that are not commands: `help paths`.
-pub const TOPICS: [&str; 1] = ["paths"];
+/// The topics of `help` that are not commands: `help paths`, `help agents`.
+pub const TOPICS: [&str; 2] = ["paths", "agents"];
 
 /// Is `name` one of the [`TOPICS`] of `help`?
 pub fn is_topic(name: &str) -> bool {

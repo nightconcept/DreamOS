@@ -2,6 +2,7 @@
 
 mod banner;
 mod boot;
+mod client;
 #[allow(
     clippy::disallowed_methods,
     reason = "the Host clock: the one place dream reads the time"
@@ -17,6 +18,7 @@ mod guard;
 )]
 mod home;
 mod listen;
+mod mcp;
 mod rpc;
 mod session;
 mod store;
@@ -58,6 +60,17 @@ struct Cli {
 enum Command {
     /// Start the Dream server (on localhost unless --host is given; the default command)
     Up(UpArgs),
+    #[command(about = "Run one line on the running Dream, over its port, and print the output")]
+    Run {
+        #[arg(help = "The drsh line, for example \"ls | get name\"")]
+        line: String,
+        #[arg(long, help = "Print the value as JSON instead of the rendered text")]
+        json: bool,
+    },
+    #[command(
+        about = "Bridge MCP over stdio to the running Dream's /mcp, for clients that speak only stdio"
+    )]
+    Mcp,
 }
 
 #[derive(Args)]
@@ -86,12 +99,17 @@ struct UpArgs {
 fn main() -> ExitCode {
     let started = clock::monotonic();
     let cli = Cli::parse();
-    let args = match cli.command {
-        Some(Command::Up(args)) => args,
-        None => cli.up,
+    let done = match cli.command {
+        Some(Command::Up(args)) => up(&args, started).map(|()| true),
+        None => up(&cli.up, started).map(|()| true),
+        Some(Command::Run { line, json }) => {
+            home::resolve().and_then(|home| client::run(&home, &line, json))
+        }
+        Some(Command::Mcp) => home::resolve().and_then(|home| client::bridge(&home).map(|()| true)),
     };
-    match up(&args, started) {
-        Ok(()) => ExitCode::SUCCESS,
+    match done {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
         Err(message) => {
             eprintln!("dream: {message}");
             ExitCode::FAILURE

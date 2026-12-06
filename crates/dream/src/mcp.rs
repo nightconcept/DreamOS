@@ -1,0 +1,285 @@
+// https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Map, Value as Json, json};
+
+use crate::rpc::{self, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Rpc};
+
+/// The path of the MCP endpoint.
+pub const PATH: &str = "/mcp";
+
+/// The MCP protocol versions `/mcp` speaks, newest first.
+pub const VERSIONS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+const VERSION_HEADER: &str = "mcp-protocol-version";
+
+const INSTRUCTIONS: &str = "Dream is a virtual computer with its own filesystem (/home, /apps, /sys, /config, /tmp) and shell, drsh. Act on it only through these tools, never through the host's files. dream_run runs one drsh line in the agents' session; its folder and variables carry over between calls. Run `help` for the commands.";
+
+struct Tool {
+    name: &'static str,
+    method: &'static str,
+    description: &'static str,
+    params: &'static [(&'static str, &'static str, bool)],
+}
+
+const TOOLS: [Tool; 5] = [
+    Tool {
+        name: "dream_run",
+        method: "shell.run",
+        description: "Run one drsh line in Dream's agents' session, as if typed, and give its rendered text and its value as JSON.",
+        params: &[(
+            "line",
+            "The drsh line, for example `ls | where size > 1kb`",
+            true,
+        )],
+    },
+    Tool {
+        name: "dream_read",
+        method: "fs.read",
+        description: "Read a text file from Dream's own filesystem (not the host's).",
+        params: &[(
+            "path",
+            "The file, absolute or from the session's folder",
+            true,
+        )],
+    },
+    Tool {
+        name: "dream_write",
+        method: "fs.write",
+        description: "Write a text file in Dream's own filesystem, and replace it if it exists.",
+        params: &[
+            (
+                "path",
+                "The file, absolute or from the session's folder; its folder must exist",
+                true,
+            ),
+            ("text", "The whole text of the file", true),
+        ],
+    },
+    Tool {
+        name: "dream_list",
+        method: "fs.list",
+        description: "List the entries of a folder in Dream's own filesystem.",
+        params: &[("path", "The folder (default: the session's folder)", false)],
+    },
+    Tool {
+        name: "dream_info",
+        method: "sys.info",
+        description: "Give facts about the Dream computer, as `sys` does: version, uptime, sessions and more.",
+        params: &[],
+    },
+];
+
+impl Tool {
+    fn listed(&self) -> Json {
+        let properties: Map<String, Json> = self
+            .params
+            .iter()
+            .map(|(name, description, _)| {
+                (
+                    (*name).to_owned(),
+                    json!({ "type": "string", "description": description }),
+                )
+            })
+            .collect();
+        let required: Vec<&str> = self
+            .params
+            .iter()
+            .filter(|(_, _, needed)| *needed)
+            .map(|(name, _, _)| *name)
+            .collect();
+        json!({
+            "name": self.name,
+            "description": self.description,
+            "inputSchema": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+                "additionalProperties": false,
+            },
+        })
+    }
+}
+
+/// `POST /mcp`: one JSON-RPC message. A request gets its response as
+/// `application/json`; a notification or a response gets 202.
+pub async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> Response {
+    let version = request
+        .headers()
+        .get(VERSION_HEADER)
+        .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
+    let accepts = accepts_json(request.headers());
+    let bytes = match rpc.admit(request).await {
+        Ok(bytes) => bytes,
+        Err(refused) => return refused,
+    };
+    if let Some(version) = version
+        && !VERSIONS.contains(&version.as_str())
+    {
+        return rpc::refuse(
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+            &format!(
+                "this MCP server speaks the protocol versions {}, not `{}`",
+                VERSIONS.join(", "),
+                rpc::shown(&version)
+            ),
+        );
+    }
+    if !accepts {
+        return rpc::refuse(
+            StatusCode::NOT_ACCEPTABLE,
+            INVALID_REQUEST,
+            "the reply is application/json: send `Accept: application/json, text/event-stream`",
+        );
+    }
+    let message = match serde_json::from_slice::<Json>(&bytes) {
+        Ok(Json::Object(message)) => message,
+        Ok(_) => {
+            return rpc::refuse(
+                StatusCode::BAD_REQUEST,
+                INVALID_REQUEST,
+                "send one JSON-RPC message, an object, in each request (no batches)",
+            );
+        }
+        Err(e) => {
+            return rpc::refuse(
+                StatusCode::BAD_REQUEST,
+                PARSE_ERROR,
+                &format!("not JSON: {e}"),
+            );
+        }
+    };
+    if message.get("jsonrpc") != Some(&json!("2.0")) {
+        return rpc::refuse(
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+            "`jsonrpc` must be \"2.0\"",
+        );
+    }
+    let id = message.get("id");
+    let method = message.get("method");
+    match (id, method) {
+        (None, Some(Json::String(_))) => StatusCode::ACCEPTED.into_response(),
+        (Some(_), None) if message.contains_key("result") || message.contains_key("error") => {
+            StatusCode::ACCEPTED.into_response()
+        }
+        (Some(id @ (Json::String(_) | Json::Number(_))), Some(Json::String(method))) => {
+            let reply = match answer(&rpc, method, message.get("params")).await {
+                Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                Err((code, text)) => rpc::error(id, code, &text),
+            };
+            rpc::reply(&reply)
+        }
+        _ => rpc::refuse(
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+            "a request needs a string `method` and an `id` that is a string or a number",
+        ),
+    }
+}
+
+/// GET and DELETE on `/mcp`: 405. There is no server stream and no
+/// session to end.
+pub async fn not_allowed() -> Response {
+    let mut response = rpc::refuse(
+        StatusCode::METHOD_NOT_ALLOWED,
+        INVALID_REQUEST,
+        "/mcp takes POST only: it opens no stream and keeps no session",
+    );
+    response
+        .headers_mut()
+        .insert(header::ALLOW, header::HeaderValue::from_static("POST"));
+    response
+}
+
+async fn answer(rpc: &Rpc, method: &str, params: Option<&Json>) -> Result<Json, (i64, String)> {
+    let params = params.cloned().unwrap_or(Json::Null);
+    match method {
+        "initialize" => {
+            let asked = params["protocolVersion"].as_str().unwrap_or_default();
+            let version = VERSIONS
+                .into_iter()
+                .find(|v| *v == asked)
+                .unwrap_or(VERSIONS[0]);
+            Ok(json!({
+                "protocolVersion": version,
+                "capabilities": { "tools": { "listChanged": false } },
+                "serverInfo": {
+                    "name": "dream",
+                    "title": "Dream",
+                    "version": env!("DREAM_BUILD_VERSION"),
+                },
+                "instructions": INSTRUCTIONS,
+            }))
+        }
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({ "tools": TOOLS.iter().map(Tool::listed).collect::<Vec<_>>() })),
+        "tools/call" => call(rpc, &params).await,
+        _ => Err((
+            METHOD_NOT_FOUND,
+            format!(
+                "no method `{}`; this MCP server answers initialize, ping, tools/list and tools/call",
+                rpc::shown(method)
+            ),
+        )),
+    }
+}
+
+async fn call(rpc: &Rpc, params: &Json) -> Result<Json, (i64, String)> {
+    let name = params["name"].as_str().unwrap_or_default();
+    let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
+        let names: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
+        return Err((
+            INVALID_PARAMS,
+            format!(
+                "no tool `{}`; the tools are {}",
+                rpc::shown(name),
+                names.join(", ")
+            ),
+        ));
+    };
+    let request = match rpc::request(tool.method, tool.name, params.get("arguments")) {
+        Ok(request) => request,
+        Err((_, message)) => return Ok(failed(&message)),
+    };
+    Ok(match rpc.run(request).await {
+        Ok(result) => json!({
+            "content": [{ "type": "text", "text": result["text"] }],
+            "structuredContent": result,
+            "isError": false,
+        }),
+        Err(e) => {
+            let error = &e["error"];
+            let text = error["data"]["text"]
+                .as_str()
+                .or_else(|| error["message"].as_str())
+                .unwrap_or_default();
+            failed(text)
+        }
+    })
+}
+
+fn failed(text: &str) -> Json {
+    json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+}
+
+fn accepts_json(headers: &HeaderMap) -> bool {
+    let all: Vec<&str> = headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|kind| kind.split(';').next().unwrap_or_default().trim())
+        .collect();
+    all.is_empty()
+        || all.iter().any(|kind| {
+            ["application/json", "application/*", "*/*"]
+                .iter()
+                .any(|ok| kind.eq_ignore_ascii_case(ok))
+        })
+}

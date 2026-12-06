@@ -17,10 +17,15 @@ model after the MVP.
 - `--host` with a non-loopback address is outside this model. The docs say
   that it exposes an unauthenticated terminal.
 
-## The agent port (F4-01)
+## The agent port (F4-01, F4-02)
 
-`POST /rpc` lets an agent run lines and change files, so it has more
-guards than the page:
+`POST /rpc` and `POST /mcp` let an agent run lines and change files, so
+they have more guards than the page. `/mcp` runs the same guards as
+`/rpc`, from the same code (`Rpc::admit` in `rpc.rs`), and its tools run
+`/rpc`'s operations. `dream run` and `dream mcp` read the token from
+`DREAM_HOME/token` for each call; `.mcp.json` holds no token. They send it
+only to the URL in `run.json` after its pid and port check, with no proxy
+and no redirects.
 
 - **The token.** Every call needs `Authorization: Bearer <token>` from
   `DREAM_HOME/token`, compared in constant time. No reply or log holds

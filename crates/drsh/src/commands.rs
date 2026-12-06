@@ -880,6 +880,7 @@ impl Eval<'_> {
             None if crate::app::is_keyword(&wanted) => Some(crate::app::keyword_help(&wanted)),
             // A topic, not a command.
             None if wanted == "paths" => Some(builtins::PATHS.to_owned()),
+            None if wanted == "agents" => Some(builtins::AGENTS.to_owned()),
             None => None,
         };
         if let Some(mut text) = text {

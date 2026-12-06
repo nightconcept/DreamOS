@@ -178,6 +178,7 @@ limits. Start from the feature that your item or finding touches.
 | [system.md](features/system.md) | System builtins (`help`, `ps`, `kill`, `which`, `sys` ...) |
 | [apps.md](features/apps.md) | TypeScript apps in `/apps` |
 | [rpc.md](features/rpc.md) | `POST /rpc`: agents' calls, the token, `run.json` |
+| [mcp.md](features/mcp.md) | `POST /mcp`, `dream mcp` (stdio bridge), `dream run`, `.mcp.json`, `help agents` |
 | [persistence.md](features/persistence.md) | What survives a restart or a crash |
 | [sessions-and-history.md](features/sessions-and-history.md) | Sessions, reconnects, shared history, concurrency |
 | [look.md](features/look.md) | Greeting, prompt, colors, tables, the page |
