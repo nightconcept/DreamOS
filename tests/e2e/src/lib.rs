@@ -548,6 +548,41 @@ impl Dream {
         response.json()
     }
 
+    /// Call `method` with `params` on `/rpc`, and give the call's
+    /// `result`. A JSON-RPC error is `Err`, with its message.
+    pub fn rpc_result(
+        &self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, Error> {
+        let response = self.rpc(method, params)?;
+        match response.get("error") {
+            Some(error) => Err(Error::new(format!("{method}: {error}"))),
+            None => Ok(response["result"].clone()),
+        }
+    }
+
+    /// Install the app `name` in Dream's own `/apps` through `/rpc`, as an
+    /// agent does: make the folder `/apps/<name>` if it is missing, then
+    /// write `source` as its `main.ts`. Writing it again changes the app.
+    pub fn install_app(&self, name: &str, source: &str) -> Result<(), Error> {
+        let folder = format!("/apps/{name}");
+        if self
+            .rpc_result("fs.list", serde_json::json!({ "path": folder }))
+            .is_err()
+        {
+            self.rpc_result(
+                "shell.run",
+                serde_json::json!({ "line": format!("mkdir {folder}") }),
+            )?;
+        }
+        self.rpc_result(
+            "fs.write",
+            serde_json::json!({ "path": format!("{folder}/main.ts"), "text": source }),
+        )?;
+        Ok(())
+    }
+
     /// POST `body` to `/rpc` with the token and `Content-Type:
     /// application/json`. Any HTTP status is `Ok`.
     pub fn rpc_raw(&self, body: &str) -> Result<Response, Error> {

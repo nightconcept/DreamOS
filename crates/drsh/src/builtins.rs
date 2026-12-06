@@ -725,6 +725,13 @@ pub const ALL: &[Builtin] = &[
         "any value",
     ),
     b(
+        "apps",
+        System,
+        "List the tools in /apps, and why a tool does not load",
+        "apps",
+        ("apps | where name == wordcount", "show the tool wordcount"),
+    ),
+    b(
         "sleep",
         System,
         "Wait for a time before the line ends",

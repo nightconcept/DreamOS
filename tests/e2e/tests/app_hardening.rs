@@ -1,7 +1,6 @@
 //! F3-03c: hardening of the app runtime (the F2-06 and F2-06-pre rows of
 //! the hardening backlog in `docs/repo/threat-model.md`).
 
-use std::fs;
 use std::time::Duration;
 
 use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
@@ -38,17 +37,8 @@ fn still_works(term: &mut Terminal) -> Result<(), Error> {
     ok(term, "echo still-here", "still-here")
 }
 
-/// Install the app `name` with this `main.ts`, in the interim host folder.
 fn install(dream: &Dream, name: &str, source: &str) -> Result<(), Error> {
-    let dir = dream
-        .home()
-        .join("computers")
-        .join("default")
-        .join("apps")
-        .join(name);
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("main.ts"), source)?;
-    Ok(())
+    dream.install_app(name, source)
 }
 
 const SPIN: &str = r#"export default command({

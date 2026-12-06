@@ -1,9 +1,7 @@
-//! F2-06: TypeScript apps on QuickJS. An app is
-//! `DREAM_HOME/computers/default/apps/<name>/main.ts` (the interim host
-//! folder until F3), and a pipeline calls it like a builtin.
+//! F2-06 and F5-01: TypeScript apps on QuickJS. An app is
+//! `/apps/<name>/main.ts` in Dream's own filesystem, and a pipeline calls it
+//! like a builtin.
 
-use std::fs;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
@@ -44,22 +42,9 @@ fn still_works(term: &mut Terminal) -> Result<(), Error> {
     ok(term, "echo still-here", "still-here")
 }
 
-/// The folder of the app `name`.
-fn app_dir(dream: &Dream, name: &str) -> PathBuf {
-    dream
-        .home()
-        .join("computers")
-        .join("default")
-        .join("apps")
-        .join(name)
-}
-
 /// Install the app `name` with this `main.ts`.
 fn install(dream: &Dream, name: &str, source: &str) -> Result<(), Error> {
-    let dir = app_dir(dream, name);
-    fs::create_dir_all(&dir)?;
-    fs::write(dir.join("main.ts"), source)?;
-    Ok(())
+    dream.install_app(name, source)
 }
 
 const WORDCOUNT: &str = r#"// Count the words in the name of each row.
@@ -706,7 +691,12 @@ fn a_line_without_files_does_not_wait_for_a_line_that_holds_them() -> Result<(),
     // The busy line failed, so its folder is not there; both lines of the
     // free session are in its history.
     ok(&mut free, "ls | length", "0")?;
-    ok(&mut free, "history | length", &(lines + 4).to_string())?;
+    let agents_mkdir_of_spin = 1;
+    ok(
+        &mut free,
+        "history | length",
+        &(lines + 4 + agents_mkdir_of_spin).to_string(),
+    )?;
     Ok(())
 }
 
@@ -903,15 +893,16 @@ fn an_app_may_not_take_a_builtins_name() -> Result<(), Error> {
         "true",
     )?;
     // Under the new name it loads.
-    fs::rename(app_dir(&dream, "ls"), app_dir(&dream, "my-ls"))?;
+    ok(&mut term, "mv /apps/ls /apps/my-ls", "")?;
     fails(
         &mut term,
         "my-ls",
         "drsh::app::bad_definition",
         "the app in ",
     )?;
-    fs::write(
-        app_dir(&dream, "my-ls").join("main.ts"),
+    install(
+        &dream,
+        "my-ls",
         r#"export default command({ name: "my-ls", description: "Not the real ls", run() { return "fake"; } });
 "#,
     )?;

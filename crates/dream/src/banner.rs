@@ -29,7 +29,13 @@ pub enum Url {
 
 /// Write the banner. Colors only go to a terminal, and never when
 /// `NO_COLOR` is set to a non-empty value.
-pub fn write(out: &mut impl Write, ready_ms: u128, urls: &[Url], home: &Path) -> io::Result<()> {
+pub fn write(
+    out: &mut impl Write,
+    ready_ms: u128,
+    urls: &[Url],
+    home: &Path,
+    apps: &[String],
+) -> io::Result<()> {
     let color =
         io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     let paint = |role: Role, text: &str| {
@@ -77,6 +83,17 @@ pub fn write(out: &mut impl Write, ready_ms: u128, urls: &[Url], home: &Path) ->
         paint(Role::BannerLabel, "Data:"),
         paint(Role::BannerData, &tilde(home))
     )?;
+    for (n, line) in apps.iter().enumerate() {
+        if n == 0 {
+            writeln!(
+                out,
+                "  {arrow}  {}    {line}",
+                paint(Role::BannerLabel, "Apps:")
+            )?;
+        } else {
+            writeln!(out, "              {line}")?;
+        }
+    }
     writeln!(out)
 }
 

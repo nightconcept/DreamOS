@@ -382,14 +382,13 @@ target/              every build and test output (gitignored)
   and swaps the xterm theme live when the OS scheme changes under `auto`.
   When the socket closes, it shows "Disconnected. Reconnecting…" and retries
   (250 ms up to 4 s) without a page reload.
-  - Apps (F2-06, F3-01): `Host::app_names` lists the folders of Dream's
-    own `/apps` and of the interim host folder
-    `DREAM_HOME/computers/default/apps/` that hold a `main.ts`.
-    `Host::app_source` reads one: from `/apps` first (shown as
-    `/apps/<name>/main.ts`), else from the host folder (at most 64 KiB,
-    shown with `~`). `Host::app_engine` gives the QuickJS engine. Only this
-    crate reads them. F5-01 moves every app into `/apps` and drops the host
-    folder.
+  - Apps (F2-06, F3-01, F5-01): `Host::app_names` lists the folders of
+    Dream's own `/apps` that hold a `main.ts`. `Host::app_source` reads
+    one, as `/apps/<name>/main.ts`, at each call, so an edit takes effect
+    on the next call. `Host::app_engine` gives the QuickJS engine. Nothing
+    reads apps from the host disk. The boot moves the apps of the old host
+    folder `DREAM_HOME/computers/default/apps/` into `/apps` once (see
+    "`DREAM_HOME`" below).
 - `crates/drsh-quickjs`: the native app engine, `QuickJs`, which
   implements `drsh::Engine`. Dependencies: drsh, serde_json, oxc 0.161
   (pinned; parser, semantic, transformer, codegen with source maps) and
@@ -544,10 +543,17 @@ compatibility), but the names are familiar:
   state of one computer, in SQLite. Only the `dream` crate writes it.
 - `computers/default/dream.lock`: held by the `dream` process that runs the
   computer, so there is one writer
-- `computers/default/apps/<name>/main.ts`: interim apps, besides those in
-  Dream's own `/apps`, until F5-01 moves them all there. Only the `dream`
-  crate reads them. (The shell config is Dream's own `/config/shell.toml`,
-  not a host file.)
+- `computers/default/apps.moved/`: the old host folder of apps
+  (`computers/default/apps/<name>/main.ts`, before F5-01), renamed. If the
+  boot finds `computers/default/apps/`, it moves each `<name>/main.ts` of
+  it into Dream's own `/apps/<name>/main.ts` as one journaled input
+  (`move-apps`) and its transition, then renames the folder to
+  `apps.moved` (or `apps.moved-2`, …), and the banner says what moved
+  (`➜  Apps:`). A name that `/apps` has already keeps Dream's copy. If the
+  rename fails, the next boot moves the folder again, and an app that is in
+  `/apps` with the same text counts as moved. Nothing reads the renamed
+  folder. (Apps and the shell config, `/config/shell.toml`, live in
+  Dream's own filesystem, not in host files.)
 - `token`: the RPC bearer token, 64 hex digits from the OS random source,
   made at the first boot. On Unix it is made with mode 0600, and a later
   boot sets a file that others can read back to 0600. On Windows it keeps

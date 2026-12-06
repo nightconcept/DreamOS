@@ -287,13 +287,13 @@ fn ps_lists_the_open_sessions() -> Result<(), Error> {
 #[test]
 fn a_killed_session_does_not_run_the_keys_it_had_queued() -> Result<(), Error> {
     let dream = Dream::start()?;
-    let app = dream.home().join("computers/default/apps/spin");
-    std::fs::create_dir_all(&app)?;
-    std::fs::write(
-        app.join("main.ts"),
-        "export default command({ name: \"spin\", description: \"Loop\", run() { for (;;) {} } });\n",
-    )?;
     let mut one = session(&dream)?;
+    ok(&mut one, "mkdir /apps/spin", "")?;
+    ok(
+        &mut one,
+        "'export default command({ name: \"spin\", description: \"Loop\", run() { for (;;) {} } });' | save /apps/spin/main.ts",
+        "",
+    )?;
     let mut two = session(&dream)?;
     // Session 2 spends 2 s in `spin`; its next line waits in the queue.
     two.send("spin\r")?;

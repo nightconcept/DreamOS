@@ -164,7 +164,8 @@ async fn serve(
     // The computer boots before dream listens, so a second dream on the
     // same DREAM_HOME stops before it takes a port. It boots before dream
     // says it is ready.
-    let computer = session::Computer::new(home.join("computers").join("default"))?;
+    let (computer, apps_move) = session::Computer::new(home.join("computers").join("default"))?;
+    let apps_lines = apps_move.map(|m| m.lines()).unwrap_or_default();
     let token = home::token(home)?;
     let listen::Listeners {
         first,
@@ -197,8 +198,14 @@ async fn serve(
         writeln!(out, "{}", serde_json::json!({ "url": ready }))
             .map_err(|e| format!("cannot write the ready line: {e}"))?;
     }
-    banner::write(&mut out, started.elapsed().as_millis(), &urls, home)
-        .map_err(|e| format!("cannot write the banner: {e}"))?;
+    banner::write(
+        &mut out,
+        started.elapsed().as_millis(),
+        &urls,
+        home,
+        &apps_lines,
+    )
+    .map_err(|e| format!("cannot write the banner: {e}"))?;
     // println! flushes on the newline only for a terminal; a pipe (the e2e
     // harness) needs an explicit flush.
     out.flush()

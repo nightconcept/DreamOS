@@ -1,7 +1,7 @@
 //! `DREAM_HOME`: where Dream keeps its settings and computers on the host.
 
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
 const CONFIG_TOML: &str = "\
@@ -223,20 +223,62 @@ pub fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
     result
 }
 
-/// The names of the folders in `dir` that hold a `main.ts` file.
-pub fn app_folders(dir: &Path) -> Vec<String> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(Result::ok)
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| dir.join(name).join("main.ts").is_file())
-        .collect()
+/// An app of the old host folder of apps, `computers/default/apps/<name>/`,
+/// read once to move it into Dream's own `/apps` (F5-01).
+pub struct OldApp {
+    pub name: String,
+    /// The text of its `main.ts`, or why it cannot be moved.
+    pub main: Result<String, String>,
 }
 
-pub fn open(path: &Path) -> std::io::Result<impl std::io::Read> {
+/// The apps of the old host folder `dir`, sorted by name: each folder whose
+/// name can be an app's and that holds a `main.ts` file. `None` if `dir`
+/// is not a folder. A `main.ts` is read up to one byte past `max` bytes, so
+/// a huge file is never read whole.
+pub fn old_apps(dir: &Path, max: u64) -> Option<Vec<OldApp>> {
+    let entries = fs::read_dir(dir).ok()?;
+    let mut apps: Vec<OldApp> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| drsh::is_app_name(name))
+        .filter_map(|name| {
+            let path = dir.join(&name).join("main.ts");
+            path.is_file().then(|| OldApp {
+                main: read_text(&path, max),
+                name,
+            })
+        })
+        .collect();
+    apps.sort_by(|a, b| a.name.cmp(&b.name));
+    Some(apps)
+}
+
+fn read_text(path: &Path, max: u64) -> Result<String, String> {
+    let mut bytes = Vec::new();
     File::open(path)
+        .and_then(|file| file.take(max.saturating_add(1)).read_to_end(&mut bytes))
+        .map_err(|e| format!("cannot read it: {e}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > max {
+        return Err(format!("its main.ts is bigger than {max} bytes"));
+    }
+    String::from_utf8(bytes).map_err(|_| "its main.ts is not UTF-8 text".to_owned())
+}
+
+/// Rename the old host folder of apps `dir` to the first free name of
+/// `apps.moved`, `apps.moved-2`, …, so nothing reads it again. Gives the
+/// new path.
+pub fn retire_old_apps(dir: &Path) -> Result<PathBuf, String> {
+    let parent = dir.parent().unwrap_or(dir);
+    let free = (1..=1000u32)
+        .map(|n| match n {
+            1 => parent.join("apps.moved"),
+            n => parent.join(format!("apps.moved-{n}")),
+        })
+        .find(|path| fs::symlink_metadata(path).is_err())
+        .ok_or_else(|| format!("{} has no free name of apps.moved", parent.display()))?;
+    fs::rename(dir, &free)
+        .map(|()| free)
+        .map_err(|e| format!("cannot rename {}: {e}", dir.display()))
 }
 
 const TOKEN: &str = "token";

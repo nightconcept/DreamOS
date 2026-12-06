@@ -304,6 +304,15 @@ pub fn suggest(name: &str) -> String {
 
 /// The message for an app folder with a taken name ([`is_taken_name`]).
 pub fn taken_name_message(name: &str, path: &str) -> String {
+    format!(
+        "the app `{name}` in {path} does not load: {}",
+        taken_name_reason(name)
+    )
+}
+
+/// Why an app folder with a taken name ([`is_taken_name`]) does not load,
+/// and the new name to give it.
+pub fn taken_name_reason(name: &str) -> String {
     let lower = name.to_ascii_lowercase();
     let what = if lower != name {
         format!(
@@ -317,7 +326,7 @@ pub fn taken_name_message(name: &str, path: &str) -> String {
         "a builtin, and no app may take a builtin's name".to_owned()
     };
     format!(
-        "the app `{name}` in {path} does not load: `{name}` is {what}. Rename its folder, such as `{}`",
+        "`{name}` is {what}. Rename its folder, such as `{}`",
         suggest(name)
     )
 }

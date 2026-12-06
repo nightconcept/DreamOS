@@ -325,7 +325,6 @@ crates/dream/src/main.rs	/// this inside a container or on a trusted network
 crates/dream/src/session.rs	// (each commit logs at least one), so the line fails anyway: retention
 crates/dream/src/session.rs	// A Ctrl-C in the update's own keys is the editor's, not a stop.
 crates/dream/src/session.rs	// A Ctrl-C stopped an app call: the Ctrl-C key that did it is dropped,
-crates/dream/src/session.rs	// A cut in the middle of a character, past the limit, is
 crates/dream/src/session.rs	// A dropped line's changes were set aside: dropping them is all.
 crates/dream/src/session.rs	// A failure keeps `broken`: every line fails until a reload works.
 crates/dream/src/session.rs	// A kill ends the session before any queued key runs. The wake-up is
@@ -339,24 +338,20 @@ crates/dream/src/session.rs	// Checked again: another socket may have opened mea
 crates/dream/src/session.rs	// If retention dropped some of them, more than `MAX_LOG` paths came after
 crates/dream/src/session.rs	// It commits with the rest of the session start's transition.
 crates/dream/src/session.rs	// Messages that came while an update ran, in order.
-crates/dream/src/session.rs	// Read at most one byte past the limit: drsh says the file is too
 crates/dream/src/session.rs	// The check reads the journal inside the store's transaction, which
 crates/dream/src/session.rs	// The newest lines since the last save (at most what is kept).
 crates/dream/src/session.rs	// The page keeps the key, to go on with this session when it reconnects.
 crates/dream/src/session.rs	// The transition is saved; only old records stay longer.
 crates/dream/src/session.rs	// `booted` is an `Instant`: a monotonic clock.
-crates/dream/src/session.rs	// big, and a huge file is never read whole.
 crates/dream/src/session.rs	// kept until read, so one that came during an update is still here.
 crates/dream/src/session.rs	// never hides a conflict.
 crates/dream/src/session.rs	// none.
 crates/dream/src/session.rs	// one stays in the store. One that cannot read the history gives
 crates/dream/src/session.rs	// socket closed) is stopped: its changes, set aside, are dropped
 crates/dream/src/session.rs	// stays open to the end of the update: nothing commits in between.
-crates/dream/src/session.rs	// still too big; anything else is not UTF-8.
 crates/dream/src/session.rs	// with `parked`, as Ctrl-C does.
 crates/dream/src/session.rs	// with the keys typed before it, as a running line drops them.
 crates/dream/src/session.rs	// with the machine, so taking the machine here keeps the order.
-crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
 crates/dream/src/session.rs	//!
@@ -375,19 +370,15 @@ crates/dream/src/session.rs	//!   or sent.
 crates/dream/src/session.rs	//! # Locks
 crates/dream/src/session.rs	//! # Panics
 crates/dream/src/session.rs	//! # Saved sessions
-crates/dream/src/session.rs	//! (`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
 crates/dream/src/session.rs	//! (the filesystem and the last login), then the store. An update takes
 crates/dream/src/session.rs	//! - A panic inside a line is caught by drsh's per-line guard; the line
 crates/dream/src/session.rs	//! - A panic that nothing catches ends the session's update thread while it
 crates/dream/src/session.rs	//! A panic is a bug, and no input reaches one today. If one happens, the
 crates/dream/src/session.rs	//! All sessions share one [`Computer`]: its filesystem, its store and its
-crates/dream/src/session.rs	//! Apps are the folders of Dream's own `/apps`, each with a `main.ts`
 crates/dream/src/session.rs	//! Each session has a key, which the server sends as the first message, a
 crates/dream/src/session.rs	//! Either way the computer goes on from its last commit, and the session
 crates/dream/src/session.rs	//! The computer has two locks, always taken in this order: the machine
 crates/dream/src/session.rs	//! The other messages wait and are handled in order when the update ends.
-crates/dream/src/session.rs	//! `/apps` wins over one of the same name there. Only this crate reads
-crates/dream/src/session.rs	//! `DREAM_HOME/computers/default/apps/<name>/` are apps too; an app in
 crates/dream/src/session.rs	//! a new session and a new key.
 crates/dream/src/session.rs	//! an app from `/apps`, found in a snapshot of the committed `/apps`)
 crates/dream/src/session.rs	//! and `panic-in-commit:<text>` (debug builds, see `fault.rs`) test both.
@@ -401,7 +392,6 @@ crates/dream/src/session.rs	//! input, and then at its end to commit (or from th
 crates/dream/src/session.rs	//! is unknown, or that an open socket already uses (a duplicated tab), gets
 crates/dream/src/session.rs	//! line's check to that commit). So a line that uses no file (`echo`, or
 crates/dream/src/session.rs	//! list of processes. Once an update uses the filesystem, its session
-crates/dream/src/session.rs	//! moves them all there, the folders of the interim host folder
 crates/dream/src/session.rs	//! never waits for another session's line, even one that holds the
 crates/dream/src/session.rs	//! opens its next socket with `/ws/terminal?session=<key>`, so a tab that
 crates/dream/src/session.rs	//! other commit changed a path it used (see "Concurrency" in `fs.rs`).
@@ -411,7 +401,6 @@ crates/dream/src/session.rs	//! that hit the bug ends with a message. `DREAM_FAU
 crates/dream/src/session.rs	//! the machine only when it first uses the filesystem, and holds it to the
 crates/dream/src/session.rs	//! the session reads its socket meanwhile: Ctrl-C while a line runs raises
 crates/dream/src/session.rs	//! the session's [`Interrupt`], which stops the line's app call at once.
-crates/dream/src/session.rs	//! them; drsh runs them on the QuickJS engine (`drsh-quickjs`).
 crates/dream/src/session.rs	//! thread (`spawn_blocking`), so a long one holds up no tokio worker, and
 crates/dream/src/session.rs	/// "Transitions" above). The filesystem is locked from its first use to
 crates/dream/src/session.rs	/// (with the store's error), and nothing of the update was kept or sent.
@@ -1808,7 +1797,6 @@ tests/e2e/tests/app_hardening.rs	// milliseconds, not hours, so none reaches its
 tests/e2e/tests/app_hardening.rs	// or a string, never as raw text.
 tests/e2e/tests/app_hardening.rs	// than the one before, as after an NTP step or a resume from sleep.
 tests/e2e/tests/app_hardening.rs	/// A session 120 columns wide whose first prompt has arrived.
-tests/e2e/tests/app_hardening.rs	/// Install the app `name` with this `main.ts`, in the interim host folder.
 tests/e2e/tests/app_hardening.rs	/// The local time of an app reads one fixed offset: the recorded offset
 tests/e2e/tests/app_hardening.rs	/// The plain output of a line, with rows separated by `\n`.
 tests/e2e/tests/app_hardening.rs	/// between January and July.
@@ -1880,7 +1868,6 @@ tests/e2e/tests/apps.rs	/// QuickJS's interrupt handler never runs.
 tests/e2e/tests/apps.rs	/// Run a line and check its whole plain output.
 tests/e2e/tests/apps.rs	/// Run a line that fails, and check the error's name and message. The
 tests/e2e/tests/apps.rs	/// Search a long string for a long needle that is not there: one call of
-tests/e2e/tests/apps.rs	/// The folder of the app `name`.
 tests/e2e/tests/apps.rs	/// The plain output of a line, with rows separated by `\n`.
 tests/e2e/tests/apps.rs	/// The session still works: a line runs and the next prompt comes.
 tests/e2e/tests/apps.rs	/// The time a call may take past its limit: the grace before its caller

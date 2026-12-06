@@ -600,21 +600,28 @@ export default command({
   later). Pipelines compose them instead: `ls | exa`.
 - Stateful apps, `app({ init, update, view })` (F6), are also TypeScript.
 
-### Apps as built (F2-06)
+### Apps as built (F2-06, F5-01)
 
-**Where.** An app is a folder of Dream's own `/apps` with a `main.ts`
-(`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
-moves every app there, the folders of the interim host folder
-`DREAM_HOME/computers/default/apps/<name>/main.ts`, which only the `dream`
-crate reads, are apps too. An app in `/apps` wins over one of the same name
-in the host folder. A line finds the apps of `/apps` as last committed
+**Where.** An app (a tool) is a folder of Dream's own `/apps` with a
+`main.ts` (`/apps/<name>/main.ts`), so `/apps` is on the command path. Its
+source lives in Dream's filesystem and journal, never on the host disk:
+write it with `save`, `dream_write` or `fs.write`. Each call reads
+`main.ts` as it is then, so an edit takes effect on the next call, with no
+restart. Before F5-01 apps lived in the host folder
+`DREAM_HOME/computers/default/apps/`; the boot moves them into `/apps` once
+and renames that folder (see "`DREAM_HOME`" in
+[architecture.md](architecture.md)). A line finds the apps of `/apps` as last committed
 (or, once it has used the filesystem, as it sees it, its own changes too),
 so a line that uses no file never waits for another session's line, even
 one that holds the filesystem through a long app call. The folder's name is
 the command's name: a letter, then letters, digits, `-` and `_`. The
 `name` in `command({ … })` must be the same, or the app does not load.
-`which <app>` gives `app` and the path of its `main.ts`, and
-`help <app>` gives its description, usage and params.
+`which <app>` gives `app` and the path of its `main.ts` (`which ls`
+gives `builtin`), and `help <app>` gives its description, usage, params
+and source path. `apps` lists the tools as a table (`name`, `description`,
+`modified`); a tool that does not load has why in its `description`
+(``does not load: …``), as does a tool that took a builtin's name (see
+below).
 
 **main.ts.** One file, at most 64 KiB, with no `import`. It ends with
 `export default command({ name, description, params, run })`. Other
@@ -715,8 +722,10 @@ it (after the MVP). Ctrl-C while an
 app call runs stops it the same way, with `drsh::app::interrupted`, and the
 line changes nothing.
 
-**An app may not take a builtin's name.** A folder `apps/ls/` does not
-load. The session start shows a warning, and `help ls` a note:
+**An app may not take a builtin's name.** A folder `/apps/ls/` does not
+load. The session start shows a warning, `apps` gives the reason in the
+row's description (``does not load: `ls` is a builtin, …``), and `help ls`
+a note:
 ``the app `ls` in … does not load: `ls` is a builtin, and no app may take
 a builtin's name. Rename its folder, such as `my-ls` ``. The shell's
 keywords are taken the same way: `let`, `not`, `and`, `or`, `true`,
@@ -890,7 +899,7 @@ Error: drsh::shell::division_by_zero
 - Names start with `drsh::parser::` (the line does not parse) or
   `drsh::shell::` (it failed while it ran).
 - An error in an app points at the line in its `main.ts`, with the path
-  and that line's number: `╭─[~/.config/dream/computers/default/apps/boom/main.ts:9:15]`
+  and that line's number: `╭─[/apps/boom/main.ts:9:15]`
   and ` 9 │     throw new TypeError(…)`. Names start with `drsh::app::`.
 
 ## Builtins for the MVP
@@ -904,8 +913,8 @@ Each one is a Rust builtin that returns structured data.
 | Text | `echo`, `lines`, `split`, `str` (`str upcase`, `str contains`, ...), `grep` (lines or rows that match), `wrap` |
 | Formats | `to json`, `from json`, `to toml`, `from toml`, `to text`, `table` |
 | Math | `math sum`, `math avg`, `math min`, `math max` |
-| System | `help`, `history`, `clear`, `ps`, `kill`, `which` (where a command comes from), `date now`, `sys` (info), `version`, `describe` (the type of a value) |
-| Dream | `apps`, `new tool <name>` (F5) |
+| System | `help`, `history`, `clear`, `ps`, `kill`, `which` (where a command comes from), `date now`, `sys` (info), `version`, `describe` (the type of a value), `apps` (the tools in `/apps`, F5-01) |
+| Dream | `new tool <name>` (F5-02) |
 
 After the MVP, and planned in PRD §12: `ports`, `connect`, `logs`, `inspect`,
 `edit`, `check`, `test`, `install`, `reload`, `diff`, `snapshot`, `fork`,

@@ -48,19 +48,11 @@
 //! Either way the computer goes on from its last commit, and the session
 //! that hit the bug ends with a message. `DREAM_FAULT=panic-in-change:<text>`
 //! and `panic-in-commit:<text>` (debug builds, see `fault.rs`) test both.
-//!
-//! Apps are the folders of Dream's own `/apps`, each with a `main.ts`
-//! (`/apps/<name>/main.ts`), so `/apps` is on the command path. Until F5-01
-//! moves them all there, the folders of the interim host folder
-//! `DREAM_HOME/computers/default/apps/<name>/` are apps too; an app in
-//! `/apps` wins over one of the same name there. Only this crate reads
-//! them; drsh runs them on the QuickJS engine (`drsh-quickjs`).
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
-use std::io::{ErrorKind, Read as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -208,6 +200,99 @@ fn apps_in(fs: &Fs) -> Apps {
         .collect()
 }
 
+fn commit_boot(
+    store: &mut dyn Store,
+    fs: &mut Fs,
+    input: u64,
+    now: Time,
+) -> Result<(), StoreError> {
+    let (commits, files) = fs.transition();
+    store.commit(&Transition {
+        input: Some(input),
+        at: Some(now),
+        commits,
+        files,
+        ..Transition::default()
+    })?;
+    fs.durable();
+    Ok(())
+}
+
+/// What the boot did with the old host folder of apps,
+/// `DREAM_HOME/computers/default/apps/` (F5-01), for the boot output.
+pub struct AppsMove {
+    /// The old folder.
+    pub old: PathBuf,
+    /// Each app of it, sorted by name.
+    pub moved: Vec<crate::boot::Outcome>,
+    /// Its new name, so nothing reads it again; or why it kept its name.
+    pub renamed: Result<PathBuf, String>,
+}
+
+impl AppsMove {
+    /// The lines of the boot output: what moved, what did not and why, and
+    /// the old folder's new name.
+    pub fn lines(&self) -> Vec<String> {
+        use crate::boot::Outcome;
+        let names: Vec<String> = self
+            .moved
+            .iter()
+            .filter_map(|m| match m {
+                Outcome::Moved(name) | Outcome::Already(name) => Some(name.clone()),
+                Outcome::Kept(..) => None,
+            })
+            .collect();
+        let mut lines = vec![match names.len() {
+            0 => "moved no apps into Dream's /apps".to_owned(),
+            1 => format!("moved 1 app into Dream's /apps: {}", names.join(", ")),
+            n => format!("moved {n} apps into Dream's /apps: {}", names.join(", ")),
+        }];
+        for m in &self.moved {
+            if let Outcome::Kept(name, why) = m {
+                lines.push(format!("did not move `{name}`: {why}"));
+            }
+        }
+        let old = crate::banner::tilde(&self.old);
+        lines.push(match &self.renamed {
+            Ok(new) => format!(
+                "the old folder {old} is now {}; Dream no longer reads it",
+                crate::banner::tilde(new)
+            ),
+            Err(e) => {
+                format!("the old folder {old} keeps its name ({e}); the next boot tries again")
+            }
+        });
+        lines
+    }
+}
+
+fn move_old_apps(
+    dir: &Path,
+    store: &mut dyn Store,
+    fs: &mut Fs,
+    now: Time,
+) -> Result<Option<AppsMove>, StoreError> {
+    let old = dir.join("apps");
+    let max = crate::fs::MAX_FILE;
+    let Some(apps) = home::old_apps(&old, max) else {
+        return Ok(None);
+    };
+    let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
+    let input = store.accept(&Accepted {
+        session: None,
+        kind: "move-apps",
+        data: &names.join(" "),
+        at: now,
+    })?;
+    let moved = crate::boot::move_apps(fs, apps, now);
+    commit_boot(store, fs, input, now)?;
+    Ok(Some(AppsMove {
+        renamed: home::retire_old_apps(&old),
+        old,
+        moved,
+    }))
+}
+
 /// The computer that all sessions share: `DREAM_HOME/computers/default`.
 ///
 /// Its state is behind two locks, always taken in this order: the machine
@@ -215,7 +300,6 @@ fn apps_in(fs: &Fs) -> Apps {
 /// the store, briefly, to journal its input and save its history, so it
 /// never waits for another session's line to end (see "Locks" above).
 pub struct Computer {
-    dir: PathBuf,
     booted: Instant,
     machine: Mutex<Machine>,
     store: Mutex<Box<dyn Store>>,
@@ -230,8 +314,10 @@ pub struct Computer {
 impl Computer {
     /// Boot the computer: take its lock, load it from its store, give its
     /// filesystem Dream's layout with an empty `/tmp` (see `boot.rs`), and
-    /// commit that as one transition.
-    pub fn new(dir: PathBuf) -> Result<Arc<Computer>, String> {
+    /// commit that as one transition. If the old host folder of apps is
+    /// there, move its apps into `/apps` as a second transition, then
+    /// rename the folder (see [`AppsMove`]).
+    pub fn new(dir: PathBuf) -> Result<(Arc<Computer>, Option<AppsMove>), String> {
         let lock = home::lock_computer(&dir)?;
         let mut store = store::open(&dir)?;
         let fail = |e: StoreError| format!("cannot boot the computer in {}: {e}", dir.display());
@@ -248,20 +334,10 @@ impl Computer {
             })
             .map_err(fail)?;
         crate::boot::boot(&mut fs, now)?;
-        let (commits, files) = fs.transition();
-        store
-            .commit(&Transition {
-                input: Some(input),
-                at: Some(now),
-                commits,
-                files,
-                ..Transition::default()
-            })
-            .map_err(fail)?;
-        fs.durable();
+        commit_boot(store.as_mut(), &mut fs, input, now).map_err(fail)?;
+        let moved = move_old_apps(&dir, store.as_mut(), &mut fs, now).map_err(fail)?;
         store.prune(&RETENTION).map_err(fail)?;
-        Ok(Arc::new(Computer {
-            dir,
+        let computer = Arc::new(Computer {
             booted: clock::monotonic(),
             apps: Mutex::new(Arc::new(apps_in(&fs))),
             machine: Mutex::new(Machine {
@@ -272,7 +348,8 @@ impl Computer {
             store: Mutex::new(store),
             sessions: Mutex::new(Sessions::default()),
             _lock: lock,
-        }))
+        });
+        Ok((computer, moved))
     }
 
     /// `/apps` may have changed in `fs`: take a new snapshot of it.
@@ -513,10 +590,6 @@ impl DreamHost {
             self.waiting = keys;
         }
         done.map(|()| (state, effects))
-    }
-
-    fn apps_dir(&self) -> PathBuf {
-        self.computer.dir.join("apps")
     }
 
     /// Note input now, for the idle time in `ps`.
@@ -860,11 +933,8 @@ impl Host for Line<'_> {
 
     fn app_names(&mut self) -> Vec<String> {
         let mut names = self.logical_apps();
-        let dir = self.host.apps_dir();
-        names.extend(home::app_folders(&dir));
         names.retain(|name| drsh::is_app_name(name));
         names.sort();
-        names.dedup();
         names
     }
 
@@ -872,40 +942,9 @@ impl Host for Line<'_> {
         if !drsh::is_app_name(name) {
             return Ok(None);
         }
-        let main = logical_main(name);
-        if let Some(text) = self.logical_source(name) {
-            return Ok(Some(AppSource {
-                name: name.to_owned(),
-                path: main,
-                text,
-            }));
-        }
-        let path = self.host.apps_dir().join(name).join("main.ts");
-        let file = match home::open(&path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.to_string()),
-        };
-        // Read at most one byte past the limit: drsh says the file is too
-        // big, and a huge file is never read whole.
-        let mut bytes = Vec::new();
-        let limit = u64::try_from(drsh::MAX_SOURCE).unwrap_or(u64::MAX) + 1;
-        file.take(limit)
-            .read_to_end(&mut bytes)
-            .map_err(|e| e.to_string())?;
-        let shown = crate::banner::tilde(&path);
-        let text = String::from_utf8(bytes).or_else(|e| {
-            // A cut in the middle of a character, past the limit, is
-            // still too big; anything else is not UTF-8.
-            if e.as_bytes().len() > drsh::MAX_SOURCE {
-                Ok(String::from_utf8_lossy(e.as_bytes()).into_owned())
-            } else {
-                Err(format!("{shown} is not UTF-8 text"))
-            }
-        })?;
-        Ok(Some(AppSource {
+        Ok(self.logical_source(name).map(|text| AppSource {
             name: name.to_owned(),
-            path: shown,
+            path: logical_main(name),
             text,
         }))
     }

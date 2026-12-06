@@ -17,6 +17,7 @@
 use drsh::{FsError, LineEnd, Time};
 
 use crate::fs::{Fs, TOP};
+use crate::home::OldApp;
 
 /// The commented defaults of `/config/shell.toml`, made on the first boot.
 const SHELL_TOML: &str = "\
@@ -79,4 +80,54 @@ fn layout(fs: &mut Fs, now: Time) -> Result<(), String> {
         Err(e) => return Err(fail(config, e)),
     }
     Ok(())
+}
+
+/// What [`move_apps`] did with one app of the old host folder.
+pub enum Outcome {
+    /// It is now `/apps/<name>/main.ts`.
+    Moved(String),
+    /// `/apps/<name>` was there already, with the same `main.ts`: an
+    /// earlier boot moved it.
+    Already(String),
+    /// It stayed out of `/apps`, and why.
+    Kept(String, String),
+}
+
+/// Move each app of the old host folder into `/apps/<name>/main.ts`, as
+/// one unit. A name that `/apps` has already keeps Dream's own copy, as
+/// before the move, when the app of `/apps` won over the host's.
+pub fn move_apps(fs: &mut Fs, apps: Vec<OldApp>, now: Time) -> Vec<Outcome> {
+    let moved = apps.into_iter().map(|app| move_app(fs, app, now)).collect();
+    fs.end(LineEnd::Commit);
+    moved
+}
+
+fn move_app(fs: &mut Fs, app: OldApp, now: Time) -> Outcome {
+    let OldApp { name, main } = app;
+    let text = match main {
+        Ok(text) => text,
+        Err(why) => return Outcome::Kept(name, why),
+    };
+    let folder = format!("/apps/{name}");
+    let path = format!("{folder}/main.ts");
+    match fs.stat(&folder) {
+        Err(FsError::NotFound) => {}
+        Ok(_) if fs.read(&path).is_ok_and(|have| have == text) => return Outcome::Already(name),
+        Ok(_) => {
+            return Outcome::Kept(
+                name,
+                format!("{folder} is in Dream already, and Dream's own copy stays"),
+            );
+        }
+        Err(e) => return Outcome::Kept(name, format!("{folder}: {}", crate::fs::describe(&e))),
+    }
+    let made = fs.mkdir(&folder, now).and_then(|()| {
+        fs.write(&path, text, now).inspect_err(|_| {
+            let _ = fs.remove(&folder);
+        })
+    });
+    match made {
+        Ok(()) => Outcome::Moved(name),
+        Err(e) => Outcome::Kept(name, format!("{path}: {}", crate::fs::describe(&e))),
+    }
 }

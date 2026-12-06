@@ -114,7 +114,8 @@ impl Transition {
 pub struct Accepted<'a> {
     /// The session key, or `None` for the boot.
     pub session: Option<&'a str>,
-    /// `boot`, `start`, `keys`, `timer` or `rpc`.
+    /// `boot`, `move-apps` (the boot moves the old host folder of apps), `start`,
+    /// `keys`, `timer` or `rpc`.
     pub kind: &'a str,
     pub data: &'a str,
     pub at: Time,

@@ -16,7 +16,7 @@ use crate::eval::{Eval, shown};
 use crate::parser::{Block, Expr, closest};
 use crate::path::{self, HOME};
 use crate::value::Value;
-use crate::{FsEntry, FsError, FsKind};
+use crate::{AppSource, FsEntry, FsError, FsKind};
 
 /// A call to a builtin, as the evaluator gives it.
 pub struct Args<'c> {
@@ -291,6 +291,7 @@ impl Eval<'_> {
             "ps" => self.ps(call),
             "kill" => self.kill(call),
             "which" => self.which(call),
+            "apps" => self.apps(call),
             "date now" => {
                 call.arity(0, Some(0))?;
                 Ok(Value::Datetime(self.host.now()))
@@ -1071,6 +1072,42 @@ impl Eval<'_> {
         let table = Value::list(rows);
         self.charge_copy(&table)?;
         Ok(table)
+    }
+
+    fn apps(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(0))?;
+        let mut rows = Vec::new();
+        for name in self.host.app_names() {
+            let Ok(Some(source)) = self.host.app_source(&name) else {
+                continue;
+            };
+            let Ok(entry) = self.host.fs_stat(&source.path) else {
+                continue;
+            };
+            let description = self.app_description(&source, c.at)?;
+            rows.push(Value::Record(vec![
+                ("name".to_owned(), Value::String(name)),
+                ("description".to_owned(), Value::String(description)),
+                ("modified".to_owned(), Value::Datetime(entry.modified)),
+            ]));
+        }
+        let table = Value::list(rows);
+        self.charge_copy(&table)?;
+        Ok(table)
+    }
+
+    fn app_description(&mut self, source: &AppSource, at: Span) -> Result<String, Error> {
+        if crate::app::is_taken_name(&source.name) {
+            return Ok(format!(
+                "does not load: {}",
+                crate::app::taken_name_reason(&source.name)
+            ));
+        }
+        match self.load_app(source, at) {
+            Ok(loaded) => Ok(loaded.info().description.clone()),
+            Err(e) if e.name() == crate::app::INTERRUPTED_NAME => Err(e),
+            Err(e) => Ok(format!("does not load: {}", e.message())),
+        }
     }
 
     /// `sys`: facts about this computer and session.
