@@ -209,3 +209,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
 - 2026-12-06 19:51 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r2 ('take either side' loses edits; marker guard untested)
 - 2026-12-06 19:51 | F3-05 | fixer | sonnet | item/F3-05 | started r2
+- 2026-12-06 20:03 | F3-05 | fixer | sonnet | item/F3-05 | done 52324f4 (marker-keeping merge rule, guard tests, 92 rows), CI green 47605649811
+- 2026-12-06 20:03 | F3-05 | reviewer | opus | item/F3-05 | started r3
