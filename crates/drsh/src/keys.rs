@@ -23,6 +23,11 @@ pub enum Key {
 }
 
 /// Every key in `text`, in order. Keys the editor does not use are skipped.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn parse(text: &str) -> Vec<Key> {
     let chars: Vec<char> = text.chars().collect();
     let mut keys = Vec::new();
@@ -59,6 +64,11 @@ pub fn parse(text: &str) -> Vec<Key> {
 
 /// Decode the escape sequence after an ESC. Returns the key, if any, and how
 /// many chars the sequence used.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn escape(rest: &[char]) -> (Option<Key>, usize) {
     match rest.first() {
         // CSI: ESC [ <params> <final>, for example ESC [ D or ESC [ 3 ~.

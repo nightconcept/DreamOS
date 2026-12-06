@@ -204,6 +204,10 @@ impl Parser<'_> {
     /// Statements split by `;`, up to the end of the line, `)` or `}`, and
     /// the height of the highest. With nothing at all before the end, the
     /// pipeline's own error says that a command or a value is missing.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn statements(&mut self) -> Result<(Body, usize), Error> {
         let mut body = Vec::new();
         let mut height = 0;
@@ -227,6 +231,10 @@ impl Parser<'_> {
 
     /// One `let` or one pipeline, up to a `;`, `)`, `}` or the end of the
     /// line, and its height.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn statement(&mut self) -> Result<(Stmt, usize), Error> {
         let p = self;
         Ok(if matches!(p.peek(), Some(Tok::Word(w)) if w == "let") {
@@ -296,6 +304,11 @@ fn describe(tok: &Tok) -> String {
 /// The number of single-character edits from `a` to `b`: an insert, a
 /// delete, a change, or a swap of two neighbors (`mkdri` is one edit from
 /// `mkdir`). This is the Damerau distance without overlapping edits.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
@@ -357,6 +370,10 @@ impl Parser<'_> {
         self.toks.get(self.pos).map(|t| &t.tok)
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn next(&mut self) -> Option<Tok> {
         let tok = self.toks.get(self.pos).map(|t| t.tok.clone());
         self.pos += 1;
@@ -391,6 +408,10 @@ impl Parser<'_> {
     }
 
     /// Go one level deeper. Every caller undoes it with [`Parser::leave`].
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn enter(&mut self) -> Result<(), Error> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
@@ -399,6 +420,10 @@ impl Parser<'_> {
         Ok(())
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn leave(&mut self, levels: usize) {
         self.depth -= levels;
     }
@@ -417,6 +442,10 @@ impl Parser<'_> {
     }
 
     /// A pipeline and its height.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn pipeline(&mut self) -> Result<(Pipeline, usize), Error> {
         let mut elements = Vec::new();
         let mut height = 0;
@@ -452,6 +481,11 @@ impl Parser<'_> {
         Ok((Pipeline(elements), height))
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn element(&mut self) -> Result<(Element, usize), Error> {
         if let Some(word) = self.peek_word() {
             let is_literal = literal(word)
@@ -548,6 +582,10 @@ impl Parser<'_> {
     /// (at `at`). A command with subcommands (`date now`) takes its second
     /// word here. A bare word that is an operator (`/`, `*`) is a string
     /// here, so `cd /` and `find *` work.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn builtin(&mut self, word: &str, at: Span) -> Result<(Call, usize), Error> {
         let spec = match builtins::get(word) {
             Some(spec) => spec,
@@ -626,6 +664,10 @@ impl Parser<'_> {
 
     /// The arguments of a call to the app `name`, after its name. As for a
     /// builtin, a bare operator word is a string.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn app(&mut self, name: &str) -> Result<(Call, usize), Error> {
         let mut args = Vec::new();
         let mut height = 0;
@@ -714,6 +756,10 @@ impl Parser<'_> {
 
     /// If the next token is a flag (`--name`), take it and return its name.
     /// A flag that `cmd` does not have is an error.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn flag(&mut self, cmd: &str, flags: &[&str]) -> Result<Option<String>, Error> {
         let Some(name) = self.peek_word().and_then(|w| w.strip_prefix("--")) else {
             return Ok(None);
@@ -804,6 +850,10 @@ impl Parser<'_> {
     /// Is the next `{` a block, where a block or a value may go? It is a
     /// block if `|` follows it (`{ |it| … }`), or if it does not read as a
     /// record (`{}`, `{a: 1}`): `{ $in + 1 }` is a block, as in Nushell.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn block_next(&self) -> bool {
         let tok = |i: usize| self.toks.get(self.pos + i).map(|t| &t.tok);
         if !matches!(tok(0), Some(Tok::LBrace)) {
@@ -818,6 +868,11 @@ impl Parser<'_> {
     }
 
     /// A block and the height of its body.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn block(&mut self) -> Result<(Block, usize), Error> {
         // The caller saw `{`.
         let open = self.here();
@@ -873,6 +928,10 @@ impl Parser<'_> {
     /// (shunting yard), so only the values in it recurse. Each operator is
     /// one level of depth, because it is one level of the tree. Every value
     /// on the stack carries its height, so a left-nested chain is counted.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn expr(&mut self, mode: Mode) -> Result<(Expr, usize), Error> {
         let start_depth = self.depth;
         let mut values: Vec<(Expr, usize)> = Vec::new();
@@ -956,6 +1015,10 @@ impl Parser<'_> {
     }
 
     /// `( … )`, after the `(` at `open`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn sub(&mut self, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
         let (body, height) = self.statements()?;
@@ -984,6 +1047,10 @@ impl Parser<'_> {
     }
 
     /// `[a, b]`, after the `[` at `open`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn list(&mut self, mode: Mode, open: Span) -> Result<(Expr, usize), Error> {
         self.enter()?;
         let mut items = Vec::new();
@@ -1150,6 +1217,10 @@ fn too_deep() -> Error {
 
 /// A node whose children are `children` high is one higher. Past
 /// [`MAX_DEPTH`] the line is too deep: this is what bounds the tree.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn lift(children: usize) -> Result<usize, Error> {
     if children >= MAX_DEPTH {
         return Err(too_deep());
@@ -1265,6 +1336,10 @@ fn looks_like_number(word: &str) -> bool {
 
 /// The literal a bare word spells, if it is one: `true`, `false`, `null`, an
 /// int, a float or a unit literal. A number that does not fit is an error.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn literal(word: &str) -> Result<Option<Value>, String> {
     match word {
         "true" => return Ok(Some(Value::Bool(true))),
@@ -1331,7 +1406,7 @@ pub fn literal(word: &str) -> Result<Option<Value>, String> {
         number.parse::<f64>().ok().and_then(|f| {
             // A float times the scale, rounded; checked against the i64 range
             // so the cast below is exact.
-            let x = (f * scale as f64).round();
+            let x = (f * crate::value::widen(scale)).round();
             (x.abs() < 9.0e18).then_some(x as i64)
         })
     };

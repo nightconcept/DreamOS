@@ -1,5 +1,6 @@
-//! F3-05: the hardening backlog is one file per row; the table in the threat
-//! model is generated from them by `scripts/backlog.py` (`just backlog`).
+//! F3-05, F3-09: the hardening backlog is one file per row in
+//! `docs/repo/backlog/`. No table is committed: `scripts/backlog.py`
+//! (`just backlog`) prints it, and `--check` checks the row files.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,7 +33,10 @@ fn backlog(at: &Path, args: &[&str]) -> Output {
         .expect("run scripts/backlog.py")
 }
 
-/// A copy of the files the script reads, so a test can edit them.
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
 fn copy_of_repo() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("docs").join("repo");
@@ -46,45 +50,125 @@ fn copy_of_repo() -> tempfile::TempDir {
     tmp
 }
 
+fn row_path(at: &Path, name: &str) -> PathBuf {
+    at.join("docs/repo/backlog").join(name)
+}
+
+fn write_row(at: &Path, name: &str, text: &str) {
+    fs::write(row_path(at, name), text).unwrap();
+}
+
 #[test]
-fn the_table_in_the_threat_model_matches_the_row_files() {
+fn the_row_files_in_the_repo_pass_the_check() {
     let out = backlog(&root(), &["--check"]);
+    assert!(out.status.success(), "{}", stdout(&out));
+    assert!(stdout(&out).starts_with("backlog ok: "), "{}", stdout(&out));
+}
+
+#[test]
+fn the_threat_model_links_to_the_folder_and_holds_no_table() {
+    let doc = fs::read_to_string(root().join("docs/repo/threat-model.md")).unwrap();
+    assert!(doc.contains("](backlog/)"), "no link to the folder");
     assert!(
-        out.status.success(),
-        "run `just backlog`: {}",
-        String::from_utf8_lossy(&out.stdout)
+        !doc.contains("backlog:begin"),
+        "a generated table is committed"
+    );
+    assert!(!doc.contains("| From | Finding |"), "a table is committed");
+}
+
+#[test]
+fn backlog_prints_the_table_from_the_files_and_writes_nothing() {
+    let tmp = copy_of_repo();
+    let at = tmp.path();
+    let doc_before = fs::read(at.join("docs/repo/threat-model.md")).unwrap();
+    write_row(
+        at,
+        "f9-99-r1-01.md",
+        "from: F9-99 r1\nfinding: A new gap | with a bar\nseverity: P2\nclosed-by:\ndecision:\n",
+    );
+    let out = backlog(at, &[]);
+    assert!(out.status.success(), "{}", stdout(&out));
+    let table = stdout(&out);
+    assert!(
+        table.starts_with("| From | Finding | Closed by |\n|---|---|---|\n"),
+        "{table}"
+    );
+    assert!(
+        table.contains("| F9-99 r1 | A new gap \\| with a bar |  |"),
+        "{table}"
+    );
+    let rows = fs::read_dir(at.join("docs/repo/backlog")).unwrap().count();
+    assert_eq!(table.lines().count(), rows + 2, "{table}");
+    assert_eq!(
+        fs::read(at.join("docs/repo/threat-model.md")).unwrap(),
+        doc_before,
+        "backlog must not write the threat model"
     );
 }
 
 #[test]
-fn a_new_row_file_without_a_render_fails_the_check_and_render_fixes_it() {
+fn an_edited_finding_and_a_deleted_file_show_in_the_next_print() {
     let tmp = copy_of_repo();
-    fs::write(
-        tmp.path().join("docs/repo/backlog/f9-99-r1-01.md"),
-        "from: F9-99 r1\nfinding: A new gap\nseverity: P2\nclosed-by:\ndecision:\n",
-    )
-    .unwrap();
-    assert!(!backlog(tmp.path(), &["--check"]).status.success());
-    assert!(backlog(tmp.path(), &[]).status.success());
-    assert!(backlog(tmp.path(), &["--check"]).status.success());
-    let doc = fs::read_to_string(tmp.path().join("docs/repo/threat-model.md")).unwrap();
-    assert!(doc.contains("| F9-99 r1 | A new gap |  |"));
+    let at = tmp.path();
+    write_row(
+        at,
+        "f9-99-r1-01.md",
+        "from: F9-99 r1\nfinding: First words\nseverity: P2\nclosed-by:\ndecision:\n",
+    );
+    write_row(
+        at,
+        "f9-99-r1-02.md",
+        "from: F9-99 r1\nfinding: To be deleted\nseverity: P2\nclosed-by:\ndecision:\n",
+    );
+    write_row(
+        at,
+        "f9-99-r1-01.md",
+        "from: F9-99 r1\nfinding: Edited words\nseverity: P2\nclosed-by: F9-99 · a_test\ndecision:\n",
+    );
+    fs::remove_file(row_path(at, "f9-99-r1-02.md")).unwrap();
+    assert!(backlog(at, &["--check"]).status.success());
+    let table = stdout(&backlog(at, &[]));
+    assert!(
+        table.contains("| F9-99 r1 | Edited words | F9-99 · a_test |"),
+        "{table}"
+    );
+    assert!(!table.contains("First words"), "{table}");
+    assert!(!table.contains("To be deleted"), "{table}");
 }
 
 #[test]
-fn a_hand_edited_table_fails_the_check() {
-    let tmp = copy_of_repo();
-    let path = tmp.path().join("docs/repo/threat-model.md");
-    let doc = fs::read_to_string(&path).unwrap();
-    fs::write(&path, doc.replacen("| F2-05 r1 |", "| F2-05 r9 |", 1)).unwrap();
-    assert!(!backlog(tmp.path(), &["--check"]).status.success());
+fn check_fails_on_a_malformed_row_file_and_names_it() {
+    let cases = [
+        (
+            "from: F9-99 r1\nfinding: Gap\nseverity: P2\nowner: me\n",
+            "bad line",
+        ),
+        ("from: F9-99 r1\nseverity: P2\n", "missing `finding`"),
+        ("finding: Gap\nseverity: P2\n", "missing `from`"),
+        ("from: F9-99 r1\nfinding: Gap\nseverity: high\n", "severity"),
+        (
+            "<<<<<<< HEAD\nfrom: F9-99 r1\n=======\nfrom: F9-99 r2\n>>>>>>> item\nfinding: Gap\nseverity: P2\n",
+            "conflict markers",
+        ),
+    ];
+    for (text, want) in cases {
+        let tmp = copy_of_repo();
+        write_row(tmp.path(), "f9-99-r1-01.md", text);
+        let out = backlog(tmp.path(), &["--check"]);
+        assert!(!out.status.success(), "{text:?} passed the check");
+        let said = stdout(&out);
+        assert!(
+            said.contains("f9-99-r1-01.md") && said.contains(want),
+            "{text:?}: {said}"
+        );
+    }
 }
 
 #[test]
 fn open_lists_only_rows_with_no_closed_by_and_no_decision() {
     let tmp = copy_of_repo();
     let out = backlog(tmp.path(), &["--open"]);
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = stdout(&out);
     assert!(out.status.success(), "{text}");
     assert!(text.contains("`--top= 5` (space after `=`)"), "{text}");
     assert!(
@@ -100,6 +184,7 @@ fn open_lists_only_rows_with_no_closed_by_and_no_decision() {
 fn git(at: &Path, args: &[&str]) -> Output {
     Command::new("git")
         .current_dir(at)
+        .env("GIT_EDITOR", "true")
         .args([
             "-c",
             "user.name=t",
@@ -123,190 +208,34 @@ fn git_ok(at: &Path, args: &[&str]) {
     );
 }
 
-/// Two branches that each add a row, the rows sorting next to each other,
-/// conflict in the generated table. `just backlog` repairs the file.
 #[test]
-fn a_rebase_conflict_in_the_table_is_repaired_by_render() {
+fn two_branches_that_add_adjacent_rows_rebase_with_no_conflict() {
     let tmp = copy_of_repo();
     let at = tmp.path();
     let row = |n: &str| {
-        fs::write(
-            at.join(format!("docs/repo/backlog/f9-99-r1-{n}.md")),
-            format!("from: F9-99 r1\nfinding: Gap {n}\nseverity: P2\nclosed-by:\ndecision:\n"),
-        )
-        .unwrap();
+        write_row(
+            at,
+            &format!("f9-99-r1-{n}.md"),
+            &format!("from: F9-99 r1\nfinding: Gap {n}\nseverity: P2\nclosed-by:\ndecision:\n"),
+        );
     };
     git_ok(at, &["init", "-q", "-b", "dev"]);
     git_ok(at, &["add", "-A"]);
     git_ok(at, &["commit", "-q", "-m", "base"]);
     git_ok(at, &["checkout", "-q", "-b", "item"]);
     row("02");
-    assert!(backlog(at, &[]).status.success());
     git_ok(at, &["add", "-A"]);
     git_ok(at, &["commit", "-q", "-m", "item row"]);
     git_ok(at, &["checkout", "-q", "dev"]);
     row("01");
-    assert!(backlog(at, &[]).status.success());
     git_ok(at, &["add", "-A"]);
     git_ok(at, &["commit", "-q", "-m", "dev row"]);
     git_ok(at, &["checkout", "-q", "item"]);
-
-    let rebase = git(at, &["rebase", "dev"]);
-    assert!(!rebase.status.success(), "expected a conflict");
-    let doc_path = at.join("docs/repo/threat-model.md");
-    let doc = fs::read_to_string(&doc_path).unwrap();
-    assert!(doc.contains("<<<<<<<"), "the table has conflict markers");
-    assert!(!backlog(at, &["--check"]).status.success());
-
-    // Leave the markers in place: `just backlog` must repair them.
-    assert!(backlog(at, &[]).status.success());
-    let doc = fs::read_to_string(&doc_path).unwrap();
-    assert!(!doc.contains("<<<<<<<") && !doc.contains(">>>>>>>"));
-    assert!(doc.contains("| F9-99 r1 | Gap 01 |") && doc.contains("| F9-99 r1 | Gap 02 |"));
+    git_ok(at, &["rebase", "dev"]);
     assert!(backlog(at, &["--check"]).status.success());
-
-    git_ok(at, &["add", "-A"]);
-    let cont = Command::new("git")
-        .current_dir(at)
-        .env("GIT_EDITOR", "true")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "rebase",
-            "--continue",
-        ])
-        .output()
-        .unwrap();
+    let table = stdout(&backlog(at, &[]));
     assert!(
-        cont.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cont.stderr)
+        table.contains("| F9-99 r1 | Gap 01 |") && table.contains("| F9-99 r1 | Gap 02 |"),
+        "{table}"
     );
-    assert!(backlog(at, &["--check"]).status.success());
-}
-
-/// Append `suffix` to line `idx` (0-based) of the threat model.
-fn edit_prose(at: &Path, idx: usize, suffix: &str) {
-    let path = at.join("docs/repo/threat-model.md");
-    let doc = fs::read_to_string(&path).unwrap();
-    let mut lines: Vec<String> = doc.lines().map(String::from).collect();
-    lines[idx].push_str(suffix);
-    fs::write(&path, lines.join("\n") + "\n").unwrap();
-}
-
-/// Start a rebase of `item` onto `dev` where each side adds a row (adjacent
-/// in the table) and edits one prose line of the threat model. Leaves the
-/// repo in the conflicted state.
-fn conflicted_rebase(at: &Path, item_line: usize, dev_line: usize) {
-    let row = |n: &str| {
-        fs::write(
-            at.join(format!("docs/repo/backlog/f9-98-r1-{n}.md")),
-            format!("from: F9-98 r1\nfinding: Gap {n}\nseverity: P2\nclosed-by:\ndecision:\n"),
-        )
-        .unwrap();
-    };
-    assert!(
-        !fs::read_to_string(at.join("docs/repo/threat-model.md"))
-            .unwrap()
-            .is_empty()
-    );
-    git_ok(at, &["init", "-q", "-b", "dev"]);
-    git_ok(at, &["add", "-A"]);
-    git_ok(at, &["commit", "-q", "-m", "base"]);
-    git_ok(at, &["checkout", "-q", "-b", "item"]);
-    row("02");
-    edit_prose(at, item_line, " (ITEM PROSE)");
-    assert!(backlog(at, &[]).status.success());
-    git_ok(at, &["add", "-A"]);
-    git_ok(at, &["commit", "-q", "-m", "item"]);
-    git_ok(at, &["checkout", "-q", "dev"]);
-    row("01");
-    edit_prose(at, dev_line, " (DEV PROSE)");
-    assert!(backlog(at, &[]).status.success());
-    git_ok(at, &["add", "-A"]);
-    git_ok(at, &["commit", "-q", "-m", "dev"]);
-    git_ok(at, &["checkout", "-q", "item"]);
-    let rebase = git(at, &["rebase", "dev"]);
-    assert!(!rebase.status.success(), "expected a conflict");
-}
-
-/// The documented merge flow: both sides edit prose outside the table (on
-/// different lines) and add adjacent rows. Leave the markers, run
-/// `just backlog`, `git add`, `git rebase --continue`: both prose edits stay.
-#[test]
-fn the_documented_merge_flow_keeps_prose_edits_from_both_sides() {
-    let tmp = copy_of_repo();
-    let at = tmp.path();
-    conflicted_rebase(at, 0, 19);
-    let doc_path = at.join("docs/repo/threat-model.md");
-    assert!(fs::read_to_string(&doc_path).unwrap().contains("<<<<<<<"));
-
-    let out = backlog(at, &[]);
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let doc = fs::read_to_string(&doc_path).unwrap();
-    assert!(!doc.contains("<<<<<<<") && !doc.contains(">>>>>>>") && !doc.contains("\n=======\n"));
-    assert!(doc.contains("(ITEM PROSE)"), "item's prose edit lost");
-    assert!(doc.contains("(DEV PROSE)"), "dev's prose edit lost");
-    assert!(doc.contains("| F9-98 r1 | Gap 01 |") && doc.contains("| F9-98 r1 | Gap 02 |"));
-
-    git_ok(at, &["add", "docs/repo/threat-model.md"]);
-    let cont = Command::new("git")
-        .current_dir(at)
-        .env("GIT_EDITOR", "true")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "rebase",
-            "--continue",
-        ])
-        .output()
-        .unwrap();
-    assert!(
-        cont.status.success(),
-        "{}",
-        String::from_utf8_lossy(&cont.stderr)
-    );
-    let doc = fs::read_to_string(&doc_path).unwrap();
-    assert!(doc.contains("(ITEM PROSE)") && doc.contains("(DEV PROSE)"));
-    assert!(backlog(at, &["--check"]).status.success());
-}
-
-/// Both sides edit the same prose line, so a marker sits outside the table.
-/// `just backlog` must refuse and leave the file as it is.
-#[test]
-fn a_conflict_marker_outside_the_table_makes_render_refuse() {
-    let tmp = copy_of_repo();
-    let at = tmp.path();
-    conflicted_rebase(at, 0, 0);
-    let doc_path = at.join("docs/repo/threat-model.md");
-    let before = fs::read(&doc_path).unwrap();
-
-    let out = backlog(at, &[]);
-    assert!(!out.status.success(), "render must refuse");
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        err.contains("conflict markers outside the generated table"),
-        "{err}"
-    );
-    assert_eq!(fs::read(&doc_path).unwrap(), before, "file must not change");
-}
-
-#[test]
-fn check_fails_when_the_file_has_any_conflict_marker() {
-    let tmp = copy_of_repo();
-    let path = tmp.path().join("docs/repo/threat-model.md");
-    assert!(backlog(tmp.path(), &["--check"]).status.success());
-    let doc = fs::read_to_string(&path).unwrap();
-    fs::write(&path, format!("<<<<<<< HEAD\n{doc}")).unwrap();
-    let out = backlog(tmp.path(), &["--check"]);
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("conflict markers"));
 }

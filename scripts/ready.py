@@ -4,11 +4,10 @@
 Run it in the item worktree, through mise: `mise exec -- just ready`.
 
   1. rebase    rebase the branch onto the dev branch (AGENTS.md); a conflict
-               only in the generated backlog table is re-rendered, any other
-               conflict stops here
+               stops here
   2. check     just check
-  3. lint      just lint        (reported; a gate once F3-09 lands)
-  4. fmt       cargo fmt --check (reported; a gate once F3-09 lands)
+  3. lint      just lint        (Clippy, the crate, comment and wait checks)
+  4. fmt       cargo fmt --check
   5. test      just test        (under the loop lock, as are 6-9)
   6. wasm      just wasm-check
   7. container just docker <unique tag> and just docker-test, when Docker or
@@ -20,11 +19,9 @@ Run it in the item worktree, through mise: `mise exec -- just ready`.
 
 The last line is one of these (exit status 0 means ready):
   READY: every check passed on <sha>, <rebase>
-  READY (lint or format issues: <steps>): every gate passed on <sha>, <rebase>
-      while lint and fmt are reported, not gates (until F3-09); the
-      orchestrator sends this to a Haiku fixer
   NOT READY: failed: <steps> (lint or format only); on <sha>, <rebase>
-      once lint and fmt are gates (F3-09), when only they failed
+      when only lint or fmt failed; the orchestrator sends this to a Haiku
+      fixer (decision 0013)
   NOT READY: failed: <steps>; on <sha>, <rebase>
 Python stdlib only.
 """
@@ -34,13 +31,11 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import looplib  # noqa: E402
-from looplib import LoopError, git, mise, run, stream  # noqa: E402
+import looplib
+from looplib import LoopError, git, mise, run, stream
 
 REPEAT = 5
 MSVC = "x86_64-pc-windows-msvc"
-# Decision 0013: F3-09 makes lint and format gates; then this set is empty.
-REPORT_ONLY = {"lint", "fmt"}
 CONTAINER_FILES = re.compile(
     r"^(docker/|\.dockerignore$|tests/e2e/tests/container\.rs$|tests/e2e/src/container\.rs$|(.*/)?Dockerfile)"
 )
@@ -98,7 +93,7 @@ def added_tests(top, base):
 class Ready:
     def __init__(self, top):
         self.top = top
-        self.results = []  # (step, status, note): status is ok, FAIL or skipped
+        self.results = []
 
     def record(self, step, status, note=""):
         self.results.append((step, status, note))
@@ -198,13 +193,9 @@ class Ready:
         for step, status, note in self.results:
             print(f"  {step:<10} {status}{'  (' + note + ')' if note else ''}")
         failed = [s for s, st, _ in self.results if st == "FAIL"]
-        gates = [s for s in failed if s not in REPORT_ONLY]
         where = f"on {head}, {rebased}"
         if not failed:
             print(f"READY: every check passed {where}")
-            return 0
-        if not gates:
-            print(f"READY (lint or format issues: {', '.join(failed)}): every gate passed {where}")
             return 0
         only = " (lint or format only)" if set(failed) <= {"lint", "fmt"} else ""
         print(f"NOT READY: failed: {', '.join(failed)}{only}; {where}")

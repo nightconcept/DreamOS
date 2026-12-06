@@ -54,6 +54,10 @@ fn unknown(table: &toml::Table, known: &[&str], prefix: &str) -> Result<(), Stri
 
 impl ShellConfig {
     /// Parse the file. An error is one line.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn parse(text: &str) -> Result<ShellConfig, String> {
         let table: toml::Table = text.parse().map_err(|e: toml::de::Error| {
             let line = e

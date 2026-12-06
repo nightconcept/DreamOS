@@ -89,6 +89,10 @@ impl Column {
 
 /// The text for the value at the end of a line, for a terminal `cols`
 /// wide. `Err` is the one-line message for a line that goes past a limit.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn display(value: &Value, cols: u16, steps: &mut u64) -> Result<String, Error> {
     let text = draw(value, usize::from(cols.max(1)), steps)?;
     // A table stops adding rows before the limit, but a frame alone (on a
@@ -101,6 +105,11 @@ pub fn display(value: &Value, cols: u16, steps: &mut u64) -> Result<String, Erro
     Ok(text)
 }
 
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
     match value {
         Value::Nothing => Ok(String::new()),
@@ -188,6 +197,10 @@ fn draw(value: &Value, avail: usize, steps: &mut u64) -> Result<String, Error> {
 /// A table with a header row and a `#` column: `shown` rows of the
 /// `count` there are. `cell(row, column)` gives the value of a row in a
 /// column, or `None` if that row has no such column (an empty cell).
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn table<'v>(
     columns: &[&str],
     cell: impl Fn(usize, usize) -> Option<&'v Value>,
@@ -227,6 +240,10 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// A box with one word in it, for an empty list or record.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn empty_box(text: &str) -> String {
     let line = "─".repeat(text.chars().count() + 2);
     let border = |s: &str| Role::TableBorder.paint(s);
@@ -286,6 +303,10 @@ fn terminal_safe(text: &str) -> String {
 
 /// The length of the color sequence (`ESC [`, digits, `;` and `:`, then
 /// `m`) at the start of `text`, if there is one.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn sgr_len(text: &str) -> Option<usize> {
     let body = text.strip_prefix("\x1b[")?;
     let params = body
@@ -301,6 +322,10 @@ fn index_cell(i: usize) -> Cell {
 
 /// A cell for user text: read at most `limit` cells of width, with control
 /// characters shown as a space (tab, line breaks) or `?`.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn text_cell(
     text: &str,
     limit: usize,
@@ -366,6 +391,10 @@ fn value_cell(value: &Value, limit: usize, steps: &mut u64) -> Result<Cell, Erro
 
 /// The width of a drawing with these column widths: `│ a │ b │`, and a last
 /// `…` column if `more`.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn total(widths: &[usize], more: bool) -> usize {
     1 + widths.iter().map(|w| w + 3).sum::<usize>() + if more { 4 } else { 0 }
 }
@@ -374,6 +403,11 @@ fn total(widths: &[usize], more: bool) -> usize {
 /// `avail` wide. `hidden` says columns were already left out. At least
 /// `min_cols` columns are kept. Returns the widths of the kept columns and
 /// whether a `…` column follows them.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn fit(columns: &[Column], avail: usize, hidden: bool, min_cols: usize) -> (Vec<usize>, bool) {
     let n = columns.len();
     let natural: Vec<usize> = columns.iter().map(|c| c.natural).collect();
@@ -440,6 +474,10 @@ fn fit(columns: &[Column], avail: usize, hidden: bool, min_cols: usize) -> (Vec<
 
 /// Draw a cell's text in `width` cells: cut with `…` if it is too wide, and
 /// padded to its alignment.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn draw_cell(out: &mut String, cell: &Cell, width: usize) {
     if cell.width <= width {
         let pad = width - cell.width;
@@ -477,6 +515,10 @@ fn draw_cell(out: &mut String, cell: &Cell, width: usize) {
 }
 
 /// A border line: `╭───┬───╮` and the like.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn border_line(widths: &[usize], left: &str, middle: &str, right: &str) -> String {
     let parts: Vec<String> = widths.iter().map(|w| "─".repeat(w + 2)).collect();
     Role::TableBorder.paint(&format!("{left}{}{right}", parts.join(middle)))
@@ -484,6 +526,11 @@ fn border_line(widths: &[usize], left: &str, middle: &str, right: &str) -> Strin
 
 /// Fit and draw the columns. `count` is the number of rows (or fields) the
 /// value has, which can be more than the cells read.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn grid(
     columns: Vec<Column>,
     avail: usize,

@@ -1,0 +1,6 @@
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "a fixed sleep races what it waits for: wait on an observable condition with dream_e2e::wait_until or Term::expect (tests/e2e/src/lib.rs)" },
+  { path = "tokio::time::sleep", reason = "a fixed sleep races what it waits for: wait on an observable condition with dream_e2e::wait_until or Term::expect (tests/e2e/src/lib.rs)" },
+  { path = "std::time::Instant::now", reason = "tests do not read the clock: measure with dream_e2e::Stopwatch and wait with dream_e2e::wait_until (tests/e2e/src/lib.rs)" },
+  { path = "std::time::SystemTime::now", reason = "tests do not read the clock: measure with dream_e2e::Stopwatch and wait with dream_e2e::wait_until (tests/e2e/src/lib.rs)" },
+]

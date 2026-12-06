@@ -33,6 +33,9 @@ dream.expect_stdout("Data:", Duration::from_secs(5))?;  // dream.stdout(): all s
 let reload = dream.socket("/__dream/reload")?;           // any WebSocket path
 dream.interrupt()?;                                      // SIGINT (unix only)
 let status = dream.wait_exit(Duration::from_secs(5))?;
+dream_e2e::wait_until("the suite started", WAIT, || count() > 0)?;  // poll a condition
+let term = dream_e2e::wait_for("a session", WAIT, || Ok(try_open()?))?;  // poll for a value
+let took = Stopwatch::start();                           // took.elapsed(), for time limits
 ```
 
 - The binary comes from `DREAM_BIN`, or `target/debug/dream[.exe]` if that is
@@ -126,6 +129,16 @@ each user-facing feature how to drive it and what output proves it works.
 it cannot rot, and checks that each builtin family in `help` has a feature
 file.
 
+## Hostile input
+
+`tests/e2e/tests/hostile.rs` takes every builtin from `help` (so a new
+builtin is covered on day one) and runs it with empty, huge, deeply nested,
+extreme-number (negative, `i64::MIN`/`MAX`, NaN, Infinity), Unicode and
+wrong-type input, as arguments and piped in. Each line must end within the
+harness wait with a value or an `Error: drsh::<name>` error, with no panic,
+no `drsh::shell::internal` and no Rust debug text, and the session must
+still answer `1 + 1`. `sleep` gets only arguments that fail or end at once.
+
 ## Seeing the page
 
 To see the page, use the `dream-screenshot` skill (`.claude/skills/dream-screenshot/`).
@@ -143,7 +156,12 @@ The loop tooling (`scripts/ready.py`, `.claude/skills/orchestrate/scripts/loop.p
 - Use one behavior per test, named for what the user sees.
 - Expected values are literals or recorded fixtures. Never compute them the
   same way that the code does.
-- Wait on output with `expect`. Never sleep a fixed time.
+- Wait on output with `expect`, or on a condition with `wait_until` or
+  `wait_for`. Never sleep a fixed time, and never read the clock: measure
+  with `Stopwatch`. Clippy enforces both (`tests/e2e/clippy.toml`), and
+  `scripts/lint/waits.py` bans Playwright's `waitForTimeout`.
+- `tests/e2e/tests/lint_gates.rs` proves each lint gate (decision 0013): each
+  check fails on a real past mistake and passes on its fix.
 - Tests run on Linux and Windows. Use temp dirs and `std::path`.
 - Browser tests start the binary with `startDream({ home })` from
   `tests/browser/dream.mjs` (temp `DREAM_HOME`, `--port 0 --no-open

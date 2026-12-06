@@ -6,8 +6,8 @@ Every agent in this repo obeys these rules.
    named in `AGENTS.md`. Never commit to `main`.
 2. Write e2e tests only. They drive the real binary. See
    [testing.md](testing.md).
-3. Finish with `just fmt` and `just lint` to tidy. Lint and format are not
-   gates until F3-09; `just ready` reports them.
+3. Finish with `just fmt` and `just lint`. Both are CI gates (decision
+   0013): fix what `just lint` names, the way its message says.
 4. Do not report done until `mise exec -- just ready` ends with a `READY`
    line.
 5. Do not weaken, skip or delete a test to make it pass.
@@ -22,6 +22,36 @@ Every agent in this repo obeys these rules.
 10. Use Conventional Commits, and add the trailer `Dream-Item: <id>` to item
    commits.
 11. Do not push. `loop.py start <id> reviewer` pushes the item branch and starts CI during the review, and `loop.py merge` checks it. The orchestrator merges and pushes the dev branch.
+12. Write no code comments outside decision 0013's keep list: license
+    headers, doc comments on public API (`pub`), `// SAFETY:` before
+    `unsafe`, and links to an issue, RFC or `docs/decisions/` record. Say it
+    in the code instead. Every `#[allow(...)]` has a `reason = "..."`.
+13. Use a banned API only in the module that owns it (the Clippy reasons in
+    `clippy.toml` and `tests/e2e/clippy.toml` name it). Tests wait on an
+    observable condition (`wait_until`, `wait_for`, `Terminal::expect`),
+    never on a fixed sleep.
+
+## What enforces each rule
+
+Decision 0013: a rule is enforced at the strongest level that works, and
+prose is the last resort. `just lint` and `cargo fmt --check` run in CI.
+
+| Rule | Enforced by |
+|---|---|
+| 1. One item per branch | `loop.py start` cuts the branch and worktree |
+| 2. e2e tests only | review |
+| 3. Format and lint | CI `lint` job: `cargo fmt --all --check`, `just lint` |
+| 4. `just ready` before done | the loop reads its last line |
+| 5. No weakened tests | review (test tampering pass); `just ready` reruns new tests 5 times |
+| 6. No ROADMAP or PRD edits | review |
+| 7. No placeholders | review |
+| 8. drsh is pure; only dream does I/O | `scripts/lint/crates.py` (crate boundaries); Clippy `disallowed-methods` in `clippy.toml`; `just wasm-check` |
+| 9. Sealed builtins | review; `tests/e2e/tests/hostile.rs` runs every builtin |
+| 10. Conventional Commits | review |
+| 11. Do not push | `loop.py` pushes |
+| 12. Comments and allow reasons | `scripts/lint/comments.py`, allowlists in `scripts/lint/allow/` that only shrink |
+| 13. Banned APIs and fixed sleeps | Clippy `disallowed-methods` (`clippy.toml`, `tests/e2e/clippy.toml`); `scripts/lint/waits.py` for Playwright's `waitForTimeout` |
+| drsh: no `unwrap`, unchecked arithmetic, lossy casts or indexing | Clippy lints in `crates/drsh/Cargo.toml`; `dream` denies `unwrap_used` |
 
 **Open choices:** when the specs do not settle a behavior, pick the option an
 LLM agent would most likely predict: Nushell first, then common POSIX and CLI
@@ -34,8 +64,8 @@ model and Danny's decision records always win.
 
 Each row of the hardening backlog in [threat-model.md](threat-model.md) is one
 file, `docs/repo/backlog/<from>-<n>.md` (for example `f2-02-r1-01.md`: the
-item and review that found it, lowercase, then a two-digit number). The table
-in the threat model is generated from the files. Never edit it by hand.
+item and review that found it, lowercase, then a two-digit number). The files
+are the only copy: no table is committed. `just backlog` prints the table.
 
 A file has one `key: value` line per field:
 
@@ -52,15 +82,6 @@ decision:
 - **Close a row:** set `closed-by` to the item and the test that proves it.
 - **Decide a row:** set `decision` (for example `moved to F3-06`). A row with a
   decision and no `closed-by` shows the decision in the table.
-- Then run `just backlog` to render the table, and commit the files and the
-  table together. `just backlog --open` lists rows with no `closed-by` and no
-  decision. `just test` fails when the table and the files disagree.
-- **Rebase conflicts in the table:** two branches that change rows next to
-  each other conflict in `threat-model.md`, never in the row files.
-  `just ready` and `loop.py merge` apply this rule themselves. By hand: if
-  that is the only conflicted file, leave the conflict markers, run `just backlog`
-  (it re-renders the table and keeps both sides' edits outside it), check that
-  no markers remain, `git add docs/repo/threat-model.md`, and
-  `git rebase --continue`. If `just backlog` refuses (markers outside the
-  generated table, or a conflict in a backlog row file), abort the rebase and
-  start a fixer. Do not edit the table by hand.
+- Commit the row files. `just backlog --open` lists rows with no `closed-by`
+  and no decision. `just backlog --check` (and `just test`) fails on a
+  malformed row file.

@@ -51,7 +51,7 @@ todo ─▶ implementing ─▶ reviewing ─┬─ PASS ─▶ merge into dev/x
 - Tests are e2e against the real binary, so they are hard to game.
 - The reviewer treats a weakened test or an edit to `docs/ROADMAP.md` or the PRD as a
   blocking failure.
-- Lint and format are tidy tools until F3-09 makes them gates (decision 0013).
+- Lint and format are CI gates (decision 0013). A failure that is only lint or format goes to a Haiku fixer.
   `just ready` already reports them.
 
 ## Where Danny comes in

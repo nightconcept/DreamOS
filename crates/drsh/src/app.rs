@@ -147,7 +147,7 @@ impl ParamType {
     fn accept(self, value: Value) -> Option<Value> {
         match (self, value) {
             (ParamType::Any, v) => Some(v),
-            (ParamType::Float, Value::Int(n)) => Some(Value::Float(n as f64)),
+            (ParamType::Float, Value::Int(n)) => Some(Value::Float(crate::value::widen(n))),
             (ParamType::Number, v @ (Value::Int(_) | Value::Float(_))) => Some(v),
             (ParamType::List, v @ (Value::List(_) | Value::Table { .. })) => Some(v),
             (t, v) if t.name() == v.type_name() => Some(v),
@@ -507,6 +507,11 @@ impl Eval<'_> {
     /// A param is given by position, or as a flag (`--top 5`, `--top=5`).
     /// A bool param is a switch: `--verbose` alone is true, and
     /// `--verbose=false` sets it.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn bind(
         &mut self,
         app: &str,

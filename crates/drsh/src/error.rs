@@ -156,6 +156,10 @@ impl Error {
     /// Point at line `line`, column `column` (1-based, in characters) of
     /// the file at `path`, whose text is `text`, with `label`. The span
     /// covers the word that starts there.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn in_file(
         mut self,
         path: &str,
@@ -196,6 +200,10 @@ impl Error {
 
     /// The text for the terminal, for an error in `line`, on a terminal
     /// `cols` wide. Each row ends with `\r\n`.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn render(&self, line: &str, cols: u16) -> String {
         let error = &self.0;
         let gutter = |s: &str| Role::ErrorGutter.paint(s);
@@ -265,6 +273,10 @@ struct Source {
 }
 
 impl Source {
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn new(line: &str, span: Span, room: usize) -> Source {
         let room = room.max(8);
         // Each character, shown safely (no control characters), with its
@@ -332,6 +344,10 @@ impl Source {
     }
 
     /// `──┬──` under the span.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn underline(&self) -> String {
         let mid = self.width / 2;
         format!(
@@ -345,6 +361,10 @@ impl Source {
     /// `╰── label` under the `┬`, with the label cut to the room left (it
     /// ends in `…`), so the row never wraps on a narrow terminal. The `×`
     /// line above always has the whole message.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn marker(&self, label: &str) -> String {
         let indent = self.at + self.width / 2;
         let left = self.room.saturating_sub(indent + 4);

@@ -1,5 +1,11 @@
 //! Generates `drsh::theme` from `web/theme/tokyo-night.json`, the only place
 //! where colors are defined. The output goes to `$OUT_DIR/theme.rs`.
+#![allow(
+    clippy::disallowed_methods,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "a build script: it reads and writes files at compile time, and a panic on our own JSON is a build error"
+)]
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

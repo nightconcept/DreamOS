@@ -38,6 +38,10 @@ fn cells(chars: &[char]) -> usize {
 
 impl Editor {
     /// The cells from the `❯` to the end of the text.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn cells(&self) -> usize {
         SYMBOL_CELLS + cells(&self.buf)
     }
@@ -53,6 +57,10 @@ impl Editor {
         self.dirty = Dirty::Full;
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn insert(&mut self, c: char) {
         let at_end = self.cursor == self.buf.len();
         self.buf.insert(self.cursor, c);
@@ -67,6 +75,10 @@ impl Editor {
         };
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn backspace(&mut self) {
         if self.cursor > 0 {
             self.cursor -= 1;
@@ -86,6 +98,10 @@ impl Editor {
         self.move_to(self.cursor.saturating_sub(1));
     }
 
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn right(&mut self) {
         self.move_to((self.cursor + 1).min(self.buf.len()));
     }
@@ -113,6 +129,10 @@ impl Editor {
     }
 
     /// Draw what changed since the last draw.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn flush(&mut self, symbol: Role, cols: u16) -> String {
         match std::mem::take(&mut self.dirty) {
             Dirty::Clean => String::new(),
@@ -141,6 +161,11 @@ impl Editor {
     /// Go to the start of the line, clear to the end of the screen, write
     /// `❯ ` and the text, then put the cursor in its place. A line longer than
     /// the terminal wraps onto more rows.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn draw(&mut self, symbol: Role, cols: usize) -> String {
         let mut s = String::new();
         if self.row > 0 {
@@ -220,6 +245,11 @@ impl History {
     }
 
     /// Drop the oldest lines past the limits.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn trim(&mut self) {
         let mut cut = 0;
         while self.lines.len() - cut > MAX_HISTORY
@@ -237,6 +267,10 @@ impl History {
     }
 
     /// Add a run line. Blank lines and repeats of the last line are skipped.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn push(&mut self, line: &str) {
         if !line.trim().is_empty() && self.lines.last().map(String::as_str) != Some(line) {
             self.lines.push(line.to_owned());
@@ -255,6 +289,11 @@ impl History {
 
     /// The previous entry. `current` is the line on screen, kept as the
     /// draft when the walk starts.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn up(&mut self, current: &str) -> Option<String> {
         let pos = match self.pos {
             None if self.lines.is_empty() => return None,
@@ -270,6 +309,11 @@ impl History {
     }
 
     /// The next entry, and after the newest, the draft.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub fn down(&mut self) -> Option<String> {
         let pos = self.pos?;
         if pos + 1 < self.lines.len() {

@@ -489,6 +489,11 @@ impl State {
     /// Edit with `keys`, in order. While a line waits, Ctrl-C stops it and
     /// drops the keys typed before it; other keys wait in
     /// [`State::typed`].
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn feed(&mut self, keys: Vec<Key>, host: &mut dyn Host, out: &mut Out) {
         let mut i = 0;
         while i < keys.len() {
@@ -577,6 +582,10 @@ impl State {
     ///
     /// `interrupted`: Ctrl-C came while it ran (see [`eval::Ctx`]). `true`
     /// if that stopped one of its app calls.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn enter(&mut self, host: &mut dyn Host, out: &mut Out, interrupted: bool) -> bool {
         let cols = host.term_size().cols;
         let line = self.editor.text();
@@ -670,6 +679,10 @@ impl State {
     /// Repaint the `❯` of a line that was running, now that it has ended.
     /// Call it before anything else is written, while the cursor is still
     /// one row below the line's last row. It saves and restores the cursor.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn restore_symbol(running: &Running, failed: bool, host: &mut dyn Host, out: &mut Out) {
         // The cursor is one row below the line's last row. A resize while the
         // line waited reflowed the wrapped line, so count its rows at the

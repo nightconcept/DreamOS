@@ -18,6 +18,10 @@ struct Local {
     minute: i64,
 }
 
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn local(t: Time) -> Local {
     let secs = t.unix_ms.div_euclid(1000) + i64::from(t.offset_min) * 60;
     let days = secs.div_euclid(86_400);
@@ -51,6 +55,10 @@ pub fn hm(t: Time) -> String {
 }
 
 /// `Thu Dec 4 20:14`
+#[allow(
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn login(t: Time) -> String {
     let l = local(t);
     format!(
@@ -60,6 +68,10 @@ pub fn login(t: Time) -> String {
 }
 
 /// `2026-12-04T20:14:05-08:00`: the local time with its UTC offset.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub fn rfc3339(t: Time) -> String {
     let l = local(t);
     let second = t.unix_ms.div_euclid(1000).rem_euclid(60);

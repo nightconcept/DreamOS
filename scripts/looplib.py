@@ -25,9 +25,7 @@ from pathlib import Path
 DEV_RE = re.compile(r"The dev branch is `(dev/[^`]+)`")
 HELD_ENV = "DREAM_LOOP_LOCK_HELD"
 WAIT_ENV = "DREAM_LOOP_LOCK_WAIT"
-BACKLOG_TABLE = "docs/repo/threat-model.md"
 RUNS_LOG = ".claude/loop/runs.md"
-MARKER = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.M)
 
 
 class LoopError(Exception):
@@ -147,40 +145,23 @@ def union(text):
 def rebase_onto(worktree, onto):
     """Rebase the branch checked out in `worktree` onto `onto`.
 
-    A conflict only in the generated backlog table is repaired by re-rendering
-    it (docs/repo/agent-rules.md); a conflict in the run log keeps both sides'
-    lines. Any other conflict aborts the rebase and raises LoopError naming the
-    files. Returns True if the head moved.
+    A conflict in the run log keeps both sides' lines. Any other conflict
+    aborts the rebase and raises LoopError naming the files. Returns True if
+    the head moved.
     """
     before = git(worktree, "rev-parse", "HEAD")
     env = dict(os.environ, GIT_EDITOR="true")
     proc = run(["git", "rebase", onto], cwd=worktree, env=env)
     while proc.returncode != 0:
         conflicted = git(worktree, "diff", "--name-only", "--diff-filter=U").split()
-        if not conflicted or not set(conflicted) <= {BACKLOG_TABLE, RUNS_LOG}:
+        if conflicted != [RUNS_LOG]:
             git(worktree, "rebase", "--abort", check=False)
             if not conflicted:
                 raise LoopError(f"rebase onto {onto} failed:\n{proc.stdout.strip()}")
             raise LoopError(f"rebase onto {onto} conflicts in: {', '.join(conflicted)}")
-        if RUNS_LOG in conflicted:
-            runs = Path(worktree) / RUNS_LOG
-            runs.write_text(union(runs.read_text(encoding="utf-8")), encoding="utf-8", newline="")
-            git(worktree, "add", RUNS_LOG)
-        if BACKLOG_TABLE not in conflicted:
-            proc = run(["git", "rebase", "--continue"], cwd=worktree, env=env)
-            continue
-        render = run(
-            [sys.executable, str(Path(worktree) / "scripts" / "backlog.py"), "--root", str(worktree)],
-            cwd=worktree,
-        )
-        table = (Path(worktree) / BACKLOG_TABLE).read_text(encoding="utf-8")
-        if render.returncode != 0 or MARKER.search(table):
-            git(worktree, "rebase", "--abort", check=False)
-            raise LoopError(
-                f"rebase onto {onto} conflicts in {BACKLOG_TABLE} and `just backlog` "
-                f"could not repair it: {render.stdout.strip()}"
-            )
-        git(worktree, "add", BACKLOG_TABLE)
+        runs = Path(worktree) / RUNS_LOG
+        runs.write_text(union(runs.read_text(encoding="utf-8")), encoding="utf-8", newline="")
+        git(worktree, "add", RUNS_LOG)
         proc = run(["git", "rebase", "--continue"], cwd=worktree, env=env)
     return git(worktree, "rev-parse", "HEAD") != before
 

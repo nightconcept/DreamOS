@@ -1,5 +1,5 @@
 # DreamOS. Keep recipes thin; logic lives in scripts/ (Python 3.13, stdlib only).
-# All outputs go to target/. Lint and format are tidy tools, never gates.
+# All outputs go to target/. Lint and format are CI gates (docs/decisions/0013).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set windows-shell := ["bash", "-euo", "pipefail", "-c"]
@@ -66,13 +66,13 @@ ready:
 locked *args:
     python3 scripts/looplib.py lock -- just "$@"
 
-# format code (tidy only)
+# format code (CI checks it with `cargo fmt --all --check`)
 fmt:
     cargo fmt --all
 
-# lint code (tidy only; fix warnings you introduced)
+# the lint gate: Clippy with warnings denied, then the crate-boundary, comment and wait checks (decision 0013)
 lint:
-    cargo clippy --workspace --all-targets
+    rc=0; cargo clippy --workspace --all-targets --locked -- -D warnings || rc=1; for check in crates comments waits; do python3 scripts/lint/$check.py || rc=1; done; exit $rc
 
 # remove all outputs
 clean:
@@ -98,6 +98,6 @@ screens-publish:
 screens-site:
     python3 scripts/screens.py site
 
-# render the hardening backlog table from docs/repo/backlog/*.md (--check to verify, --open to list open rows)
+# print the hardening backlog table from docs/repo/backlog/*.md (--check to check the files, --open to list open rows)
 backlog *args:
     python3 scripts/backlog.py {{args}}

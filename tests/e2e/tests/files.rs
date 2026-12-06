@@ -914,7 +914,7 @@ fn touch_on_a_big_folder_copies_nothing() -> Result<(), Error> {
         ok(&mut term, &format!("cp one.txt big/f{i}"), "")?;
     }
     // 300 touches of a 4 MiB folder in one line: only the time changes.
-    let started = std::time::Instant::now();
+    let started = dream_e2e::Stopwatch::start();
     ok(&mut term, &format!("touch{}", " big".repeat(300)), "")?;
     assert!(
         started.elapsed() < Duration::from_secs(5),

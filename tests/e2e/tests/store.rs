@@ -369,17 +369,10 @@ fn a_key_that_an_open_tab_uses_gets_a_new_session() -> Result<(), Error> {
         ok(&mut copy, "pwd", "/home")?;
         // Once the first tab is gone, its key gets its session back.
         drop(first);
-        let deadline = std::time::Instant::now() + WAIT;
-        let mut again = loop {
+        let mut again = dream_e2e::wait_for(&format!("{backend}: the key back"), WAIT, || {
             let mut term = resume(&dream, &key)?;
-            if term.session_key(WAIT)? == key {
-                break term;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "{backend}: the key never came back"
-            );
-        };
+            Ok((term.session_key(WAIT)? == key).then_some(term))
+        })?;
         ok(&mut again, "pwd", "/apps")?;
     }
     Ok(())

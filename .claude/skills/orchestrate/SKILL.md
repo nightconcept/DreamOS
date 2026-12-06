@@ -84,7 +84,7 @@ All state lives in files, so a compacted or new session can carry on.
 | reviewer | `CHANGES_REQUESTED` | `loop.py start <id> fixer`. It takes the model from the review's fix class: `mechanical` -> sonnet, `redesign` -> opus. |
 | reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `.claude/loop/escalations.md`. |
 | fixer | done | `loop.py start <id> reviewer` (round N+1). |
-| the agent's `just ready` last line | `READY (lint or format issues: <steps>)` (lint and fmt are reported, not gates, until F3-09), or after F3-09 `NOT READY: failed: <steps> (lint or format only)` | `loop.py start <id> fixer --model haiku --note "lint or format only"`. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
+| the agent's `just ready` last line | `NOT READY: failed: <steps> (lint or format only)` | `loop.py start <id> fixer --model haiku --note "lint or format only"`. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
 | any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
 | any | Crashed or returned nothing | Retry once, then escalate. |
 
@@ -146,9 +146,8 @@ the item in `reviewing`. It:
    dev branch already contains.
 1. Commits any uncommitted loop state on the dev branch
    (`chore(loop): loop state before merging <id>`).
-2. Rebases `item/<id>` onto the dev branch. A conflict only in the generated
-   backlog table is re-rendered with `just backlog`. Any other conflict:
-   it aborts and refuses. Start an `opus` fixer, then review again.
+2. Rebases `item/<id>` onto the dev branch. A conflict only in `runs.md`
+   keeps both sides. Any other conflict: it aborts and refuses. Start an `opus` fixer, then review again.
 3. Compares the rebased patch with the reviewed one (`git patch-id`, docs
    left out). If code changed, it refuses: start a reviewer on the new head.
 4. Refuses until CI is green on the commit it merges, or on an earlier commit
@@ -164,7 +163,7 @@ the item in `reviewing`. It:
    Any other red result resets the dev branch, sets the item to `fixing`, and
    prints the log path: start a fixer with `--note "<log path>"`.
 6. Writes the review's `## P2 for the hardening backlog` items as backlog
-   rows (`<id>-r<N>-NN.md`), re-renders the table, sets the item to `done`,
+   rows (`<id>-r<N>-NN.md`), sets the item to `done`,
    commits the loop state, and removes the worktree and the branch.
 
 If the item changed anything visible (`web/`, rendering, banner), update the

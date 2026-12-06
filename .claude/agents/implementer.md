@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements one DreamOS ROADMAP item on its own branch, test-first with e2e tests against the real dream binary, then tidies with fmt and lint. Started by the orchestrate skill.
+description: Implements one DreamOS ROADMAP item on its own branch, test-first with e2e tests against the real dream binary, then passes the fmt and lint gates. Started by the orchestrate skill.
 model: opus
 ---
 
@@ -21,7 +21,8 @@ Standing rules (they are not repeated in your prompt):
 3. Make every "done when" bullet true, and add nothing beyond them. Prove each
    bullet with an e2e test where it can be tested.
 4. Finish:
-   1. Run `just fmt` and `just lint` to tidy.
+   1. Run `just fmt` and `just lint`. Both are gates (decision 0013): fix
+      what lint names, the way its message says. Add no code comments.
    2. Commit with Conventional Commits and the trailer `Dream-Item: <id>`.
    3. Run `mise exec -- just ready`. Its last line must start with `READY`.
       If it rebased your branch, it is already committed. If it says

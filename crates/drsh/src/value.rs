@@ -157,6 +157,10 @@ impl Value {
 
     /// [`Value::from_json`] with `left` levels of nesting still allowed, so
     /// the recursion is bounded for any input.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn from_json_at(json: &Json, left: usize) -> Result<Value, String> {
         let bad = |what: &str| format!("not a drsh value: {what}");
         if left == 0 {
@@ -378,14 +382,28 @@ pub(crate) fn float_display(f: f64) -> String {
     }
 }
 
+/// `n` as the nearest float: how an int meets a float in arithmetic and
+/// conversions, as in Nushell. Ints past 2^53 round.
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "the one int-to-float conversion; its rounding is drsh's number semantics"
+)]
+pub(crate) fn widen(n: i64) -> f64 {
+    n as f64
+}
+
 /// `512 B`, `1.5 kB`, `3.0 MB`: decimal units, one decimal place.
+#[allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub(crate) fn filesize_display(bytes: i64) -> String {
     const UNITS: [&str; 6] = ["kB", "MB", "GB", "TB", "PB", "EB"];
     if bytes.unsigned_abs() < 1000 {
         return format!("{bytes} B");
     }
-    // An f64 is exact enough for one decimal place of a size.
-    let mut size = bytes as f64 / 1000.0;
+    let mut size = widen(bytes) / 1000.0;
     let mut unit = 0;
     while size.abs() >= 1000.0 && unit < UNITS.len() - 1 {
         size /= 1000.0;
@@ -395,6 +413,10 @@ pub(crate) fn filesize_display(bytes: i64) -> String {
 }
 
 /// `2sec 500ms`, `1day 3hr`, `0sec`: the non-zero parts, largest first.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 pub(crate) fn duration_display(ns: i64) -> String {
     const PARTS: [(u64, &str); 7] = [
         (86_400_000_000_000, "day"),

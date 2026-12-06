@@ -1,9 +1,9 @@
 //! F2-05: the Text builtins (`echo`, `lines`, `split`, `str`, `grep`,
 //! `wrap`). They follow Nushell (decision 0006); `grep` follows `grep -F`.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use dream_e2e::{Dream, Error, Terminal, plain};
+use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain};
 
 const WAIT: Duration = Duration::from_secs(20);
 
@@ -307,7 +307,7 @@ fn help_and_which_know_the_new_commands() -> Result<(), Error> {
 fn hostile_text_fails_cleanly_and_fast() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut term = session(&dream)?;
-    let started = Instant::now();
+    let started = Stopwatch::start();
     let too_much = "Error: drsh::shell::too_much_work\n  × the line does too much work (the limit is 1000000 steps)";
     ok(
         &mut term,

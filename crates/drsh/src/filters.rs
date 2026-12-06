@@ -89,6 +89,10 @@ pub(crate) fn sort_order(a: &Value, b: &Value) -> Ordering {
 }
 
 /// Steps to sort `n` items: about `n log n` comparisons.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "ratchet: checked arithmetic and indexing still to do"
+)]
 fn sort_steps(n: usize) -> u64 {
     let n = n as u64;
     n.saturating_mul(u64::from(u64::BITS - n.leading_zeros()) + 1)
@@ -165,6 +169,10 @@ impl Eval<'_> {
     /// `select <column>...` and `reject <column>...`. A column that no row
     /// has is an error. With `select`, a row that lacks a column that other
     /// rows have gets nothing in it, as in Nushell.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn select(
         &mut self,
         c: &Args<'_>,
@@ -214,6 +222,10 @@ impl Eval<'_> {
     }
 
     /// `get <path>`: the value at a cell path, like `items.0.name`.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn get(&mut self, c: &Args<'_>, input: &Value) -> Result<Value, Error> {
         c.arity(1, Some(1))?;
         let arg = &c.args[0];
@@ -413,6 +425,10 @@ impl Eval<'_> {
     /// `group-by [column]`: a record with one table (or list) for each
     /// value of the column, by its text, in the order the values first come.
     /// With no column, the rows are grouped by their own values.
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn group_by(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         c.arity(0, Some(1))?;
         let column = self.column_args(c)?.pop();
@@ -496,6 +512,10 @@ impl Eval<'_> {
     }
 
     /// The rows that one record flattens to (see [`Eval::flatten`]).
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     fn expand(&mut self, fields: Vec<(String, Value)>) -> Result<Vec<Value>, Error> {
         // For each field, the values it takes: one, or one per item.
         let mut choices: Vec<(String, Vec<Value>)> = Vec::with_capacity(fields.len());
@@ -581,6 +601,11 @@ impl Eval<'_> {
     /// block>`. The block runs for each row with the row as its parameter.
     /// Its input is the row for `insert`, and the column's value for
     /// `update` (Nushell's `$in`).
+    #[allow(
+        clippy::arithmetic_side_effects,
+        clippy::indexing_slicing,
+        reason = "ratchet: checked arithmetic and indexing still to do"
+    )]
     pub(crate) fn insert_or_update(
         &mut self,
         c: &Args<'_>,
