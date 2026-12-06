@@ -150,6 +150,8 @@ that are not closed and have no decision. See
 | F3-08 r1 | `files.rs a_waiting_line_checks_the_limits_again_when_it_commits` can still race in theory (B's one line must start within A's 2 s sleep); its comment "however slow the machine is" claims too much |  |
 | F3-08 r1 | If PowerShell fails to start in `waitReleased`, `down` reports "pid N still runs", which can mislead |  |
 | F3-08 r1 | Only one green Windows CI run so far for the EPERM fix (old rate ~1 in 30); watch the next few runs |  |
+| F3-10 r0 | `verify-dream.spec.mjs:124` hit its 2 s timeout once on Windows CI (run 47613517264, passed on rerun) |  |
+| F3-10 r0 | Two `apps.rs` time-limit tests failed in `just ready` at load ~43 (passed 3/3 alone under the lock); the time-limit tests are still load-sensitive beyond the one F3-08 fixed |  |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | F3-08 · not identified: a local run kept no log; its two known load flakes (files.rs, apps.rs rows f3-05-r1-01, f3-05-r2-01) are fixed, and 8 suite runs, two at a time, failed no other test |
 
 <!-- backlog:end -->

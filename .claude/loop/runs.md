@@ -229,3 +229,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 21:35 | F3-06 | fixer | opus | item/F3-06 | done 614b232 (; in blocks, second clear, install hint), CI green 47613315643
 - 2026-12-05 21:35 | F3-06 | reviewer | opus | item/F3-06 | started r2
 - 2026-12-05 21:42 | F3-06 | reviewer | opus | item/F3-06 | PASS r2, merged (log target/loop/merge-F3-06.log); P2s as files
+- 2026-12-05 21:47 | F3-10 | implementer | opus | item/F3-10 | done b16fe40 (just ready, loop.py, CI during review, lock), CI green 47613517264 (Windows rerun)
+- 2026-12-05 21:47 | F3-10 | reviewer | opus | item/F3-10 | started r1
