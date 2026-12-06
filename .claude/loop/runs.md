@@ -195,3 +195,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started
 - 2026-12-06 16:30 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r2 (stale 'no port file' sentence after F3-03d)
 - 2026-12-06 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2
+- 2026-12-06 16:38 | F3-05 | implementer | sonnet | item/F3-05 | done 42476cf, CI green on rerun 47587681308 (pixel-ratio.spec.mjs:36 flaked once)
+- 2026-12-06 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
