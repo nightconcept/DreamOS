@@ -76,14 +76,14 @@
 
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, VecDeque};
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{ErrorKind, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use axum::extract::ws::{Message, WebSocket};
 use drsh::theme::Role;
@@ -95,24 +95,13 @@ use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
+use crate::clock;
 use crate::fault::{self, Point};
 use crate::fs::{Fs, MAX_LOG, Parked};
+use crate::home;
 use crate::store::{
     self, Accepted, Retention, SavedSession, SessionWrite, Store, StoreError, Transition,
 };
-
-/// The time now, from the host clock, with the local UTC offset.
-fn clock_now() -> Time {
-    let unix_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .saturating_add(fault::clock_jump_ms());
-    let offset_secs = chrono::Local::now().offset().local_minus_utc();
-    Time {
-        unix_ms,
-        offset_min: offset_secs / 60,
-    }
-}
 
 /// Lock a mutex whose data each change leaves whole (the open sessions):
 /// a panic while it was held (a bug) cannot leave half a change, so the
@@ -219,7 +208,7 @@ impl Machine {
     fn reload(&mut self, store: &mut dyn Store) -> Result<(), StoreError> {
         store.rollback();
         let saved = store.load()?;
-        self.fs = Fs::load(saved.entries, saved.seq, clock_now()).map_err(StoreError)?;
+        self.fs = Fs::load(saved.entries, saved.seq, clock::now()).map_err(StoreError)?;
         self.last_login = saved.last_login;
         self.broken = false;
         Ok(())
@@ -262,11 +251,11 @@ impl Computer {
     /// filesystem Dream's layout with an empty `/tmp` (see `boot.rs`), and
     /// commit that as one transition.
     pub fn new(dir: PathBuf) -> Result<Arc<Computer>, String> {
-        let lock = lock_computer(&dir)?;
+        let lock = home::lock_computer(&dir)?;
         let mut store = store::open(&dir)?;
         let fail = |e: StoreError| format!("cannot boot the computer in {}: {e}", dir.display());
         let saved = store.load().map_err(fail)?;
-        let now = clock_now();
+        let now = clock::now();
         let mut fs = Fs::load(saved.entries, saved.seq, now)
             .map_err(|e| format!("cannot boot the computer in {}: {e}", dir.display()))?;
         let input = store
@@ -292,7 +281,7 @@ impl Computer {
         store.prune(&RETENTION).map_err(fail)?;
         Ok(Arc::new(Computer {
             dir,
-            booted: Instant::now(),
+            booted: clock::monotonic(),
             apps: Mutex::new(Arc::new(apps_in(&fs))),
             machine: Mutex::new(Machine {
                 fs,
@@ -308,28 +297,6 @@ impl Computer {
     /// `/apps` may have changed in `fs`: take a new snapshot of it.
     fn apps_changed(&self, fs: &Fs) {
         *lock(&self.apps) = Arc::new(apps_in(fs));
-    }
-}
-
-/// Take the lock of the computer in `dir` (`dream.lock`), so a second
-/// `dream` on the same `DREAM_HOME` stops with a clear error. The OS drops
-/// the lock when the process ends, however it ends.
-fn lock_computer(dir: &Path) -> Result<File, String> {
-    let path = dir.join("dream.lock");
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    match file.try_lock() {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(format!(
-            "another dream is already running on {} (its lock {} is held); stop it first",
-            crate::banner::tilde(dir.parent().and_then(Path::parent).unwrap_or(dir)),
-            path.display()
-        )),
-        Err(TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
     }
 }
 
@@ -355,9 +322,7 @@ pub struct Full;
 fn new_key() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let n = COUNT.fetch_add(1, Ordering::Relaxed);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
+    let nanos = clock::unix_nanos();
     let half = |salt: u64| {
         let mut h = RandomState::new().build_hasher();
         h.write_u64(n);
@@ -448,8 +413,8 @@ impl DreamHost {
                 Open {
                     key: key.clone(),
                     kind: Client::Browser,
-                    started: clock_now(),
-                    last_input: Instant::now(),
+                    started: clock::now(),
+                    last_input: clock::monotonic(),
                     kill: kill.clone(),
                     killed_by: None,
                 },
@@ -498,7 +463,7 @@ impl DreamHost {
                     session: Some(&self.key),
                     kind,
                     data: &data,
-                    at: clock_now(),
+                    at: clock::now(),
                 })?;
                 match &input {
                     Input::Timer(_) => fault::arm(self.waiting.as_deref().unwrap_or(""), true),
@@ -535,7 +500,7 @@ impl DreamHost {
     /// Note input now, for the idle time in `ps`.
     fn touched(&self) {
         if let Some(open) = lock(&self.computer.sessions).open.get_mut(&self.id) {
-            open.last_input = Instant::now();
+            open.last_input = clock::monotonic();
         }
     }
 
@@ -675,7 +640,7 @@ impl Line<'_> {
             .any(|c| c.path == "/" || c.path == "/apps" || c.path.starts_with("/apps/"));
         let transition = Transition {
             input,
-            at: Some(clock_now()),
+            at: Some(clock::now()),
             commits,
             files,
             session: session_changed.then(|| SessionWrite {
@@ -729,7 +694,7 @@ fn logical_main(name: &str) -> String {
 
 impl Host for Line<'_> {
     fn now(&mut self) -> Time {
-        clock_now()
+        clock::now()
     }
 
     fn term_size(&mut self) -> Size {
@@ -774,15 +739,15 @@ impl Host for Line<'_> {
 
     fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {
         fault::hit(Point::PanicInLine);
-        self.fs().write(path, text, clock_now())
+        self.fs().write(path, text, clock::now())
     }
 
     fn fs_touch(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs().touch(path, clock_now())
+        self.fs().touch(path, clock::now())
     }
 
     fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs().mkdir(path, clock_now())
+        self.fs().mkdir(path, clock::now())
     }
 
     fn fs_remove(&mut self, path: &str) -> Result<(), FsError> {
@@ -832,7 +797,7 @@ impl Host for Line<'_> {
     }
 
     fn procs(&mut self) -> Vec<Proc> {
-        let now = Instant::now();
+        let now = clock::monotonic();
         lock(&self.host.computer.sessions)
             .open
             .iter()
@@ -874,15 +839,7 @@ impl Host for Line<'_> {
     fn app_names(&mut self) -> Vec<String> {
         let mut names = self.logical_apps();
         let dir = self.host.apps_dir();
-        if let Ok(entries) = fs::read_dir(&dir) {
-            names.extend(
-                entries
-                    .filter_map(Result::ok)
-                    .filter_map(|e| e.file_name().into_string().ok())
-                    .filter(|name| drsh::is_app_name(name))
-                    .filter(|name| dir.join(name).join("main.ts").is_file()),
-            );
-        }
+        names.extend(home::app_folders(&dir));
         names.retain(|name| drsh::is_app_name(name));
         names.sort();
         names.dedup();
@@ -902,7 +859,7 @@ impl Host for Line<'_> {
             }));
         }
         let path = self.host.apps_dir().join(name).join("main.ts");
-        let file = match fs::File::open(&path) {
+        let file = match home::open(&path) {
             Ok(file) => file,
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.to_string()),
@@ -1148,6 +1105,10 @@ fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next
 /// every message is queued for after the update. `None` if the update
 /// panicked (a bug), or if the store could not commit it: the session ends
 /// (with the store's error), and nothing of the update was kept or sent.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the session's update: the one place a line runs, off the tokio workers"
+)]
 async fn update(
     socket: &mut WebSocket,
     mut host: DreamHost,

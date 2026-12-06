@@ -23,6 +23,11 @@
 //! the store keeps what it is given. That keeps it a narrow seam that the
 //! DreamKernel can call through host calls later (decision 0007).
 
+#[allow(
+    clippy::disallowed_methods,
+    clippy::disallowed_types,
+    reason = "the SQLite store: the one module that opens SQLite"
+)]
 pub mod sqlite;
 
 use std::fmt;

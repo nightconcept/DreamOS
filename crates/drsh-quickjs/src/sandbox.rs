@@ -7,7 +7,6 @@ use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 use drsh::{AppError, AppInfo, Env, Param, ParamType, Value};
 use rquickjs::allocator::{Allocator, RustAllocator};
@@ -19,6 +18,7 @@ use rquickjs::{
 };
 use serde_json::Value as Json;
 
+use crate::clock::Deadline;
 use crate::compile::Compiled;
 
 /// The glue, run first in every sandbox.
@@ -71,10 +71,10 @@ impl Sandbox {
         let runtime = Runtime::new_with_alloc(allocator).map_err(failed)?;
         runtime.set_max_stack_size(MAX_STACK);
         let stopped = Rc::new(Cell::new(false));
-        let deadline = Instant::now() + env.limits.time;
+        let deadline = Deadline::after(env.limits.time);
         let flag = Rc::clone(&stopped);
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            let over = stop.load(Ordering::SeqCst) || Instant::now() >= deadline;
+            let over = stop.load(Ordering::SeqCst) || deadline.passed();
             if over {
                 flag.set(true);
             }

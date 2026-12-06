@@ -1,0 +1,33 @@
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use drsh::Time;
+
+use crate::fault;
+
+/// The wall clock with the local UTC offset: the time drsh's `Host` gives.
+pub fn now() -> Time {
+    let offset_secs = chrono::Local::now().offset().local_minus_utc();
+    Time {
+        unix_ms: unix_ms().saturating_add(fault::clock_jump_ms()),
+        offset_min: offset_secs / 60,
+    }
+}
+
+/// Milliseconds since the Unix epoch, 0 before it.
+pub fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Nanoseconds since the Unix epoch, 0 before it.
+pub fn unix_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
+
+/// The monotonic clock, for uptime and idle times.
+pub fn monotonic() -> Instant {
+    Instant::now()
+}

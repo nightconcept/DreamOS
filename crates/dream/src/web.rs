@@ -104,6 +104,10 @@ impl Assets {
         router.fallback(asset).with_state(Arc::new(self))
     }
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "--dev serves web/ from the source tree, not DREAM_HOME"
+    )]
     async fn read(&self, path: &str) -> Option<Vec<u8>> {
         match self {
             Assets::Embedded => Embedded::get(path).map(|file| file.data.into_owned()),

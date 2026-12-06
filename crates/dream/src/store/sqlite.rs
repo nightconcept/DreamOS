@@ -186,7 +186,7 @@ impl Sqlite {
                 .map_err(|e| StoreError(format!("migration {version}: {e}")))?;
             tx.execute(
                 "INSERT INTO schema_migrations (version, applied_ms) VALUES (?1, ?2)",
-                params![version, now_ms()],
+                params![version, crate::clock::unix_ms()],
             )
             .map_err(err("migration"))?;
             tx.commit().map_err(err("migration"))?;
@@ -195,7 +195,7 @@ impl Sqlite {
     }
 
     fn write(&mut self, t: &Transition) -> Result<(), StoreError> {
-        let at = t.at.map_or_else(now_ms, |at| at.unix_ms);
+        let at = t.at.map_or_else(crate::clock::unix_ms, |at| at.unix_ms);
         if let Some(input) = t.input {
             self.db
                 .execute(
@@ -301,13 +301,6 @@ impl Sqlite {
         }
         Ok(())
     }
-}
-
-/// The host clock, for journal times when a transition gives none.
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 fn parse_login(text: &str) -> Result<Login, StoreError> {

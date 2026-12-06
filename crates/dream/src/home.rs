@@ -1,6 +1,6 @@
 //! `DREAM_HOME`: where Dream keeps its settings and computers on the host.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
@@ -180,4 +180,57 @@ impl Config {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Take the lock of the computer in `dir` (`dream.lock`), so a second
+/// `dream` on the same `DREAM_HOME` stops with a clear error. The OS drops
+/// the lock when the process ends, however it ends.
+pub fn lock_computer(dir: &Path) -> Result<File, String> {
+    let path = dir.join("dream.lock");
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(format!(
+            "another dream is already running on {} (its lock {} is held); stop it first",
+            crate::banner::tilde(dir.parent().and_then(Path::parent).unwrap_or(dir)),
+            path.display()
+        )),
+        Err(TryLockError::Error(e)) => Err(format!("cannot lock {}: {e}", path.display())),
+    }
+}
+
+/// Write `port` to `<home>/port` in one step: write a temp file in the same
+/// folder, then rename it over the old file. A reader sees the old port or
+/// the new one, never an empty file. The rename replaces the file on Windows
+/// too.
+pub fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
+    let temp = home.join(format!("port.{}.tmp", std::process::id()));
+    let result =
+        fs::write(&temp, port.to_string()).and_then(|()| fs::rename(&temp, home.join("port")));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
+
+/// The names of the folders in `dir` that hold a `main.ts` file.
+pub fn app_folders(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| dir.join(name).join("main.ts").is_file())
+        .collect()
+}
+
+/// Open the file at `path` to read it.
+pub fn open(path: &Path) -> std::io::Result<File> {
+    File::open(path)
 }
