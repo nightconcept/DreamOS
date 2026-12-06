@@ -43,7 +43,8 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct Error(String);
 
 impl Error {
-    fn new(message: impl Into<String>) -> Self {
+    /// An error with this message, for a test's own helpers.
+    pub fn new(message: impl Into<String>) -> Self {
         Error(message.into())
     }
 }
@@ -1046,5 +1047,101 @@ impl Stopwatch {
     /// The time since [`Stopwatch::start`].
     pub fn elapsed(&self) -> Duration {
         self.0.elapsed()
+    }
+}
+
+/// A `dream chat` process (F4-03) attached to a [`Dream`]: the host bridge
+/// that runs a Claude Code program. Dropping it kills it.
+pub struct Bridge {
+    child: Child,
+    output: Arc<Mutex<String>>,
+}
+
+impl Dream {
+    /// Start `dream chat --claude <claude>` on this Dream's `DREAM_HOME`,
+    /// with these extra environment variables. Its stdout and stderr are
+    /// kept in [`Bridge::output`].
+    pub fn chat_bridge(&self, claude: &Path, env: &[(&str, &OsStr)]) -> Result<Bridge, Error> {
+        self.chat_bridge_in(&std::env::current_dir()?, claude, env)
+    }
+
+    /// Like [`Dream::chat_bridge`], with `cwd` as the working directory of
+    /// `dream chat`, so `claude` may be a path relative to it.
+    pub fn chat_bridge_in(
+        &self,
+        cwd: &Path,
+        claude: &Path,
+        env: &[(&str, &OsStr)],
+    ) -> Result<Bridge, Error> {
+        let mut command = Command::new(std::path::absolute(dream_bin())?);
+        command
+            .current_dir(cwd)
+            .args([
+                OsStr::new("chat"),
+                OsStr::new("--claude"),
+                claude.as_os_str(),
+            ])
+            .env("DREAM_HOME", &self.home)
+            .env("NO_COLOR", "1");
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP);
+        }
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error::new(format!("could not run dream chat: {e}")))?;
+        let output = Arc::new(Mutex::new(String::new()));
+        if let Some(pipe) = child.stdout.take() {
+            drain(pipe, Arc::clone(&output));
+        }
+        if let Some(pipe) = child.stderr.take() {
+            drain(pipe, Arc::clone(&output));
+        }
+        Ok(Bridge { child, output })
+    }
+}
+
+impl Bridge {
+    /// Everything `dream chat` printed so far, stdout and stderr.
+    pub fn output(&self) -> String {
+        self.output.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    /// Wait until `text` appears in what `dream chat` printed.
+    pub fn expect_output(&self, text: &str, timeout: Duration) -> Result<(), Error> {
+        wait_until(&format!("dream chat to print {text:?}"), timeout, || {
+            self.output().contains(text)
+        })
+        .map_err(|e| {
+            Error::new(format!(
+                "{e}\n--- dream chat printed ---\n{}",
+                self.output()
+            ))
+        })
+    }
+
+    /// Wait for `dream chat` to exit, and return its status.
+    pub fn wait_exit(&mut self, timeout: Duration) -> Result<ExitStatus, Error> {
+        let child = &mut self.child;
+        wait_for("dream chat to exit", timeout, || Ok(child.try_wait()?))
+    }
+
+    /// Kill `dream chat` at once (SIGKILL, TerminateProcess), as a crash.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Bridge {
+    fn drop(&mut self) {
+        self.kill();
     }
 }

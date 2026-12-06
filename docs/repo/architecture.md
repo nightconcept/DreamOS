@@ -7,7 +7,8 @@ what exists now. Update it when a crate, command or flag lands.
 
 ```text
 browser (web/: xterm.js)        agent (Claude Code, ...)
-   │ HTTP / , WS /ws/terminal       │ POST /mcp, POST /rpc (token); dream mcp (stdio), dream run
+   │ HTTP / , WS /ws/terminal,      │ POST /mcp, POST /rpc (token); dream mcp (stdio), dream run;
+   │ WS /ws/chat (the chat box)     │ dream chat: WS /ws/chat/bridge (token), Claude Code on the host
    ▼                                ▼
 dream (binary): CLI, banner, server, RPC, SQLite store, Host impl   ← only I/O crate
    │  Input ─▶ update(state, input) ─▶ (state, effects)
@@ -50,7 +51,7 @@ actor, behind the same `update` seam.
 crates/dream/        binary
 crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app boundary
 crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
-web/                 index.html (served at /), terminal.js, style.css, theme/ (colors), vendor/xterm/, fonts/
+web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), style.css, theme/ (colors), vendor/xterm/, fonts/
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
@@ -75,6 +76,9 @@ target/              every build and test output (gitignored)
   (RustCrypto, HMAC-SHA256 for the `/hello` proof; sha2 was already in the
   tree through rust-embed), ureq (no default features: the
   blocking HTTP client of `dream run` and `dream mcp`, no TLS, no proxy),
+  tokio-tungstenite and futures-util (the WebSocket client of `dream chat`;
+  both were already in the tree through axum), tokio's `process` and
+  `io-util` (`dream chat` runs Claude Code),
   libc (Unix only, the test-only fault injection and the pid check of
   `client.rs`) and windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE` and the
   pid check).
@@ -222,6 +226,40 @@ target/              every build and test output (gitignored)
     from the port; it keeps no state. The repo's `.mcp.json` registers
     it for Claude Code (`mise exec -- cargo run --quiet --locked -p dream
     -- mcp`), with no token in the file.
+  - `dream chat [--claude <program>]` (`claude.rs`, F4-03) is the host
+    bridge of the chat box (decision 0008). It finds Dream as `dream run`
+    does, opens `/ws/chat/bridge` with the token, and starts Claude Code
+    (`claude` unless `--claude` names another program) in `DREAM_HOME/chat`
+    (an empty folder, made if missing) with `--print --input-format
+    stream-json --output-format stream-json --verbose --tools ""
+    --restricted --strict-mcp-config --mcp-config <dream> --allowedTools
+    mcp__dream --disallowedTools <every host tool> --permission-mode dontAsk
+    --permission-prompts none --disable-slash-commands
+    --append-system-prompt <a short brief>`. The MCP config names this
+    `dream` program with `mcp` and `DREAM_HOME`, so Claude Code's only
+    tools are `dream_*`, through `dream mcp`. A `say` from Dream becomes a
+    stream-json user line; each stream-json line from Claude Code becomes
+    chat events: `session` (model, tools), `text`, `tool` (id, name without
+    `mcp__dream__`, input), `result` (id, text, error; Dream's
+    `{"value","text"}` shows its text), `done` (error, text), and `note`
+    for a stderr line or a line that is not JSON. Each text is cut at
+    64 KiB. It prints one line when it is attached, and ends on Ctrl-C
+    (exit 0), when Claude Code exits or when Dream closes the chat (both
+    exit 1, and the box gets an `error` event).
+  - `/ws/chat` and `/ws/chat/bridge` (`chat.rs`, F4-03) relay the chat. The
+    page socket has `guard::own_page`; the bridge socket has `guard::agent`
+    and the token (403, 401) and takes one bridge at a time (409). Dream
+    keeps the last 1000 events in memory (`user`, the bridge's events,
+    `joined`, `left`) and sends them to each page that opens, then a
+    `status` (`attached`, `model`, `busy`), which it sends again when it
+    changes. A page sends `{"type":"say","text"}` (at most 64 KiB); with no
+    bridge it gets an `error` event that says to run `dream chat`. Dream
+    keeps only the bridge event types and fields it knows. Neither socket
+    runs a line. The page draws the box (`web/chat-box.js`) from
+    `web/chat.js`, a channel with no DOM (`say(text)`, `subscribe(fn)`), so
+    voice input and speech output can join it later. The box is collapsed
+    by default; Ctrl+` opens and closes it (VS Code's panel key; no shell,
+    readline or Dream key uses it), and the terminal ignores that key.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,

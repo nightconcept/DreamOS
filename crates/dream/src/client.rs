@@ -84,6 +84,16 @@ impl Instance {
         }
     }
 
+    /// The proved URL, `http://<address>:<port>`.
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// The token the port proved that it holds.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
     fn post(&self, path: &str, body: &str) -> Result<(u16, String), String> {
         let url = format!("{}{path}", self.url);
         let mut response = self

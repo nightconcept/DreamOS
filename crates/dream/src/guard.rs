@@ -15,7 +15,7 @@ pub fn agent(headers: &HeaderMap) -> Result<(), &'static str> {
     local_host(headers).map(|_| ())
 }
 
-/// The rule for `/ws/terminal`: a local `Host`, and either Dream's own page
+/// The rule for `/ws/terminal` and `/ws/chat`: a local `Host`, and either Dream's own page
 /// (an `Origin` of exactly `http://<Host>`) or a client that is not a web
 /// page (no `Origin`, and no fetch metadata that names another site).
 pub fn own_page(headers: &HeaderMap) -> Result<(), &'static str> {
@@ -23,7 +23,7 @@ pub fn own_page(headers: &HeaderMap) -> Result<(), &'static str> {
     let site = headers.get(SEC_FETCH_SITE).map(|v| v.as_bytes());
     if site.is_some_and(|site| site != b"same-origin") {
         return Err(
-            "forbidden: the terminal opens only from Dream's own page (this request came from another site)",
+            "forbidden: the terminal and the chat box open only from Dream's own page (this request came from another site)",
         );
     }
     match headers.get(header::ORIGIN) {
@@ -38,7 +38,7 @@ pub fn own_page(headers: &HeaderMap) -> Result<(), &'static str> {
             Ok(())
         }
         Some(_) => Err(
-            "forbidden: the terminal opens only from Dream's own page (this Origin is another site)",
+            "forbidden: the terminal and the chat box open only from Dream's own page (this Origin is another site)",
         ),
     }
 }

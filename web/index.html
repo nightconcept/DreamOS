@@ -11,6 +11,11 @@
 </head>
 <body>
 <main id="screen"><div id="terminal" role="group" aria-label="Dream terminal"></div></main>
+<aside id="chat" hidden aria-label="Chat with Claude Code">
+<div class="chat-head"><span class="chat-title">Claude Code</span><span id="chat-status" class="chat-status"></span><kbd class="chat-key" title="Ctrl+` opens and closes the chat box">Ctrl+`</kbd></div>
+<div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Chat messages" tabindex="0"></div>
+<form id="chat-form" class="chat-form"><span class="chat-mark" aria-hidden="true">❯</span><textarea id="chat-text" rows="1" aria-label="Message to Claude Code" placeholder="Ask Claude Code to change Dream" spellcheck="false"></textarea></form>
+</aside>
 <div id="status" role="status" aria-live="polite" aria-atomic="true" data-visible="false"></div>
 <script type="module" src="/terminal.js"></script>
 </body>

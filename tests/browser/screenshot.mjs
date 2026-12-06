@@ -62,6 +62,8 @@ function visibleText(want) {
       lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
     }
     text = lines.join("\n").replace(/\n+$/, "");
+    const chat = document.getElementById("chat");
+    if (chat && !chat.hidden) text += `\n${chat.innerText}`;
   } else {
     text = document.body ? document.body.innerText : "";
   }

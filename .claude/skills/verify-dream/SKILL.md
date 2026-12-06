@@ -179,6 +179,7 @@ limits. Start from the feature that your item or finding touches.
 | [apps.md](features/apps.md) | TypeScript apps in `/apps` |
 | [rpc.md](features/rpc.md) | `POST /rpc`: agents' calls, the token, `run.json` |
 | [mcp.md](features/mcp.md) | `POST /mcp`, `dream mcp` (stdio bridge), `dream run`, `.mcp.json`, `help agents` |
+| [chat.md](features/chat.md) | The chat box (Ctrl+`), `dream chat` (Claude Code on the host), `/ws/chat` |
 | [persistence.md](features/persistence.md) | What survives a restart or a crash |
 | [sessions-and-history.md](features/sessions-and-history.md) | Sessions, reconnects, shared history, concurrency |
 | [look.md](features/look.md) | Greeting, prompt, colors, tables, the page |

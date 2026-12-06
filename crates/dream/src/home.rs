@@ -377,3 +377,12 @@ pub fn remove_run(home: &Path) -> std::io::Result<()> {
         _ => Ok(()),
     }
 }
+
+/// The empty folder `dream chat` starts Claude Code in, `<home>/chat`,
+/// made if it is missing. It holds nothing of Dream's, so Claude Code
+/// finds no project files, settings or instructions there.
+pub fn chat_dir(home: &Path) -> Result<PathBuf, String> {
+    let dir = home.join("chat");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    Ok(dir)
+}
