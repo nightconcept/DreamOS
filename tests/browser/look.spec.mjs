@@ -206,7 +206,7 @@ test("there is no chrome: the terminal fills the window with 24 28 20 28 px padd
     };
   });
   expect(await screenPadding(page)).toBe("24px 28px 20px 28px");
-  expect(layout).toEqual({ box: [0, 0, 1280, 800], visible: ["screen"], chrome: 0 });
+  expect(layout).toEqual({ box: [0, 0, 1280, 800], visible: ["screen", "chat-open"], chrome: 0 });
 });
 
 for (const scheme of ["dark", "light"]) {

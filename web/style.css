@@ -334,3 +334,32 @@ body[data-chat="open"] #screen {
   color: var(--fg-muted);
   opacity: 1;
 }
+
+#chat-open {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-alt);
+  color: var(--fg);
+  font: 15px/1 "Symbols Nerd Font Mono", monospace;
+  cursor: pointer;
+}
+
+#chat-open:hover {
+  color: var(--accent);
+  border-color: var(--border-strong);
+}
+
+#chat-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+#chat-open[hidden] {
+  display: none;
+}

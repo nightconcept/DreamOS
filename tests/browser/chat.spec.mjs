@@ -97,7 +97,6 @@ for (const scheme of ["dark", "light"]) {
     bridge = await startBridge({ home });
     await page.emulateMedia({ colorScheme: scheme });
     await openTerminal(page, dream.url);
-    await page.screenshot({ path: join(SCREENSHOTS, `chat-closed-${scheme}.png`) });
 
     await page.keyboard.press("Control+Backquote");
     await expect(page.locator("#chat-status")).toHaveText("ready · stand-in");
@@ -139,3 +138,43 @@ test("a phone: the open chat box covers the terminal, and closing it gives the t
   await page.keyboard.press("Escape");
   expect(await focusIn(page)).toBe("terminal");
 });
+
+for (const scheme of ["dark", "light"]) {
+  for (const [device, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]]) {
+    test(`the corner button opens the box on a ${device} in ${scheme}, and is gone while it is open`, async ({ page }) => {
+      dream = await startDream({ home });
+      bridge = await startBridge({ home });
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: scheme });
+      await openTerminal(page, dream.url);
+      const button = page.getByRole("button", { name: "Open the chat box (Ctrl+`)" });
+      await expect(button).toBeVisible();
+      const corner = await button.boundingBox();
+      expect([width - (corner.x + corner.width), height - (corner.y + corner.height)]).toEqual([12, 12]);
+      expect(await page.locator("#chat").isHidden()).toBe(true);
+      if (device === "desktop") {
+        await page.screenshot({ path: join(SCREENSHOTS, `chat-closed-${scheme}.png`) });
+      } else {
+        await page.screenshot({ path: join(SCREENSHOTS, `chat-closed-phone-${scheme}.png`) });
+      }
+      let { violations } = await new AxeBuilder({ page }).analyze();
+      expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+
+      await button.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#chat")).toBeVisible();
+      await expect(button).toBeHidden();
+      expect(await focusIn(page)).toBe("chat");
+      await page.keyboard.type("hello from the button\n");
+      await expect(page.locator("#chat-log .chat-text")).toHaveText("You said: hello from the button");
+      ({ violations } = await new AxeBuilder({ page }).analyze());
+      expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+
+      await page.keyboard.press("Escape");
+      await expect(button).toBeVisible();
+      expect(await focusIn(page)).toBe("terminal");
+      await button.click();
+      await expect(page.locator("#chat")).toBeVisible();
+    });
+  }
+}
