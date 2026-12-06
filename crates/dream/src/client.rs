@@ -125,6 +125,9 @@ fn hello(agent: &ureq::Agent, url: &str, token: &str) -> Hello {
         .send(json!({ "nonce": client }).to_string());
     let mut response = match sent {
         Ok(response) => response,
+        Err(ureq::Error::Timeout(ureq::Timeout::Resolve | ureq::Timeout::Connect)) => {
+            return Hello::Closed;
+        }
         Err(ureq::Error::Timeout(_)) => return Hello::Silent,
         Err(ureq::Error::Io(e))
             if matches!(
