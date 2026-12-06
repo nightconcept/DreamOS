@@ -205,3 +205,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started
 - 2026-12-06 19:27 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r1 (adjacent-row table conflicts need a re-render merge rule; rebase + 4 F3-03d rows)
 - 2026-12-06 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
+- 2026-12-06 19:44 | F3-05 | fixer | sonnet | item/F3-05 | done 6d1f075 (rebased, 91 rows, self-repairing table), CI green 47604074526
+- 2026-12-06 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
