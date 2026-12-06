@@ -329,6 +329,47 @@ pub fn write_run(home: &Path, url: &str) -> std::io::Result<()> {
     result
 }
 
+/// What `<home>/run.json` says: the URL and the process id of the
+/// `dream` that wrote it.
+pub struct RunFile {
+    pub url: String,
+    pub pid: u32,
+}
+
+/// Read `<home>/run.json`. `Ok(None)` when there is no such file.
+pub fn read_run(home: &Path) -> Result<Option<RunFile>, String> {
+    let path = home.join(RUN);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+    };
+    let bad = || {
+        format!(
+            "{} is not a run file (it must be {{\"url\": ..., \"pid\": ...}}); delete it",
+            path.display()
+        )
+    };
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| bad())?;
+    let url = json["url"].as_str().ok_or_else(bad)?.to_owned();
+    let pid = json["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .ok_or_else(bad)?;
+    Ok(Some(RunFile { url, pid }))
+}
+
+/// Read the RPC token of a running `dream`, `<home>/token`, without making
+/// one. `Ok(None)` when there is no such file.
+pub fn read_token(home: &Path) -> Result<Option<String>, String> {
+    let path = home.join(TOKEN);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text.trim().to_owned()).filter(|t| !t.is_empty())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 /// Remove `<home>/run.json`, on a clean exit.
 pub fn remove_run(home: &Path) -> std::io::Result<()> {
     match fs::remove_file(home.join(RUN)) {

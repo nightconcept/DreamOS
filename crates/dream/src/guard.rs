@@ -4,10 +4,13 @@ use axum::http::{HeaderMap, header};
 
 const SEC_FETCH_SITE: &str = "sec-fetch-site";
 
-/// The rule for `/rpc`: no web page at all, and a local `Host`.
+/// The rule for the agent port (`/rpc`, `/mcp`): no web page at all, and a
+/// local `Host`.
 pub fn agent(headers: &HeaderMap) -> Result<(), &'static str> {
     if headers.contains_key(header::ORIGIN) || headers.contains_key(SEC_FETCH_SITE) {
-        return Err("forbidden: RPC takes no requests from web pages (this one has an Origin)");
+        return Err(
+            "forbidden: the agent port (/rpc, /mcp) takes no requests from web pages (this one has an Origin)",
+        );
     }
     local_host(headers).map(|_| ())
 }

@@ -18,12 +18,12 @@ pub const MAX_BODY: usize = 6 * crate::fs::MAX_FILE as usize + 64 * 1024;
 /// The most calls in one batch.
 pub const MAX_BATCH: usize = 64;
 
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
+pub(crate) const PARSE_ERROR: i64 = -32700;
+pub(crate) const INVALID_REQUEST: i64 = -32600;
+pub(crate) const METHOD_NOT_FOUND: i64 = -32601;
+pub(crate) const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
-const SHELL_ERROR: i64 = -32000;
+pub(crate) const SHELL_ERROR: i64 = -32000;
 const UNAUTHORIZED: i64 = -32001;
 const FORBIDDEN: i64 = -32002;
 const FULL: i64 = -32003;
@@ -37,65 +37,91 @@ const METHODS: [(&str, &[&str]); 6] = [
     ("sys.info", &[]),
 ];
 
-struct Rpc {
+/// The agent port's shared state: the computer, the token, and the one
+/// agents' session that `/rpc` and `/mcp` both run their calls in.
+pub struct Rpc {
     computer: Arc<Computer>,
     token: String,
     agent: AgentSlot,
 }
 
-/// The `/rpc` route, for `computer`, with the bearer `token`.
+/// The agent port: `/rpc` (JSON-RPC 2.0) and `/mcp` (MCP Streamable HTTP),
+/// for `computer`, with the bearer `token`.
 pub fn router(computer: Arc<Computer>, token: String) -> Router {
     let rpc = Arc::new(Rpc {
         computer,
         token,
         agent: AgentSlot::default(),
     });
-    Router::new().route("/rpc", post(handle)).with_state(rpc)
+    Router::new()
+        .route("/rpc", post(handle))
+        .route(
+            crate::mcp::PATH,
+            post(crate::mcp::handle)
+                .get(crate::mcp::not_allowed)
+                .delete(crate::mcp::not_allowed),
+        )
+        .with_state(rpc)
 }
 
 async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> Response {
-    let (parts, body) = request.into_parts();
-    if let Err(why) = crate::guard::agent(&parts.headers) {
-        return refuse(StatusCode::FORBIDDEN, FORBIDDEN, why);
+    match rpc.admit(request).await {
+        Ok(bytes) => rpc.body(&bytes).await,
+        Err(refused) => refused,
     }
-    if !authorized(&parts.headers, &rpc.token) {
-        let mut response = refuse(
-            StatusCode::UNAUTHORIZED,
-            UNAUTHORIZED,
-            "unauthorized: send the token in DREAM_HOME/token as `Authorization: Bearer <token>`",
-        );
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            header::HeaderValue::from_static("Bearer realm=\"dream\""),
-        );
-        return response;
+}
+
+impl Rpc {
+    /// The guards of the agent port, in order: no web page and a local
+    /// `Host` (403), the token (401), JSON (415), the size limit (413).
+    /// The body, or the response that refuses the request.
+    pub async fn admit(&self, request: axum::extract::Request) -> Result<Bytes, Response> {
+        let (parts, body) = request.into_parts();
+        if let Err(why) = crate::guard::agent(&parts.headers) {
+            return Err(refuse(StatusCode::FORBIDDEN, FORBIDDEN, why));
+        }
+        if !authorized(&parts.headers, &self.token) {
+            return Err(unauthorized());
+        }
+        if !is_json(&parts.headers) {
+            return Err(refuse(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                INVALID_REQUEST,
+                "the request must be JSON, with `Content-Type: application/json`",
+            ));
+        }
+        let too_big = || {
+            refuse(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                INVALID_REQUEST,
+                &format!("the request is larger than {MAX_BODY} bytes (the limit)"),
+            )
+        };
+        let declared = parts
+            .headers
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if declared.is_some_and(|n| n > MAX_BODY as u64) {
+            return Err(too_big());
+        }
+        axum::body::to_bytes(body, MAX_BODY)
+            .await
+            .map_err(|_| too_big())
     }
-    if !is_json(&parts.headers) {
-        return refuse(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            INVALID_REQUEST,
-            "the request must be JSON, with `Content-Type: application/json`",
-        );
-    }
-    let too_big = || {
-        refuse(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            INVALID_REQUEST,
-            &format!("the request is larger than {MAX_BODY} bytes (the limit)"),
-        )
-    };
-    let declared = parts
-        .headers
-        .get(header::CONTENT_LENGTH)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.parse::<u64>().ok());
-    if declared.is_some_and(|n| n > MAX_BODY as u64) {
-        return too_big();
-    }
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_BODY).await else {
-        return too_big();
-    };
-    rpc.body(&bytes).await
+}
+
+fn unauthorized() -> Response {
+    let mut response = refuse(
+        StatusCode::UNAUTHORIZED,
+        UNAUTHORIZED,
+        "unauthorized: send the token in DREAM_HOME/token as `Authorization: Bearer <token>`",
+    );
+    response.headers_mut().insert(
+        header::WWW_AUTHENTICATE,
+        header::HeaderValue::from_static("Bearer realm=\"dream\""),
+    );
+    response
 }
 
 impl Rpc {
@@ -167,7 +193,7 @@ impl Rpc {
                 "`method` must be a string",
             ));
         };
-        let answer = match request(method, call.get("params")) {
+        let answer = match request(method, method, call.get("params")) {
             Ok(request) => self.run(request).await,
             Err((code, message)) => Err(error(&shown_id, code, &message)),
         };
@@ -180,7 +206,9 @@ impl Rpc {
         })
     }
 
-    async fn run(&self, request: Request) -> Result<Json, Json> {
+    /// Run `request` in the agents' session: `{value, text}`, or a
+    /// JSON-RPC error object (a shell error has `data: {name, text}`).
+    pub async fn run(&self, request: Request) -> Result<Json, Json> {
         match session::call(&self.computer, &self.agent, request).await {
             Ok(Ok(answer)) => Ok(json!({ "value": answer.value, "text": answer.text })),
             Ok(Err(failure)) => {
@@ -201,7 +229,13 @@ impl Rpc {
     }
 }
 
-fn request(method: &str, params: Option<&Json>) -> Result<Request, (i64, String)> {
+/// The shell request of the RPC `method` with `params`. Error messages
+/// name the call as `called` (the method, or the MCP tool that maps to it).
+pub fn request(
+    method: &str,
+    called: &str,
+    params: Option<&Json>,
+) -> Result<Request, (i64, String)> {
     let Some((_, names)) = METHODS.iter().find(|(name, _)| *name == method) else {
         let known: Vec<&str> = METHODS.iter().map(|(name, _)| *name).collect();
         return Err((
@@ -213,20 +247,20 @@ fn request(method: &str, params: Option<&Json>) -> Result<Request, (i64, String)
             ),
         ));
     };
-    let params = by_name(method, names, params)?;
+    let params = by_name(called, names, params)?;
     let text = |name: &str| match params.get(name) {
         Some(Json::String(s)) => Ok(Some(s.clone())),
         None | Some(Json::Null) => Ok(None),
         Some(_) => Err((
             INVALID_PARAMS,
-            format!("`{name}` of `{method}` must be a string"),
+            format!("`{name}` of `{called}` must be a string"),
         )),
     };
     let needed = |name: &str| {
         text(name)?.ok_or_else(|| {
             (
                 INVALID_PARAMS,
-                format!("`{method}` needs the param `{name}`"),
+                format!("`{called}` needs the param `{name}`"),
             )
         })
     };
@@ -246,7 +280,7 @@ fn request(method: &str, params: Option<&Json>) -> Result<Request, (i64, String)
                 Some(_) => {
                     return Err((
                         INVALID_PARAMS,
-                        "`recursive` of `fs.remove` must be true or false".to_owned(),
+                        format!("`recursive` of `{called}` must be true or false"),
                     ));
                 }
             },
@@ -310,7 +344,9 @@ fn by_name(
     }
 }
 
-fn shown(text: &str) -> String {
+/// `text` as an error shows it: control characters as `?`, at most 40
+/// characters.
+pub fn shown(text: &str) -> String {
     let mut out: String = text
         .chars()
         .take(40)
@@ -322,11 +358,13 @@ fn shown(text: &str) -> String {
     out
 }
 
-fn error(id: &Json, code: i64, message: &str) -> Json {
+/// A JSON-RPC error response.
+pub fn error(id: &Json, code: i64, message: &str) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-fn reply(json: &Json) -> Response {
+/// `json` as an `application/json` response.
+pub fn reply(json: &Json) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
         json.to_string(),
@@ -334,7 +372,8 @@ fn reply(json: &Json) -> Response {
         .into_response()
 }
 
-fn refuse(status: StatusCode, code: i64, message: &str) -> Response {
+/// A JSON-RPC error with no id, as a response with the HTTP `status`.
+pub fn refuse(status: StatusCode, code: i64, message: &str) -> Response {
     let mut response = reply(&error(&Json::Null, code, message));
     *response.status_mut() = status;
     response

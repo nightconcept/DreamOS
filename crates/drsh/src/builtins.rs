@@ -764,10 +764,19 @@ pub const PATHS: &str = "\
 /config  the shell and system config: /config/shell.toml
 /tmp     scratch space, empty at each boot.";
 
+/// `help agents`: how an agent talks into Dream, in five lines.
+pub const AGENTS: &str = "\
+Agents act on Dream only through its port, never through the host's files.
+find   DREAM_HOME/run.json has the url; send DREAM_HOME/token as `Authorization: Bearer <token>`
+mcp    POST <url>/mcp, or `dream mcp` on stdio: dream_run, dream_read, dream_write, dream_list, dream_info
+rpc    POST <url>/rpc, JSON-RPC 2.0: shell.run, fs.read, fs.write, fs.list, fs.remove, sys.info
+cli    dream run \"<line>\" [--json] runs one line here, and prints its text or its value as JSON";
+
 /// The line that the `help` table shows for a topic.
 pub fn topic_description(topic: &str) -> &'static str {
     match topic {
         "paths" => "Dream's filesystem layout: /home, /apps, /sys, /config and /tmp",
+        "agents" => "How an agent talks into Dream: run.json, the token, MCP, RPC and `dream run`",
         _ => "",
     }
 }

@@ -7,7 +7,7 @@ what exists now. Update it when a crate, command or flag lands.
 
 ```text
 browser (web/: xterm.js)        agent (Claude Code, ...)
-   │ HTTP / , WS /ws/terminal       │ dream mcp (stdio) ─▶ POST /rpc (token)
+   │ HTTP / , WS /ws/terminal       │ POST /mcp, POST /rpc (token); dream mcp (stdio), dream run
    ▼                                ▼
 dream (binary): CLI, banner, server, RPC, SQLite store, Host impl   ← only I/O crate
    │  Input ─▶ update(state, input) ─▶ (state, effects)
@@ -71,9 +71,11 @@ target/              every build and test output (gitignored)
   local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
   `bundled`: SQLite's C code built with the target's C compiler, so it
   builds on macOS, Linux, Windows MSVC and musl), getrandom (the OS
-  random source, for the RPC token), libc (Unix only, the
-  test-only fault injection) and windows-sys (Windows only,
-  `SO_EXCLUSIVEADDRUSE`).
+  random source, for the RPC token), ureq (no default features: the
+  blocking HTTP client of `dream run` and `dream mcp`, no TLS, no proxy),
+  libc (Unix only, the test-only fault injection and the pid check of
+  `client.rs`) and windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE` and the
+  pid check).
   - `dream --version` prints `dream <build info>`, for example
     `dream 0.1.0 (2026-12-04 a1b2c3d)`. `build.rs` stamps the build info from
     git (the commit date in UTC and the short hash), or from
@@ -181,6 +183,33 @@ target/              every build and test output (gitignored)
     commit, or a caller that goes away ends it; the next call starts a
     new one. drsh runs a call as `Input::Request` and answers with one
     `Effect::Reply`.
+  - `POST /mcp` (`mcp.rs`, F4-02) is MCP on the same port: the Streamable
+    HTTP transport, protocol 2025-11-25 (it also accepts 2025-06-18 and
+    2025-03-26). It is stateless: no `Mcp-Session-Id`, every request gets
+    one `application/json` reply, a notification or response gets 202,
+    and GET and DELETE get 405 (no server stream, no session). A request
+    passes `/rpc`'s guards first (`Rpc::admit`: 403, 401, 415, 413), then
+    an `MCP-Protocol-Version` it does not speak gets 400 (a dual-era client
+    then falls back to `initialize`), and an `Accept` without JSON gets
+    406. It answers `initialize`, `ping`, `tools/list` and `tools/call`.
+    The tools `dream_run`, `dream_read`, `dream_write`, `dream_list` and
+    `dream_info` map to `shell.run`, `fs.read`, `fs.write`, `fs.list` and
+    `sys.info`: the arguments go through `rpc::request` and the call
+    through `Rpc::run`, so they run in the same agents' session as `/rpc`.
+    A result has `content` (the text) and `structuredContent`
+    (`{"value", "text"}`); a failed call or a bad argument has
+    `isError: true`.
+  - `dream run "<line>" [--json]` and `dream mcp` (`client.rs`, F4-02) are
+    clients of the port. Both read `DREAM_HOME/run.json` and the token for
+    each call, check that the pid is alive and the port answers (2 s at
+    most), and else fail with `no running Dream at <home> ...` (exit 1
+    for `dream run`; a JSON-RPC error reply for `dream mcp`, which keeps
+    reading). `dream run` posts `shell.run` to `/rpc` and prints the text,
+    or the value as one JSON line; a drsh error goes to stderr, exit 1.
+    `dream mcp` posts each stdin line to `/mcp` and writes each reply as
+    one stdout line; it keeps no state. The repo's `.mcp.json` registers
+    it for Claude Code (`mise exec -- cargo run --quiet --locked -p dream
+    -- mcp`), with no token in the file.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,

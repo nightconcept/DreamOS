@@ -489,7 +489,7 @@ that.
 
 | Command | Gives |
 |---|---|
-| `help [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01) |
+| `help [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help paths` explains the [layout](#layout-f3-01), and `help agents` how an agent talks into Dream (F4-02) |
 | `history` | A table with one `command` column: the session's history (see [History](#history)), this line last |
 | `clear` | Nothing. It clears the screen and the scrollback, and drops the output of the pipelines before it on the same line |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
