@@ -221,4 +221,4 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 20:21 | F3-08 | implementer | opus | item/F3-08 | started
 - 2026-12-05 20:25 | F3-06 | reviewer | opus | item/F3-06 | NEEDS_DANNY r1 (; in brackets; output with sleep) + P1 second clear
 - 2026-12-05 20:39 | F3-10 | implementer | opus | item/F3-10 | started (from retro-2026-12-06.md)
-- 2026-12-05 20:57 | F3-06 | fixer | opus | item/F3-06 | started r1 (redesign: ; in blocks; second clear)
+- 2026-12-05 20:57 | F3-06 | fixer | opus | item/F3-06 | queued r1 (redesign: ; in blocks; second clear); waits for a free slot
