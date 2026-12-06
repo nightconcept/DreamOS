@@ -189,3 +189,7 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 16:10 | F3-04 | fixer | sonnet | item/F3-04 | started r1
 - 2026-12-06 16:12 | F3-03d | fixer | opus | item/F3-03d | pushed 5486182, CI green (fixer did not report; proceeding)
 - 2026-12-06 16:12 | F3-03d | reviewer | opus | item/F3-03d | started r2
+- 2026-12-06 16:22 | F3-03d | reviewer | opus | item/F3-03d | PASS r2, merged; P2s to backlog
+- 2026-12-06 16:22 | F3-04 | fixer | sonnet | item/F3-04 | done f85a3da, CI green 47586745683
+- 2026-12-06 16:22 | F3-04 | reviewer | opus | item/F3-04 | started r2
+- 2026-12-06 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started

@@ -114,3 +114,7 @@ Rules:
 | F3-03c r2 | Text with colors can end with two resets (harmless) | |
 | F3-03c r2 | `;` is not a command separator in drsh, as it is in Nushell | moved to F3-06 |
 | merge F3-03c | One test failed once in `just test` right after the merge while a docker build loaded the machine; three reruns passed; the test was not identified | |
+| F3-03d r1 | `$DREAM_HOME/port` stays after Dream exits (a stale port makes the healthcheck unhealthy; harmless) | |
+| F3-03d r1 | Wide (CJK) characters typed across a line wrap leave duplicated rows and throw off the repaint row count | |
+| F3-03d r2 | `write_port` sits between `addresses`'s doc comment and its function (`main.rs:198`) | |
+| F3-03d r2 | The atomic port-file write has no test that fails without it | |
