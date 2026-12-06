@@ -315,7 +315,7 @@ apps, which run on QuickJS when a pipeline calls them. The full design is in
   - The reviewer skill, the implementer skill and `docs/repo/testing.md` point to it.
 
 ### F3-05 · One backlog file per row
-- status: reviewing
+- status: fixing
 - deps: F3-03c, F3-03d
 - model: sonnet
 - done when:

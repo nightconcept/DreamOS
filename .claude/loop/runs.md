@@ -207,3 +207,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-06 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
 - 2026-12-06 19:44 | F3-05 | fixer | sonnet | item/F3-05 | done 6d1f075 (rebased, 91 rows, self-repairing table), CI green 47604074526
 - 2026-12-06 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
+- 2026-12-06 19:51 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r2 ('take either side' loses edits; marker guard untested)
+- 2026-12-06 19:51 | F3-05 | fixer | sonnet | item/F3-05 | started r2
