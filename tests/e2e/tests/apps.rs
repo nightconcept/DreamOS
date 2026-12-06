@@ -527,8 +527,14 @@ fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
             term.screen()
         );
         term.send("\x03")?;
-        term.expect("drsh::app::interrupted", WAIT)?;
+        let line_start = term.matched().len();
+        term.expect("drsh::app::", WAIT)?;
         term.expect("\r\n\r\n", WAIT)?;
+        let ended = &term.matched()[line_start..];
+        if ended.contains("drsh::app::busy") {
+            break;
+        }
+        assert!(ended.contains("drsh::app::interrupted"), "{ended}");
         stopped += 1;
         pause = (pause * 2).min(Duration::from_millis(1200));
     }
