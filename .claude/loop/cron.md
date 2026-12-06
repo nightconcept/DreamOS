@@ -11,3 +11,6 @@ Danny paused the loop. Cron job 7df7764f deleted. F3-10's r1 fixer is finishing 
 
 ## Resumed 2026-12-06 08:19
 Cron job 4d435801 (7,27,47 * * * *), expires after 7 days.
+
+## 2026-12-06 08:52
+Tick prompt now uses loop.py for mechanical steps. Cron job 5d263ae6 replaces 4d435801 (same schedule, expires after 7 days).
