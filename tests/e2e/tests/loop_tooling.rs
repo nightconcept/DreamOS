@@ -46,6 +46,11 @@ for i, rule in enumerate(rules):
             continue
         state[str(i)] = used + 1
         json.dump(state, open(cfg + ".state", "w"))
+        if "wait_for" in rule:
+            import time
+            start = time.time()
+            while not os.path.exists(rule["wait_for"]) and time.time() - start < 60:
+                time.sleep(0.05)
         sys.stdout.write(rule.get("out", ""))
         sys.exit(rule.get("exit", 0))
 "#;
@@ -142,7 +147,7 @@ impl Scratch {
         write("src.txt", "one\n");
         write(
             ".gitignore",
-            "target/\n__pycache__/\n.claude/worktrees/\n.claude/loop/heavy.lock*\n",
+            "target/\n__pycache__/\n.claude/worktrees/\n.claude/loop/heavy.lock*\n.claude/loop/merge-in-progress.*\n",
         );
         for t in ["implementer", "reviewer", "fixer"] {
             let src = root()
@@ -340,6 +345,27 @@ impl Scratch {
             "headSha": sha, "status": status, "conclusion": conclusion,
             "url": "https://ci.example/run/1"
         }]).to_string()})
+    }
+
+    /// True when the dev branch holds `rel` (the item's file shows it is merged).
+    fn on_dev(&self, rel: &str) -> bool {
+        self.git(&self.repo, &["cat-file", "-e", &format!("dev/0.1.0:{rel}")])
+            .status
+            .success()
+    }
+
+    fn subjects(&self, n: usize) -> Vec<String> {
+        self.git_ok(
+            &self.repo,
+            &["log", "--format=%s", &format!("-{n}"), "dev/0.1.0"],
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect()
+    }
+
+    fn journal(&self) -> PathBuf {
+        self.repo.join(".claude/loop/merge-in-progress.json")
     }
 
     fn runs_rows(&self) -> Vec<String> {
@@ -562,7 +588,6 @@ fn merge_refuses_without_a_pass_review() {
 fn merge_refuses_until_ci_is_green_on_the_exact_commit() {
     let s = Scratch::new();
     let head = s.passed("None.\n");
-    let dev = s.sha("dev/0.1.0");
 
     s.fake(json!([s.ci(
         "0000000000000000000000000000000000000000",
@@ -572,7 +597,7 @@ fn merge_refuses_until_ci_is_green_on_the_exact_commit() {
     let out = s.loop_(&["merge", ITEM]);
     assert!(!out.status.success());
     assert!(
-        stderr(&out).contains(&format!("no CI run on {}", &head[..7])),
+        stderr(&out).contains(&format!("no CI run on {}", &s.sha(BRANCH)[..7])),
         "{}",
         text(&out)
     );
@@ -590,7 +615,7 @@ fn merge_refuses_until_ci_is_green_on_the_exact_commit() {
     let out = s.loop_(&["merge", ITEM]);
     assert!(stderr(&out).contains("CI failure"), "{}", text(&out));
 
-    assert_eq!(s.sha("dev/0.1.0"), dev, "dev is untouched");
+    assert!(!s.on_dev("two.txt"), "the item is not on dev");
     assert_eq!(s.count("just test"), 0);
     assert_eq!(s.status_of(ITEM), "reviewing");
 }
@@ -604,11 +629,20 @@ fn merge_fast_forwards_runs_the_suite_files_the_p2s_and_cleans_up() {
     s.ok(&out);
 
     assert_eq!(
-        s.sha("dev/0.1.0~1"),
-        head,
-        "the loop state is committed on top"
+        s.subjects(3),
+        [
+            "chore(loop): merge F9-02",
+            "feat: two",
+            "chore(loop): loop state before merging F9-02"
+        ],
+        "the loop state is committed before and after the item"
     );
-    assert_eq!(s.count("just test"), 1);
+    assert_eq!(
+        s.count("gh workflow run"),
+        1,
+        "the state commit needs no new CI run"
+    );
+    assert_eq!(s.count("just test-full"), 1);
     assert_eq!(
         fs::read_to_string(s.repo.join("docs/repo/backlog/f9-02-r1-01.md")).unwrap(),
         "from: F9-02 r1\nfinding: The `| pipe` case is untested across two lines.\nseverity: P2\nclosed-by:\ndecision:\n"
@@ -717,21 +751,18 @@ fn a_red_post_merge_suite_resets_dev_and_keeps_the_log() {
     assert!(!out.status.success());
     let err = stderr(&out);
     assert!(
-        err.contains("`just test` is red after the merge"),
+        err.contains("`just test-full` is red after the merge"),
         "{}",
         text(&out)
     );
-    assert_eq!(s.sha("dev/0.1.0"), before, "dev is reset");
-    assert!(
-        s.git(
-            &s.repo,
-            &["merge-base", "--is-ancestor", &head, "dev/0.1.0"]
-        )
-        .status
-        .code()
-            == Some(1),
-        "the item is not on dev"
+    assert_eq!(
+        s.subjects(1),
+        ["chore(loop): loop state before merging F9-02"],
+        "dev is reset to the commit before the item"
     );
+    assert_eq!(s.sha("dev/0.1.0~1"), before);
+    assert!(!s.on_dev("two.txt"), "the item is not on dev");
+    assert!(!s.journal().exists(), "the journal is cleared");
     assert_eq!(s.status_of(ITEM), "fixing");
     let log = err
         .trim_end()
@@ -747,7 +778,7 @@ fn a_red_post_merge_suite_resets_dev_and_keeps_the_log() {
         s.runs_rows()
             .last()
             .unwrap()
-            .contains("post-merge just test red")
+            .contains("is red after the merge")
     );
     assert_eq!(s.count("cargo test"), 0, "no flaky row: no reruns");
     let fixer = s.loop_(&["start", ITEM, "fixer", "--note", log]);
@@ -768,7 +799,8 @@ fn a_failure_with_an_open_flaky_row_is_kept_after_three_green_reruns() {
         s.count("cargo test -p dream-e2e --locked --test apps -- --exact flaky_one"),
         3
     );
-    assert_eq!(s.sha("dev/0.1.0~1"), head);
+    assert_eq!(s.count("just test-full"), 1);
+    assert!(s.on_dev("two.txt"));
     let decisions = s.file(".claude/loop/decisions.tsv");
     assert!(
         decisions
@@ -802,7 +834,8 @@ fn ready_rebases_runs_every_step_through_mise_and_repeats_the_added_tests() {
     );
     let dev = s.commit(&s.repo, "other.txt", "x\n", "chore: dev moves");
     s.fake(json!([
-        {"match": "rustup target list", "out": "aarch64-apple-darwin\nx86_64-pc-windows-msvc\n"}
+        {"match": "rustup target list", "out": "aarch64-apple-darwin\nx86_64-pc-windows-msvc\n"},
+        {"match": "cargo test", "out": "running 2 tests\n"}
     ]));
 
     let out = s.ready();
@@ -869,8 +902,7 @@ fn ready_names_the_failed_steps_in_its_last_line() {
     let out = s.ready();
     s.ok(&out);
     assert!(
-        last_line(&out).starts_with("READY: gates passed on ")
-            && last_line(&out).ends_with("reported, not yet gates: lint failed"),
+        last_line(&out).starts_with("READY (lint or format issues: lint): every gate passed on "),
         "{}",
         text(&out)
     );
@@ -983,7 +1015,6 @@ fn the_loop_lock_makes_ready_and_merge_wait_for_its_holder() {
     );
 
     s.fake(json!([s.ci(&head, "completed", "success")]));
-    let dev = s.sha("dev/0.1.0");
     let out = s
         .cmd(&s.python, &s.repo)
         .args([LOOP, "merge", ITEM])
@@ -995,7 +1026,8 @@ fn the_loop_lock_makes_ready_and_merge_wait_for_its_holder() {
         "{}",
         text(&out)
     );
-    assert_eq!(s.sha("dev/0.1.0"), dev, "dev is untouched");
+    assert!(!s.on_dev("two.txt"), "the item is not on dev");
+    assert!(!s.journal().exists());
     assert_eq!(s.count("mise exec -- just test"), 0);
 
     drop(holder.0.stdin.take());
@@ -1049,5 +1081,429 @@ fn log_appends_a_result_row_with_the_machine_time_once() {
         stderr(&out).contains("F9-99 is not an item"),
         "{}",
         text(&out)
+    );
+}
+
+const RED: &str = "        FAIL [   0.120s] dream-e2e::files a_real_failure\n";
+
+/// Starts `merge` with a `just test-full` that waits, kills it while the suite
+/// runs, and lets the waiting fake go. Returns the dev SHA from before the merge
+/// moved it (the commit under the item, read from git, not from loop.py).
+fn kill_merge_during_its_suite(s: &Scratch, head: &str) -> String {
+    let stop = s.repo.parent().unwrap().join("stop-suite");
+    s.fake(json!([
+        s.ci(head, "completed", "success"),
+        {"match": "just test", "times": 1, "wait_for": stop.to_str().unwrap()},
+        {"match": "just test", "exit": 1, "out": RED}
+    ]));
+    let mut child = s
+        .cmd(&s.python, &s.repo)
+        .args([LOOP, "merge", ITEM])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while s.count("just test-full") == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the suite never started: {}",
+            s.calls()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    fs::write(&stop, "").unwrap();
+    assert!(
+        s.on_dev("two.txt"),
+        "the killed merge left the untested item on dev"
+    );
+    assert!(s.journal().exists(), "the merge journal survives the kill");
+    let before = s.sha("dev/0.1.0~1");
+    assert_eq!(
+        s.git_ok(&s.repo, &["log", "-1", "--format=%s", &before]),
+        "chore(loop): loop state before merging F9-02"
+    );
+    before
+}
+
+#[test]
+fn a_merge_killed_during_its_suite_is_undone_by_the_next_merge() {
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    let before = kill_merge_during_its_suite(&s, &head);
+
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success(), "{}", text(&out));
+    let err = stderr(&out);
+    assert!(
+        err.contains("the merge of F9-02 was interrupted before its suite finished"),
+        "{err}"
+    );
+    assert!(
+        err.contains(&format!("dev/0.1.0 is reset to {}", &before[..7])),
+        "{err}"
+    );
+    assert_eq!(
+        s.sha("dev/0.1.0"),
+        before,
+        "dev is back at the true before-SHA"
+    );
+    assert!(!s.on_dev("two.txt"), "the item is not on dev");
+    assert_eq!(s.status_of(ITEM), "fixing");
+    assert!(!s.journal().exists());
+    assert_eq!(s.count("just test-full"), 1, "no second suite run");
+    assert!(
+        s.runs_rows()
+            .last()
+            .unwrap()
+            .contains("interrupted before its suite finished")
+    );
+}
+
+#[test]
+fn a_merge_killed_during_its_suite_is_undone_by_status() {
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    let before = kill_merge_during_its_suite(&s, &head);
+
+    let out = s.loop_(&["status"]);
+    s.ok(&out);
+    assert!(
+        stdout(&out).contains(&format!(
+            "the merge of F9-02 was interrupted before its suite finished; dev/0.1.0 is reset to {}",
+            &before[..7]
+        )),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.sha("dev/0.1.0"), before);
+    assert!(!s.on_dev("two.txt"));
+    assert_eq!(s.status_of(ITEM), "fixing");
+    assert!(!s.journal().exists());
+}
+
+/// Does by hand what a merge does up to the fast-forward: commits the loop
+/// state, rebases the item and fast-forwards dev. Returns (before, item head).
+fn fast_forward_by_hand(s: &Scratch) -> (String, String) {
+    s.git_ok(&s.repo, &["add", "-A"]);
+    s.git_ok(&s.repo, &["commit", "-q", "-m", "chore(loop): state"]);
+    let before = s.sha("dev/0.1.0");
+    s.git_ok(&s.wt(), &["rebase", "-q", "dev/0.1.0"]);
+    let head = s.sha(BRANCH);
+    s.git_ok(&s.repo, &["merge", "--ff-only", "-q", BRANCH]);
+    (before, head)
+}
+
+#[test]
+fn a_journal_with_a_green_suite_is_finished_by_the_next_merge() {
+    let s = Scratch::new();
+    let reviewed = s.passed("- A gap.\n");
+    s.fake(json!([s.ci(&reviewed, "completed", "success")]));
+    let (before, head) = fast_forward_by_hand(&s);
+    let log = s.repo.join("target/loop/merge-F9-02.log");
+    fs::write(
+        s.journal(),
+        json!({
+            "item": ITEM, "round": 1, "dev": "dev/0.1.0", "before": before, "head": head,
+            "step": "green", "log": log.to_str().unwrap(), "flaky": []
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let out = s.loop_(&["merge", ITEM]);
+    s.ok(&out);
+    assert!(
+        stdout(&out).contains("finished the interrupted merge of F9-02 (its suite was green)"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.count("just test"), 0, "the green suite is not run again");
+    assert_eq!(s.status_of(ITEM), "done");
+    assert_eq!(s.sha("dev/0.1.0~1"), head);
+    assert!(
+        s.file("docs/repo/backlog/f9-02-r1-01.md")
+            .contains("A gap.")
+    );
+    assert!(!s.wt().exists());
+    assert!(!s.journal().exists());
+    assert_eq!(s.git_ok(&s.repo, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn merge_refuses_an_item_dev_already_holds_when_no_journal_says_why() {
+    let s = Scratch::new();
+    let reviewed = s.passed("None.\n");
+    s.fake(json!([s.ci(&reviewed, "completed", "success")]));
+    let (_, head) = fast_forward_by_hand(&s);
+
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(&format!(
+            "dev/0.1.0 already contains item/F9-02 ({}), but no merge journal says how it got there",
+            &head[..7]
+        )),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.count("just test"), 0);
+    assert_eq!(s.sha("dev/0.1.0"), head, "dev is left alone");
+    assert_eq!(s.status_of(ITEM), "reviewing");
+}
+
+#[test]
+fn merge_commits_uncommitted_loop_state_first_and_keeps_ci_when_the_item_changes_the_run_log() {
+    let s = Scratch::new();
+    s.ok(&s.loop_(&["start", ITEM, "implementer"]));
+    let runs = s.wt().join(".claude/loop/runs.md");
+    let mut log = fs::read_to_string(&runs).unwrap();
+    log.push_str("- 2026-01-02 00:00 | F9-02 | note | - | item/F9-02 | the item's own row\n");
+    s.commit(&s.wt(), ".claude/loop/runs.md", &log, "docs: a run-log row");
+    let head = s.commit(&s.wt(), "two.txt", "2\n", "feat: two");
+    s.ok(&s.loop_(&["start", ITEM, "reviewer"]));
+    s.review(1, "PASS", "none", &head, "None.\n");
+    assert!(
+        !s.git_ok(&s.repo, &["status", "--porcelain"]).is_empty(),
+        "the loop state is uncommitted"
+    );
+    s.fake(json!([s.ci(&head, "completed", "success")]));
+
+    let out = s.loop_(&["merge", ITEM]);
+    s.ok(&out);
+    assert_eq!(s.count("gh workflow run"), 1, "no new CI run");
+    let runs = s.file(".claude/loop/runs.md");
+    assert!(runs.contains("the item's own row"), "{runs}");
+    assert!(
+        runs.contains("| F9-02 | reviewer | opus | item/F9-02 | started r1;"),
+        "{runs}"
+    );
+    assert!(
+        !runs.contains("<<<<<<<") && !runs.contains(">>>>>>>"),
+        "{runs}"
+    );
+    assert!(s.on_dev("two.txt"));
+    assert_eq!(s.status_of(ITEM), "done");
+    assert_eq!(s.git_ok(&s.repo, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn merge_refuses_a_worktree_with_uncommitted_changes() {
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    s.fake(json!([s.ci(&head, "completed", "success")]));
+    fs::write(s.wt().join("two.txt"), "changed after the review\n").unwrap();
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("worktrees") && stderr(&out).contains("has uncommitted changes"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.count("just test"), 0);
+    assert!(!s.on_dev("two.txt"));
+    assert_eq!(s.status_of(ITEM), "reviewing");
+}
+
+#[test]
+fn merge_refuses_a_main_checkout_with_changes_outside_the_loop_state() {
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    s.fake(json!([s.ci(&head, "completed", "success")]));
+    fs::write(s.repo.join("src.txt"), "dirty\n").unwrap();
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(
+            "the main checkout has uncommitted changes outside the loop state:  M src.txt"
+        ),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.count("just test"), 0);
+    assert!(!s.on_dev("two.txt"));
+}
+
+#[test]
+fn merge_refuses_a_commit_added_after_the_pass() {
+    let s = Scratch::new();
+    let reviewed = s.passed("None.\n");
+    let later = s.commit(&s.wt(), "three.txt", "3\n", "feat: three, not reviewed");
+    s.fake(json!([
+        s.ci(&later, "completed", "success"),
+        s.ci(&reviewed, "completed", "success")
+    ]));
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(&format!(
+            "changes code differently from the reviewed {}; start a reviewer on it",
+            &reviewed[..7]
+        )),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(s.count("just test"), 0);
+    assert!(!s.on_dev("two.txt") && !s.on_dev("three.txt"));
+}
+
+#[test]
+fn a_flaky_row_whose_reruns_fail_resets_dev() {
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    s.fake(json!([
+        s.ci(&head, "completed", "success"),
+        {"match": "just test", "exit": 1, "out": "        FAIL [   2.000s] dream-e2e::apps flaky_one\n"},
+        {"match": "cargo test", "exit": 1}
+    ]));
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("`just test-full` is red after the merge"),
+        "{}",
+        text(&out)
+    );
+    assert_eq!(
+        s.count("cargo test -p dream-e2e --locked --test apps -- --exact flaky_one"),
+        1,
+        "the first failed rerun ends it"
+    );
+    assert!(!s.on_dev("two.txt"), "dev is reset");
+    assert_eq!(s.status_of(ITEM), "fixing");
+    assert!(
+        !s.file(".claude/loop/decisions.tsv")
+            .contains("keep the merge")
+    );
+}
+
+#[test]
+fn the_post_merge_suite_runs_whole_so_one_flaky_failure_cannot_hide_a_real_one() {
+    let justfile = fs::read_to_string(root().join("justfile")).unwrap();
+    let at = justfile.find("\ntest-full:").expect("a test-full recipe");
+    let recipe = &justfile[at..at + justfile[at..].find("\n\n").unwrap()];
+    for part in [
+        "cargo nextest run --workspace --locked --no-tests=pass --no-fail-fast || rc=1",
+        "cargo test --workspace --locked --no-fail-fast || rc=1",
+        "npx playwright test --pass-with-no-tests",
+        "exit $rc",
+    ] {
+        assert!(recipe.contains(part), "{part} in {recipe}");
+    }
+
+    let s = Scratch::new();
+    let head = s.passed("None.\n");
+    s.fake(json!([
+        s.ci(&head, "completed", "success"),
+        {"match": "just test", "exit": 1, "out": format!("        FAIL [   2.000s] dream-e2e::apps flaky_one\n{RED}")}
+    ]));
+    let out = s.loop_(&["merge", ITEM]);
+    assert!(!out.status.success());
+    assert_eq!(s.count("mise exec -- just test-full"), 1, "{}", s.calls());
+    assert_eq!(s.count("cargo test"), 0, "a real failure: no reruns");
+    assert!(!s.on_dev("two.txt"));
+}
+
+#[test]
+fn ready_repeats_a_test_in_a_mod_by_its_full_path_and_fails_a_repeat_that_selects_none() {
+    let s = Scratch::new();
+    s.ok(&s.loop_(&["start", ITEM, "implementer"]));
+    s.commit(
+        &s.wt(),
+        "tests/e2e/tests/demo.rs",
+        "mod inner {\n    use super::*;\n\n    #[test]\n    fn added_in_mod() {\n        let _ = format!(\"{}\", 1);\n    }\n}\n\n#[test]\nfn after_the_mod() {}\n",
+        "test: demo",
+    );
+    s.fake(json!([{"match": "cargo test", "out": "running 2 tests\n"}]));
+    let out = s.ready();
+    s.ok(&out);
+    assert_eq!(
+        s.count(
+            "cargo test -p dream-e2e --locked --test demo -- --exact after_the_mod inner::added_in_mod"
+        ),
+        5,
+        "{}",
+        s.calls()
+    );
+
+    s.fake(json!([{"match": "cargo test", "out": "running 0 tests\n"}]));
+    let out = s.ready();
+    assert!(!out.status.success());
+    assert!(
+        last_line(&out).starts_with("NOT READY: failed: repeat;"),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        stdout(&out).contains("selected no tests in demo"),
+        "{}",
+        text(&out)
+    );
+}
+
+#[test]
+fn ready_repeats_a_whole_spec_when_an_added_title_is_a_template_literal() {
+    let s = Scratch::new();
+    s.ok(&s.loop_(&["start", ITEM, "implementer"]));
+    s.commit(
+        &s.wt(),
+        "tests/browser/look.spec.mjs",
+        "for (const name of ['dark', 'light']) {\n  test(`renders in ${name}`, async () => {});\n}\ntest('a plain title', async () => {});\n",
+        "test: look",
+    );
+    let out = s.ready();
+    s.ok(&out);
+    assert_eq!(
+        s.count("node node_modules/@playwright/test/cli.js test look.spec.mjs --repeat-each 5 "),
+        1,
+        "{}",
+        s.calls()
+    );
+    assert_eq!(
+        s.count("node node_modules/@playwright/test/cli.js test look.spec.mjs -g"),
+        0
+    );
+    assert!(stdout(&out).contains("whole file for template-literal titles: look.spec.mjs"));
+}
+
+#[test]
+fn ready_prints_the_lint_or_format_line_the_orchestrate_skill_acts_on() {
+    let skill = fs::read_to_string(root().join(".claude/skills/orchestrate/SKILL.md")).unwrap();
+    let s = Scratch::new();
+    s.implemented();
+    s.fake(json!([
+        {"match": "just lint", "out": "warning: unused variable: `x`\n"},
+        {"match": "cargo fmt", "exit": 1}
+    ]));
+    let out = s.ready();
+    s.ok(&out);
+    let line = last_line(&out);
+    assert!(
+        line.starts_with("READY (lint or format issues: lint, fmt): every gate passed on "),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        skill.contains("`READY (lint or format issues: <steps>)`"),
+        "{skill}"
+    );
+
+    // F3-09 makes lint and format gates: the same failures are NOT READY.
+    let ready = s.wt().join("scripts/ready.py");
+    let code = fs::read_to_string(&ready)
+        .unwrap()
+        .replace("REPORT_ONLY = {\"lint\", \"fmt\"}", "REPORT_ONLY = set()");
+    s.commit(&s.wt(), "scripts/ready.py", &code, "chore: F3-09 gates");
+    let out = s.ready();
+    assert!(!out.status.success());
+    assert!(
+        last_line(&out).starts_with("NOT READY: failed: lint, fmt (lint or format only); on "),
+        "{}",
+        text(&out)
+    );
+    assert!(
+        skill.contains("`NOT READY: failed: <steps> (lint or format only)`"),
+        "{skill}"
     );
 }

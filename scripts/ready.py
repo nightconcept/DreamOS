@@ -14,11 +14,19 @@ Run it in the item worktree, through mise: `mise exec -- just ready`.
   7. container just docker <unique tag> and just docker-test, when Docker or
                container files changed; the tag is removed after
   8. msvc      cargo check for x86_64-pc-windows-msvc, where it can run
-  9. repeat    each test the branch added, 5 times
+  9. repeat    each test the branch added, 5 times (Rust tests by their full
+               path, `mod::name`; a run that selects no test fails; a spec
+               whose added titles are template literals runs whole)
 
-The last line is `READY: ...` or `NOT READY: failed: <steps> ...`. When only
-lint and fmt fail, it says `(lint or format only)`, for the Haiku-fixer rule.
-Exit status 0 means ready. Python stdlib only.
+The last line is one of these (exit status 0 means ready):
+  READY: every check passed on <sha>, <rebase>
+  READY (lint or format issues: <steps>): every gate passed on <sha>, <rebase>
+      while lint and fmt are reported, not gates (until F3-09); the
+      orchestrator sends this to a Haiku fixer
+  NOT READY: failed: <steps> (lint or format only); on <sha>, <rebase>
+      once lint and fmt are gates (F3-09), when only they failed
+  NOT READY: failed: <steps>; on <sha>, <rebase>
+Python stdlib only.
 """
 import os
 import re
@@ -38,19 +46,29 @@ CONTAINER_FILES = re.compile(
 )
 RUST_TEST = re.compile(r"^\s*#\[test\]")
 RUST_FN = re.compile(r"^\s*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)")
+RUST_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{")
 PW_TEST = re.compile(r"""\btest(?:\.only)?\(\s*(['"`])(.+?)\1""")
+RAN = re.compile(r"^running (\d+) tests?\s*$", re.M)
 
 
 def rust_tests(text):
-    names, pending = set(), False
+    """Test functions by their full path in the test binary (`outer::inner::name`)."""
+    names, pending, mods, depth = set(), False, [], 0
     for line in text.splitlines():
+        code = line.split("//")[0]
+        m = RUST_MOD.match(code)
+        if m:
+            mods.append((m.group(1), depth))
         if RUST_TEST.match(line):
             pending = True
         elif pending:
             m = RUST_FN.match(line)
             if m:
-                names.add(m.group(1))
+                names.add("::".join([*(name for name, _ in mods), m.group(1)]))
                 pending = False
+        depth += code.count("{") - code.count("}")
+        while mods and depth <= mods[-1][1]:
+            mods.pop()
     return names
 
 
@@ -142,25 +160,38 @@ class Ready:
         if not tests:
             self.record("repeat", "skipped", "the branch added no tests")
             return
-        ok, count = True, 0
+        ok, count, empty, whole = True, 0, [], []
         for (kind, key), names in sorted(tests.items()):
             count += len(names)
             if kind == "rust":
                 argv = mise("cargo", "test", "-p", "dream-e2e", "--locked", "--test", key, "--", "--exact", *names)
                 for n in range(1, REPEAT + 1):
                     print(f"\n== ready: repeat {n}/{REPEAT}: {' '.join(argv)}", flush=True)
-                    code, _ = stream(argv, cwd=self.top)
+                    code, out = stream(argv, cwd=self.top)
                     ok = ok and code == 0
+                    if code == 0 and sum(int(x) for x in RAN.findall(out)) == 0:
+                        ok = False
+                        if key not in empty:
+                            empty.append(key)
             else:
-                pattern = "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", t) for t in names)
+                if any("${" in t for t in names):
+                    select = []
+                    whole.append(key)
+                else:
+                    select = ["-g", "|".join(re.sub(r"[.*+?^${}()|[\]\\/]", r"\\\g<0>", t) for t in names)]
                 argv = mise(
-                    "node", "node_modules/@playwright/test/cli.js", "test", key, "-g", pattern,
+                    "node", "node_modules/@playwright/test/cli.js", "test", key, *select,
                     "--repeat-each", str(REPEAT), "--output", "../../target/browser/test-results",
                 )
                 print(f"\n== ready: repeat: {' '.join(argv)}", flush=True)
                 code, _ = stream(argv, cwd=self.top / "tests" / "browser")
                 ok = ok and code == 0
-        self.record("repeat", "ok" if ok else "FAIL", f"{count} added tests, {REPEAT} runs each")
+        note = f"{count} added tests, {REPEAT} runs each"
+        if whole:
+            note += f"; whole file for template-literal titles: {', '.join(whole)}"
+        if empty:
+            note = f"selected no tests in {', '.join(empty)}; " + note
+        self.record("repeat", "ok" if ok else "FAIL", note)
 
     def summary(self, head, rebased):
         print("\n== ready: summary")
@@ -173,7 +204,7 @@ class Ready:
             print(f"READY: every check passed {where}")
             return 0
         if not gates:
-            print(f"READY: gates passed {where}; reported, not yet gates: {', '.join(failed)} failed")
+            print(f"READY (lint or format issues: {', '.join(failed)}): every gate passed {where}")
             return 0
         only = " (lint or format only)" if set(failed) <= {"lint", "fmt"} else ""
         print(f"NOT READY: failed: {', '.join(failed)}{only}; {where}")

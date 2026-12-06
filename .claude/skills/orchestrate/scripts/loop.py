@@ -12,17 +12,25 @@ Run it from the main checkout:
       dev branch and runs `mise trust`. reviewer: pushes item/<id> and starts
       CI on it, unless a run for that commit is already going or green.
   loop.py merge <id>
-      Needs a PASS review. Loop state (status lines, runs.md, reviews) may be
-      uncommitted: it is committed after a green merge, so it never moves the
-      dev branch under a commit that CI is testing. Rebases item/<id> onto the dev branch (re-rendering
-      a backlog-table-only conflict), checks the rebased patch against the
-      reviewed one, refuses until CI is green on the exact commit, then under
-      the loop lock: fast-forwards the dev branch and runs `just test`. A red
+      Needs a PASS review. First it commits any uncommitted loop state (status
+      lines, runs.md, reviews) on the dev branch, so state is never lost or in
+      the way. Then it rebases item/<id> onto the dev branch (re-rendering a
+      backlog-table conflict, keeping both sides of a runs.md conflict),
+      checks the rebased patch against the reviewed one, and refuses until CI
+      is green on the commit, or on an earlier commit of the branch whose tree
+      differs only in loop-state files (CI_SAME), so a state commit never
+      forces a new CI run. Then, under the loop lock, it writes the merge
+      journal (.claude/loop/merge-in-progress.json: the item, the dev branch's
+      SHA before the merge, the item head, the step), fast-forwards the dev
+      branch and runs `just test-full` (the whole suite, no early stop). A red
       suite is kept only by the flake rule (every failing test has an open
-      flaky backlog row and passes 3 reruns alone); otherwise the dev branch is
-      reset and the item goes to fixing. The log stays in target/loop/. Then it
-      writes the review's P2s as backlog rows, re-renders the table, commits
-      the loop state, and removes the worktree and the branch.
+      flaky backlog row and passes 3 reruns alone); otherwise the dev branch
+      is reset to the journal's SHA and the item goes to fixing. The log stays
+      in target/loop/. Then it writes the review's P2s as backlog rows,
+      re-renders the table, commits the loop state, and removes the worktree
+      and the branch. A merge that was killed is found by the next `merge` or
+      `status` from its journal: a green suite is finished; anything else
+      resets the dev branch to the journal's SHA and sets the item to fixing.
   loop.py log <id> <role> <model> <result>
       Append a runs.md row for an agent's result, stamped with this
       machine's time (the only way rows are written).
@@ -35,7 +43,9 @@ is wrong. Python stdlib only.
 """
 import argparse
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -48,6 +58,12 @@ ROLES = ("implementer", "reviewer", "fixer")
 STATUS_FOR = {"implementer": "implementing", "reviewer": "reviewing", "fixer": "fixing"}
 FIX_MODEL = {"mechanical": "sonnet", "redesign": "opus"}
 STATE_PATHS = ("docs/ROADMAP.md", ".claude/loop/", "docs/repo/backlog/", looplib.BACKLOG_TABLE)
+# Loop-state files no test or CI step reads: a CI result carries over a change in them.
+CI_SAME = (
+    "docs/ROADMAP.md", looplib.RUNS_LOG, ".claude/loop/decisions.tsv",
+    ".claude/loop/escalations.md", ".claude/loop/cron.md", ".claude/loop/reviews",
+)
+JOURNAL = "merge-in-progress.json"
 P2_HEADING = "## P2 for the hardening backlog"
 NO_FINDING = re.compile(r"^\(?(none|nothing)\b", re.I)
 
@@ -160,6 +176,37 @@ class Repo:
         path.write_text(text + row + "\n", encoding="utf-8", newline="\n")
 
 
+    def log_decision_once(self, item, decision, reason, evidence):
+        text = (self.loop / "decisions.tsv").read_text(encoding="utf-8")
+        if f"\t{item}\t{decision}\t{reason}\t{evidence}" not in text:
+            self.log_decision(item, decision, reason, evidence)
+
+    @property
+    def journal_path(self):
+        return self.loop / JOURNAL
+
+    def journal(self):
+        try:
+            return json.loads(self.journal_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+        except ValueError as e:
+            raise LoopError(f"the merge journal {self.journal_path} is unreadable ({e}); check the dev branch by hand") from e
+
+    def write_journal(self, data):
+        tmp = self.journal_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, self.journal_path)
+
+    def clear_journal(self):
+        try:
+            self.journal_path.unlink()
+        except FileNotFoundError:
+            pass
+
+    def contains(self, sha, ref):
+        return git(self.root, "merge-base", "--is-ancestor", sha, ref, check=False).returncode == 0
+
     def dirty(self, path):
         return run(["git", "status", "--porcelain", "--untracked-files=no"], cwd=path, check=True).stdout.rstrip()
 
@@ -179,9 +226,22 @@ class Repo:
             raise LoopError(f"`gh run list` failed: {proc.stdout.strip()}")
         return json.loads(proc.stdout or "[]")
 
+    def same_for_ci(self, a, b):
+        """True when commits a and b differ only in CI_SAME loop-state files."""
+        if a == b:
+            return True
+        if git(self.root, "cat-file", "-e", f"{a}^{{commit}}", check=False).returncode != 0:
+            return False
+        excluded = [f":(exclude){p}" for p in CI_SAME]
+        return git(self.root, "diff", "--quiet", a, b, "--", ".", *excluded, check=False).returncode == 0
+
     def ci_for(self, item, sha):
-        """The newest CI run on `sha` (gh lists newest first), or None."""
-        return next((r for r in self.ci_runs(item) if r.get("headSha") == sha), None)
+        """The newest CI run (gh lists newest first) on `sha`, or on a commit that
+        differs from it only in loop-state files; None when there is none."""
+        for r in self.ci_runs(item):
+            if r.get("headSha") and self.same_for_ci(r["headSha"], sha):
+                return r
+        return None
 
     def push_and_start_ci(self, item):
         branch = self.branch(item)
@@ -189,7 +249,7 @@ class Repo:
         head = self.sha(branch)
         found = self.ci_for(item, head)
         if found and not (found.get("status") == "completed" and found.get("conclusion") != "success"):
-            return f"CI already {found.get('conclusion') or found.get('status')} on {head[:7]}: {found.get('url', '')}"
+            return f"CI already {found.get('conclusion') or found.get('status')} on {found['headSha'][:7]}: {found.get('url', '')}"
         run(["gh", "workflow", "run", "ci.yml", "--ref", branch], cwd=self.root, check=True)
         return f"pushed {branch} and started CI on {head[:7]}"
 
@@ -402,13 +462,151 @@ def cleanup(repo, item):
         git(repo.root, "branch", "-D", branch)
 
 
+class Interrupted(BaseException):
+    """SIGTERM during a merge: roll back like Ctrl-C."""
+
+
+def on_sigterm(signum, frame):
+    raise Interrupted()
+
+
+def reset_dev(repo, before):
+    """Reset the dev branch (checked out in the main checkout) to `before`.
+
+    Uncommitted loop-state edits are kept: when they block `git reset --keep`,
+    they are stashed around the reset; a stash that does not apply cleanly is
+    left in `git stash list`. Returns a note for the user ("" when all is well).
+    """
+    if git(repo.root, "reset", "--keep", "-q", before, check=False).returncode == 0:
+        return ""
+    paths = [p for p in STATE_PATHS if (repo.root / p).exists()]
+    git(repo.root, "stash", "push", "-q", "--include-untracked", "-m", "loop state during a merge rollback", "--", *paths)
+    reset = git(repo.root, "reset", "--keep", "-q", before, check=False)
+    if reset.returncode != 0:
+        git(repo.root, "stash", "pop", "-q", check=False)
+        raise LoopError(
+            f"could not reset {repo.dev} to {before[:7]}: {reset.stdout.strip()}; "
+            f"commit or move aside the files it names, then run the command again"
+        )
+    if git(repo.root, "stash", "pop", "-q", check=False).returncode == 0:
+        return ""
+    git(repo.root, "checkout", "-q", "HEAD", "--", *paths, check=False)
+    git(repo.root, "reset", "-q", check=False)
+    return (" Your uncommitted loop-state edits did not apply on the reset branch; they are kept in "
+            "`git stash list` (\"loop state during a merge rollback\"): apply them by hand.")
+
+
+def roll_back(repo, j, why):
+    """Undo a merge from its journal: dev back to the journal's SHA, the item to fixing."""
+    item, before, log = j["item"], j["before"], j["log"]
+    note = reset_dev(repo, before) if repo.sha("HEAD") != before else ""
+    repo.set_status(item, "fixing")
+    repo.log_run(item, "merge", "-", f"{why}; {repo.dev} reset to {before[:7]}; log {log}")
+    repo.clear_journal()
+    return (f"{why}; {repo.dev} is reset to {before[:7]} and {item} is `fixing`. "
+            f"The log is kept: {log}{note}")
+
+
+def finish(repo, j):
+    """The steps after a green suite. Idempotent, so a killed finish can run again."""
+    item, rnd, head, log = j["item"], j["round"], j["head"], j["log"]
+    for kind, file, name, row in j.get("flaky", []):
+        test = name if kind == "rust" else f"{file}:{name}"
+        repo.log_decision_once(
+            item, "keep the merge despite a failed post-merge run",
+            f"{test} has the open flaky row {row} and passed 3 reruns alone", log,
+        )
+    rows = write_p2_rows(repo, item, rnd, repo.review(item, rnd)["text"])
+    if rows:
+        run([sys.executable, str(repo.root / "scripts" / "backlog.py"), "--root", str(repo.root)], cwd=repo.root, check=True)
+    repo.set_status(item, "done")
+    flaky = j.get("flaky", [])
+    note = f"; flaky kept: {', '.join(f[3] for f in flaky)}" if flaky else ""
+    repo.log_run(item, "merge", "-", f"PASS r{rnd}, merged {head[:7]}; {len(rows)} P2 rows; log {log}{note}",
+                 key=f"PASS r{rnd}, merged {head[:7]};")
+    repo.commit_state(f"chore(loop): merge {item}")
+    repo.clear_journal()
+    cleanup(repo, item)
+    return rows
+
+
+def recover(repo):
+    """Finish or undo a merge that was killed. Returns (item, finished, message) or None."""
+    if repo.journal() is None:
+        return None
+    with looplib.Lock(repo.root, "recover an interrupted merge"):
+        j = repo.journal()
+        if j is None:
+            return None
+        item, before, head = j["item"], j["before"], j["head"]
+        now = repo.sha("HEAD")
+        if j["step"] == "green":
+            finish(repo, j)
+            return item, True, f"finished the interrupted merge of {item} (its suite was green): {head[:7]} is on {repo.dev}"
+        if j["step"] == "ff" and now == before:
+            repo.clear_journal()
+            return item, None, f"an earlier merge of {item} stopped before it moved {repo.dev}; nothing to undo"
+        if now != before and not (repo.contains(now, head) and repo.contains(before, now)):
+            raise LoopError(
+                f"the merge journal {repo.journal_path} says {item}'s merge was interrupted, but {repo.dev} is at "
+                f"{now[:7]}, not between {before[:7]} and {head[:7]}; check {repo.dev} by hand, then delete the journal"
+            )
+        why = f"the merge of {item} was interrupted before its suite finished"
+        return item, False, roll_back(repo, j, why) + f". Start a fixer with --note \"{j['log']}\""
+
+
+def prepare(repo, item, latest):
+    """Commit loop state, rebase the item onto dev, check the patch and CI. Returns the head."""
+    branch = repo.branch(item)
+    repo.commit_state(f"chore(loop): loop state before merging {item}")
+    try:
+        looplib.rebase_onto(repo.worktree(item), repo.dev)
+    except LoopError as e:
+        raise LoopError(f"{e}; start an opus fixer to resolve it, then review again") from e
+    head = repo.sha(branch)
+    if repo.contains(head, repo.dev):
+        raise LoopError(
+            f"{repo.dev} already contains {branch} ({head[:7]}), but no merge journal says how it got there; "
+            f"check {repo.dev} by hand (`git log {repo.dev}`), reset it to the commit before the item, then run merge again"
+        )
+    reviewed = latest["subject"]
+    if reviewed and not head.startswith(reviewed):
+        if git(repo.root, "cat-file", "-e", f"{reviewed}^{{commit}}", check=False).returncode != 0:
+            raise LoopError(f"the reviewed commit {reviewed} is not in this repo; review {head[:7]} again")
+        base_then = git(repo.root, "merge-base", reviewed, repo.dev)
+        if patch_id(repo, base_then, reviewed) != patch_id(repo, repo.dev, head):
+            raise LoopError(
+                f"the rebased head {head[:7]} changes code differently from the reviewed {reviewed[:7]}; "
+                f"start a reviewer on it (`loop.py start {item} reviewer`)"
+            )
+    found = repo.ci_for(item, head)
+    if found is None:
+        raise LoopError(f"no CI run on {head[:7]} yet; {repo.push_and_start_ci(item)}. Run merge again when it is green")
+    if found.get("status") != "completed":
+        raise LoopError(f"CI is {found.get('status')} on {found['headSha'][:7]}: {found.get('url', '')}. Run merge again when it is green")
+    if found.get("conclusion") != "success":
+        raise LoopError(
+            f"CI {found.get('conclusion')} on {found['headSha'][:7]}: {found.get('url', '')} "
+            f"(`gh run view <id> --log-failed`); start a fixer"
+        )
+    return head
+
+
 def merge(repo, item):
     branch, wt = repo.branch(item), repo.worktree(item)
-    status = repo.field(item, "status")
     if git(repo.root, "rev-parse", "--abbrev-ref", "HEAD") != repo.dev:
         raise LoopError(f"the main checkout {repo.root} must be on {repo.dev}")
+    recovered = recover(repo)
+    if recovered:
+        rec_item, finished, message = recovered
+        if rec_item == item and finished is False:
+            raise LoopError(message)
+        print(message, flush=True)
+        if rec_item == item and finished:
+            return 0
+    status = repo.field(item, "status")
     if status == "done":
-        if repo.has_branch(item) and git(repo.root, "merge-base", "--is-ancestor", branch, repo.dev, check=False).returncode == 0:
+        if repo.has_branch(item) and repo.contains(branch, repo.dev):
             cleanup(repo, item)
             print(f"{item} was merged; removed its worktree and branch")
         else:
@@ -428,82 +626,54 @@ def merge(repo, item):
     if other:
         raise LoopError(f"the main checkout has uncommitted changes outside the loop state: {'; '.join(other)}")
 
-    try:
-        looplib.rebase_onto(wt, repo.dev)
-    except LoopError as e:
-        raise LoopError(f"{e}; start an opus fixer to resolve it, then review again") from e
-    head = repo.sha(branch)
-    reviewed = latest["subject"]
-    if reviewed and not head.startswith(reviewed):
-        if git(repo.root, "cat-file", "-e", f"{reviewed}^{{commit}}", check=False).returncode != 0:
-            raise LoopError(f"the reviewed commit {reviewed} is not in this repo; review {head[:7]} again")
-        base_then = git(repo.root, "merge-base", reviewed, repo.dev)
-        if patch_id(repo, base_then, reviewed) != patch_id(repo, repo.dev, head):
-            raise LoopError(
-                f"the rebased head {head[:7]} changes code differently from the reviewed {reviewed[:7]}; "
-                f"start a reviewer on it (`loop.py start {item} reviewer`)"
-            )
-
-    found = repo.ci_for(item, head)
-    if found is None:
-        raise LoopError(f"no CI run on {head[:7]} yet; {repo.push_and_start_ci(item)}. Run merge again when it is green")
-    if found.get("status") != "completed":
-        raise LoopError(f"CI is {found.get('status')} on {head[:7]}: {found.get('url', '')}. Run merge again when it is green")
-    if found.get("conclusion") != "success":
-        raise LoopError(
-            f"CI {found.get('conclusion')} on {head[:7]}: {found.get('url', '')} "
-            f"(`gh run view <id> --log-failed`); start a fixer"
-        )
-
+    prepare(repo, item, latest)
     log_dir = repo.root / "target" / "loop"
     log_dir.mkdir(parents=True, exist_ok=True)
     log_path = log_dir / f"merge-{item}-{looplib.stamp()}.log"
-    flaky = []
     with looplib.Lock(repo.root, f"merge {item}"):
+        head = prepare(repo, item, latest)
         before = repo.sha("HEAD")
+        j = {"item": item, "round": rnd, "dev": repo.dev, "before": before, "head": head,
+             "step": "ff", "log": str(log_path), "started": looplib.now_minute()}
+        repo.write_journal(j)
         merged = git(repo.root, "merge", "--ff-only", "-q", branch, check=False)
         if merged.returncode != 0:
+            repo.clear_journal()
             raise LoopError(f"`git merge --ff-only {branch}` failed: {merged.stdout.strip()}")
-        with open(log_path, "w", encoding="utf-8") as log:
-            print(f"== merge: just test (log: {log_path})", flush=True)
-            code, out = looplib.stream(mise("just", "test"), cwd=repo.root, log=log)
-            green = code == 0
-            if not green:
-                failing = failing_tests(out)
-                rows = {t: flaky_row(repo, t) for t in failing}
-                if failing and all(rows.values()) and all(rerun(repo, t, log) for t in failing):
-                    green = True
-                    flaky = [(t, rows[t]) for t in failing]
+        j["step"] = "testing"
+        repo.write_journal(j)
+        try:
+            with open(log_path, "w", encoding="utf-8") as log:
+                print(f"== merge: just test-full (log: {log_path})", flush=True)
+                code, out = looplib.stream(mise("just", "test-full"), cwd=repo.root, log=log)
+                green, flaky = code == 0, []
+                if not green:
+                    failing = failing_tests(out)
+                    rows = {t: flaky_row(repo, t) for t in failing}
+                    if failing and all(rows.values()) and all(rerun(repo, t, log) for t in failing):
+                        green = True
+                        flaky = [[*t, rows[t]] for t in failing]
+        except (KeyboardInterrupt, Interrupted):
+            raise LoopError(roll_back(repo, j, f"the merge of {item} was interrupted during its suite")) from None
         if not green:
-            git(repo.root, "reset", "--keep", "-q", before)
-            repo.set_status(item, "fixing")
-            repo.log_run(item, "merge", "-", f"post-merge just test red; {repo.dev} reset; log {log_path}")
-            raise LoopError(
-                f"`just test` is red after the merge; {repo.dev} is reset to {before[:7]} and {item} is `fixing`. "
-                f"The log is kept: {log_path}"
-            )
+            raise LoopError(roll_back(repo, j, f"`just test-full` is red after the merge of {item}"))
+        j["step"], j["flaky"] = "green", flaky
+        repo.write_journal(j)
 
-    for (kind, file, name), row in flaky:
-        test = name if kind == "rust" else f"{file}:{name}"
-        repo.log_decision(
-            item, "keep the merge despite a failed post-merge run",
-            f"{test} has the open flaky row {row} and passed 3 reruns alone", str(log_path),
-        )
-    rows = write_p2_rows(repo, item, rnd, latest["text"])
-    if rows:
-        run([sys.executable, str(repo.root / "scripts" / "backlog.py"), "--root", str(repo.root)], cwd=repo.root, check=True)
-    repo.set_status(item, "done")
-    note = f"; flaky kept: {', '.join(r for _, r in flaky)}" if flaky else ""
-    repo.log_run(item, "merge", "-", f"PASS r{rnd}, merged {head[:7]}; {len(rows)} P2 rows; log {log_path}{note}")
-    repo.commit_state(f"chore(loop): merge {item}")
-    cleanup(repo, item)
+    rows = finish(repo, j)
     print(f"merged {item} at {head[:7]} into {repo.dev}; {len(rows)} backlog rows; log {log_path}")
     return 0
 
 
-
-
 def status(repo):
+    j = repo.journal()
+    if j is not None:
+        if looplib.Lock(repo.root, "").held():
+            print(f"merge in progress: {j['item']} ({j['step']}), log {j['log']}")
+        else:
+            recovered = recover(repo)
+            if recovered:
+                print(recovered[2])
     flight = ("implementing", "reviewing", "fixing")
     print("in flight:")
     shown = False
@@ -562,6 +732,7 @@ def main(argv):
         if args.cmd == "start":
             return start(repo, args.item, args.role, args.model, args.note)
         if args.cmd == "merge":
+            signal.signal(signal.SIGTERM, on_sigterm)
             return merge(repo, args.item)
         if args.cmd == "log":
             repo.entry(args.item)

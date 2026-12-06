@@ -66,10 +66,13 @@ All state lives in files, so a compacted or new session can carry on.
    binaries and the latest screenshots, prunes Docker images unused for a day,
    and trims colima's VM disk. Also run it after every `just docker` item merges.
 8. **Commit** the state files on the dev branch (`docs/ROADMAP.md` status lines,
-   `.claude/loop/`, new reviews): `chore(loop): <short summary>`. Skip this
-   while an item is `reviewing`: a commit moves the dev branch, so the merge
-   would rebase the item and wait for a new CI run. `loop.py merge` commits
-   the state with the merge.
+   `.claude/loop/`, new reviews): `chore(loop): <short summary>`. This is
+   safe while an item is `reviewing`: `loop.py merge` accepts a green CI run
+   on an earlier commit of the branch when the trees differ only in loop-state
+   files (`CI_SAME` in `loop.py`: ROADMAP status lines, `runs.md`,
+   `decisions.tsv`, escalations, cron, reviews), so a state commit never
+   forces a new CI run. `loop.py merge` also commits any uncommitted state
+   itself before it rebases, and a `runs.md` conflict keeps both sides' lines.
 
 ## Transitions
 
@@ -81,7 +84,7 @@ All state lives in files, so a compacted or new session can carry on.
 | reviewer | `CHANGES_REQUESTED` | `loop.py start <id> fixer`. It takes the model from the review's fix class: `mechanical` -> sonnet, `redesign` -> opus. |
 | reviewer | `NEEDS_DANNY` (a UX or product decision) | Item -> `blocked`. Add the reviewer's question to `.claude/loop/escalations.md`. |
 | fixer | done | `loop.py start <id> reviewer` (round N+1). |
-| CI, or the agent's `just ready` line | fails only on lint or format (`NOT READY: failed: lint, fmt (lint or format only)`) | `loop.py start <id> fixer --model haiku --note "lint or format only"`. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
+| the agent's `just ready` last line | `READY (lint or format issues: <steps>)` (lint and fmt are reported, not gates, until F3-09), or after F3-09 `NOT READY: failed: <steps> (lint or format only)` | `loop.py start <id> fixer --model haiku --note "lint or format only"`. If the diff changes only formatting or applies the lint's own suggestion, the last review verdict stands (decision 0013). |
 | any | Round 4 without PASS | Item -> `escalated`. Add an escalation that links its reviews. |
 | any | Crashed or returned nothing | Retry once, then escalate. |
 
@@ -132,21 +135,35 @@ VISION tie-break), append one row to `.claude/loop/decisions.tsv`:
 Run `loop.py merge <id>`. It needs a `PASS` review for the latest round and
 the item in `reviewing`. It:
 
-1. Rebases `item/<id>` onto the dev branch. A conflict only in the generated
+0. Finishes or undoes a merge that was killed (the Bash tool stops commands
+   after 10 minutes). Each merge writes a journal,
+   `.claude/loop/merge-in-progress.json` (the item, the dev branch's SHA
+   before the fast-forward, the item head, the step), before it touches the
+   dev branch. The next `merge` or `status` reads it: if the suite was
+   green, it finishes the merge; otherwise it resets the dev branch to the
+   recorded SHA and sets the item to `fixing` (start a fixer with
+   `--note "<log path>"`). With no journal, it refuses to merge an item the
+   dev branch already contains.
+1. Commits any uncommitted loop state on the dev branch
+   (`chore(loop): loop state before merging <id>`).
+2. Rebases `item/<id>` onto the dev branch. A conflict only in the generated
    backlog table is re-rendered with `just backlog`. Any other conflict:
    it aborts and refuses. Start an `opus` fixer, then review again.
-2. Compares the rebased patch with the reviewed one (`git patch-id`, docs
+3. Compares the rebased patch with the reviewed one (`git patch-id`, docs
    left out). If code changed, it refuses: start a reviewer on the new head.
-3. Refuses until CI is green on the exact commit it merges. With no run on
-   that commit, it pushes the branch and starts one. Run merge again later;
-   it is idempotent.
-4. Under the loop lock, fast-forwards the dev branch and runs `just test`,
-   with the log in `target/loop/merge-<id>-<time>.log` (never deleted). A red
-   suite is kept only when every failing test has an open flaky row in the
-   backlog and passes 3 reruns alone; it then adds a `decisions.tsv` row.
+4. Refuses until CI is green on the commit it merges, or on an earlier commit
+   of the branch whose tree differs only in loop-state files. With no such
+   run, it pushes the branch and starts one. Run merge again later; it is
+   idempotent.
+5. Under the loop lock, fast-forwards the dev branch and runs
+   `just test-full` (the whole suite: cargo with `--no-fail-fast`, then all
+   browser tests, so one failure cannot hide another), with the log in
+   `target/loop/merge-<id>-<time>.log` (never deleted). A red suite is kept
+   only when every failing test has an open flaky row in the backlog and
+   passes 3 reruns alone; it then adds a `decisions.tsv` row.
    Any other red result resets the dev branch, sets the item to `fixing`, and
    prints the log path: start a fixer with `--note "<log path>"`.
-5. Writes the review's `## P2 for the hardening backlog` items as backlog
+6. Writes the review's `## P2 for the hardening backlog` items as backlog
    rows (`<id>-r<N>-NN.md`), re-renders the table, sets the item to `done`,
    commits the loop state, and removes the worktree and the branch.
 

@@ -93,5 +93,6 @@ runs check, lint, the format check, test and wasm-check; the container tests
 when Docker or container files changed; the Windows msvc check where it can
 run; and each test your branch added, 5 times. Heavy steps wait for the loop
 lock, so they never overlap another agent's run. Until F3-09, lint and format
-are reported, not gates. Its last line says `READY` or `NOT READY: failed:
-<steps>`. Leave the tree clean.
+are reported, not gates: their failures give `READY (lint or format issues:
+<steps>)`. Its last line starts with `READY` or `NOT READY: failed: <steps>`.
+Leave the tree clean.

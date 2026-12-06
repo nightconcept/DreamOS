@@ -7,3 +7,4 @@ node_modules/
 .claude/settings.local.json
 __pycache__/
 .playwright-browsers/
+.claude/loop/merge-in-progress.*
