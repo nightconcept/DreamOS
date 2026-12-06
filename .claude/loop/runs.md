@@ -187,3 +187,5 @@ One line per agent run, appended by the orchestrator.
 - 2026-12-05 16:04 | F3-04 | reviewer | opus | item/F3-04 | started r1
 - 2026-12-05 16:10 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r1 (zsh $V, orphan dream after killed helper, wrong persistence proof)
 - 2026-12-05 16:10 | F3-04 | fixer | sonnet | item/F3-04 | started r1
+- 2026-12-06 16:12 | F3-03d | fixer | opus | item/F3-03d | pushed 5486182, CI green (fixer did not report; proceeding)
+- 2026-12-06 16:12 | F3-03d | reviewer | opus | item/F3-03d | started r2
