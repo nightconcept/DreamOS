@@ -155,6 +155,10 @@ pub struct Adopted {
     /// then.
     pub saved_count: u64,
     pub saved_cwd: Option<String>,
+    /// The changes of its line that waits, if one does, and that line's
+    /// keys.
+    pub parked: Option<Parked>,
+    pub waiting: Option<String>,
 }
 
 /// A new session ([`Kernel::open`]): its id, the key of its saved state,
@@ -171,12 +175,16 @@ pub struct Opened {
 
 /// What the shell's update left, for [`Kernel::finish`]: the lines it added
 /// to its history since the update began (oldest first), how many lines
-/// its history ever had, and its folder.
+/// its history ever had, its folder, and whether lines of the same input
+/// wait for the next update (`more`, a paste: each line commits on its
+/// own).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Left {
     pub lines: Vec<String>,
     pub count: u64,
     pub cwd: String,
+    #[serde(default)]
+    pub more: bool,
 }
 
 struct Session {
@@ -185,8 +193,8 @@ struct Session {
     waiting: Option<String>,
     saved_count: u64,
     saved_cwd: Option<String>,
-    lost_park: bool,
     line: Option<Line>,
+    input_of_the_next_lines: Option<(Option<u64>, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -297,9 +305,9 @@ impl Kernel {
 
     /// Take over from a kernel that stopped (a trap, or a bug): load the
     /// computer from its last commit, with nothing of the updates that were
-    /// running, and take over its open `sessions` with their ids. The
-    /// uptime counts from `booted_ms`, the first kernel's boot. A line that
-    /// waited in one of them was lost, and fails when its wait ends.
+    /// running, and take over its open `sessions` with their ids and the
+    /// changes of their waiting lines. The uptime counts from `booted_ms`,
+    /// the first kernel's boot.
     pub fn recover(
         calls: HostCalls,
         booted_ms: u64,
@@ -337,12 +345,12 @@ impl Kernel {
                 adopted.id,
                 Session {
                     key: adopted.key,
-                    parked: None,
-                    waiting: None,
+                    parked: adopted.parked,
+                    waiting: adopted.waiting,
                     saved_count: adopted.saved_count,
                     saved_cwd: adopted.saved_cwd,
-                    lost_park: true,
                     line: None,
+                    input_of_the_next_lines: None,
                 },
             );
         }
@@ -403,6 +411,8 @@ impl Kernel {
             started,
             saved_count: session.saved_count,
             saved_cwd: session.saved_cwd.clone(),
+            parked: session.parked.clone(),
+            waiting: session.waiting.clone(),
         })
     }
 
@@ -493,8 +503,8 @@ impl Kernel {
                 waiting: None,
                 saved_count,
                 saved_cwd: saved_cwd.clone(),
-                lost_park: false,
                 line: None,
+                input_of_the_next_lines: None,
             },
         );
         Ok(Ok(Opened {
@@ -551,6 +561,18 @@ impl Kernel {
             was_parked: session.parked.is_some(),
             ..Line::default()
         };
+        let continued = session
+            .input_of_the_next_lines
+            .take()
+            .filter(|_| record.is_none());
+        if let Some((accepted, keys)) = continued {
+            line.accepted = accepted;
+            (self.probe)(Boundary::Accepted {
+                data: keys.as_deref().unwrap_or(""),
+                waiting: false,
+            });
+            line.keys = keys;
+        }
         if let Some(record) = record {
             let accepted = self.store.accept(&Accepted {
                 session: Some(&session.key),
@@ -574,9 +596,6 @@ impl Kernel {
             };
             (self.probe)(boundary);
             line.keys = Some(record.data);
-        }
-        if !matches!(input, Input::Timer(_)) {
-            session.lost_park = false;
         }
         session.line = Some(line);
         Ok(Ok(session.saved_count))
@@ -697,10 +716,13 @@ impl Kernel {
         (self.probe)(Boundary::End);
         if let Some(session) = self.sessions.get_mut(&id)
             && let Some(line) = session.line.take()
-            && !line.was_parked
-            && session.parked.is_some()
         {
-            session.waiting = line.keys;
+            if left.more {
+                session.input_of_the_next_lines = Some((line.accepted, line.keys.clone()));
+            }
+            if !line.was_parked && session.parked.is_some() {
+                session.waiting = line.keys;
+            }
         }
         Ok(done)
     }
@@ -980,10 +1002,8 @@ impl Host for Syscalls<'_> {
     fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
         self.dispatch_fs(Syscall::FsResume)?;
         let session = self.session();
-        let lost = keep && session.lost_park && session.parked.is_none();
-        session.lost_park = false;
         let Some(parked) = session.parked.take().filter(|_| keep) else {
-            return if lost { Err(FsError::Changed) } else { Ok(()) };
+            return Ok(());
         };
         self.kernel.machine_holder = Some(self.id);
         self.kernel.store_holder = Some(self.id);

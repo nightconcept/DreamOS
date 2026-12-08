@@ -143,7 +143,7 @@ struct Runtime {
 
 impl Runtime {
     fn start(&self, side: HostSide) -> Result<Instance, String> {
-        let mut store = vm::store(&self.engine, side);
+        let mut store = vm::store(&self.engine, side)?;
         let instance = self
             .linker
             .instantiate(&mut store, &self.module)
@@ -351,6 +351,8 @@ impl Shared {
                     started: opened.started,
                     saved_count: u64::try_from(opened.history.len()).unwrap_or(u64::MAX),
                     saved_cwd: opened.cwd.clone(),
+                    parked: None,
+                    waiting: None,
                 };
                 instance.sessions.insert(opened.id, adopted);
             }

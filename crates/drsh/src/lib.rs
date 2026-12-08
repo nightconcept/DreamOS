@@ -123,6 +123,7 @@ pub struct State {
     /// keys typed during an app call do. A Ctrl-C that stops the line drops
     /// them, as a terminal drops its type-ahead on Ctrl-C.
     typed: Vec<Key>,
+    keys_of_the_next_lines: Vec<Key>,
     fault: Option<Fault>,
 }
 
@@ -334,6 +335,7 @@ impl State {
                 .to_vec(),
             count: self.history_count(),
             cwd: self.cwd.clone(),
+            more: !self.keys_of_the_next_lines.is_empty(),
         }
     }
 
@@ -388,7 +390,9 @@ impl State {
     }
 
     fn keys(&mut self, text: &str, host: &mut dyn Host, out: &mut Out) {
-        self.feed(keys::parse(text), host, out);
+        let mut keys = std::mem::take(&mut self.keys_of_the_next_lines);
+        keys.extend(keys::parse(text));
+        self.feed(keys, host, out);
     }
 
     /// Edit with `keys`, in order. While a line waits, Ctrl-C stops it and
@@ -423,6 +427,11 @@ impl State {
                     && let Some(at) = ctrl_c
                 {
                     i += at + 1;
+                }
+                let rest = keys.get(i..).unwrap_or_default();
+                if self.running.is_none() && rest.contains(&Key::Enter) {
+                    self.keys_of_the_next_lines = rest.to_vec();
+                    return;
                 }
                 continue;
             }

@@ -158,7 +158,7 @@ impl ShellModule {
             panic: None,
             limits: vm::limits(),
         };
-        let mut store = vm::store(&self.engine, side);
+        let mut store = vm::store(&self.engine, side)?;
         let instance = self
             .pre
             .instantiate(&mut store)
