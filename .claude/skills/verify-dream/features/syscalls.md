@@ -48,13 +48,18 @@ capability, which the app does not declare: add "fs.write" to `caps` …``.
 
 ## Known limits
 
-- 1,000 syscalls and 1 MiB of terminal output per app call, with the apps
-  it runs; apps run apps 8 deep; the audit keeps the last 1000 records, at
+- 1,000 syscalls, 1 MiB of terminal output and 2 s per turn of an app
+  call, with the apps it runs (a turn ends at each `term.read` that got
+  typed keys); apps run apps 8 deep; the audit keeps the last 1000 records, at
   most 200 ok and 200 failed of one app call (the rest in one `more` row).
 - An interactive app that used files lets go of them while it waits for
   keys: another session's `ls` and a new session go on. If that session
   changed a file the app used, the app's read fails with
   `drsh::sys::changed`.
+- `term.write` drops the control sequences a terminal would answer
+  (`ESC[6n`, `ESC[c`, OSC 11 `?`, DCS, C1 …): an app that writes `ESC[6n`
+  and reads gets only the keys typed after it
+  (`tests/browser/syscalls.spec.mjs`).
 - `sys.fs` has no `/sys`: `sys.fs.read("/sys/apps.d.ts")` is `not_found`.
 - `app({ … })` (F6) is not there yet; only `command({ … })` declares
   `abi` and `caps`.

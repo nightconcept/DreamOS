@@ -99,7 +99,7 @@ and a change there with `read_only`. The views have their own calls:
 | `sys.proc.list()` | `Proc[]` | the sessions and the running apps: `{ id, kind, app, session, started }` |
 | `sys.proc.kill(id)` | `boolean` | ends a session, as `kill` does; `false` if there is none (an app's pid too). The app's own session is refused with `bad_argument` |
 | `sys.term.size()` | `{ cols, rows }` | |
-| `sys.term.write(text)` | `null` | written to the terminal at once |
+| `sys.term.write(text)` | `null` | written to the terminal at once, without the control sequences a terminal would answer (see "The terminal") |
 | `sys.term.read()` | `string` | the next keys typed; it waits for them |
 | `sys.term.readLine(prompt?)` | `string` | one line, echoed; Backspace deletes, Enter ends it |
 | `sys.app.list()` | `string[]` | the names of the apps in `/apps` |
@@ -120,6 +120,25 @@ the app's, not the shell's. Ctrl-C stays the shell's: it stops the call
 (`drsh::app::interrupted`), and a waiting `term.read` fails with
 `interrupted`. The time an app waits in `term.read` is not app time, so an
 interactive app is not stopped by the time limit while it waits for keys.
+
+`term.write` drops terminal queries: every control sequence that a
+terminal could answer as if keys were typed, so `term.read` gets only the
+keys the user typed (or pasted), and an app cannot start its own turns
+(see "Limits"). The sequences pass by a list of those known only to draw:
+the cursor moves, erases, scrolls, inserts and deletes, colors (SGR), the
+scroll region, saving and restoring the cursor, the cursor style
+(`CSI n SP q`), DEC modes 1, 6, 7, 12, 25, 47, 1047, 1048, 1049, 2004 and
+2026 (ANSI modes 4 and 20), the title and links (OSC 0, 1, 2 and 8), and
+`ESC 7`, `ESC 8`, `ESC =`, `ESC >`, `ESC D`, `ESC E`, `ESC M` and the
+character sets `ESC ( B`, `ESC ( 0`, `ESC ) B`, `ESC ) 0`. All else is
+dropped whole: status and cursor position reports (`CSI 6 n`), device
+attributes (`CSI c`, `CSI > c`, `CSI = c`), `XTVERSION`, window reports
+(`CSI … t`), mode and setting requests (`DECRQM`, `DECRQSS`,
+`XTGETTCAP`), color and clipboard queries (OSC 4, 10, 11, 12, 52), mouse
+and focus reports, every DCS, APC, PM and SOS string, the 8-bit (C1)
+forms, `ESC Z`, and control characters other than BEL, BS, TAB, LF and
+CR. A sequence cut off at the end of one write is dropped too, so two
+writes cannot join one. The kernel counts the text as the app wrote it.
 
 While `term.read` waits, the line holds no files, so other sessions'
 lines, agents and new sessions go on. The line's changes so far are set
@@ -202,7 +221,24 @@ Error: drsh::sys::denied
 
 ## Limits
 
-A turn is the work between two `term.read`s that got keys: a `term.read` that got keys starts a new turn for the whole app call and the apps it runs, with the syscall, output and time limits in full again. So an interactive app, such as a shell, lives for a session, and a loop that never reads still stops.
+A turn is the work between two `term.read`s that got keys. A line starts
+with a turn, and a `term.read` that got keys the user typed starts a new
+one, for the whole app call and the apps it runs: the syscall, output and
+time limits hold in full again. A `term.read` that failed (the terminal
+closed, Ctrl-C, `changed`) starts no turn. Since `term.write` drops the
+queries a terminal would answer (see "The terminal"), only the user's keys
+start a turn: an interactive app, such as a shell, lives for a session,
+and a loop that never reads, or that reads keys nobody types, still stops.
+There is no ceiling across turns: a line that waits for keys runs until
+its app returns, fails or is stopped with Ctrl-C.
+
+**Time.** Each turn, an app call (with the apps it runs) gets 2 s, and the
+apps of the line together get 10 s; the time spent waiting for keys is not
+counted. At a turn, each call that runs gets the time it started with
+again in full (2 s, or less if the line had less left when it started),
+and the line's 10 s count again from the turn. So after an interactive
+app returns, the next app of the same line gets what is left of the 10 s
+since the last key was read, not since the line started.
 
 Each one fails the call with `limit` (the app may catch it); uncaught, it
 fails the line with one error, and the session goes on.
@@ -213,7 +249,8 @@ fails the line with one error, and the session goes on.
 | Terminal output | 1 MiB per turn, with the apps it runs |
 | Read | 64 KiB per `term.read` |
 | Depth | apps that run apps, 8 deep |
-| Time and memory | the app call's own: 2 s per turn and 10 s per line (time spent waiting for keys is not counted), 64 MiB ([drsh.md](drsh.md), "Limits") |
+| Time | 2 s per app call, with the apps it runs, and 10 s for the apps of the line together, both per turn (see "Time"); it fails with `drsh::app::time_limit` |
+| Memory | 64 MiB per sandbox ([drsh.md](drsh.md), "Limits") |
 
 ## The audit
 
@@ -252,10 +289,14 @@ function; it passes each call as JSON to the supervisor's port
 (`crates/dream-kernel/src/session/apps.rs`) checks the process, the limits,
 the ABI and the capability, runs the call, and audits it. For `term.*` and
 `app.run`, the kernel checks and grants the call, and the port carries it
-out: on the session's console (`crates/dream/src/console.rs`), or by
+out: on the session's console (`crates/dream/src/console.rs`, which
+drops terminal queries from `term.write` with `crates/dream/src/inert.rs`), or by
 loading and running the other app on the session's QuickJS. Before a
 `term.read` waits, the kernel sets the line's changes aside and lets go of
-the filesystem; when the keys come, the port makes
-`KernelCall::AppReadDone`, and the kernel takes them back. The shell
+the filesystem; when the read ends, the port makes
+`KernelCall::AppReadDone { keys }`, and the kernel takes them back. If the
+read got keys and the take-back held, the kernel starts a new turn (the
+syscall and output counts), and the sandbox does the same for the time:
+one signal, the read's success, for both. The shell
 starts and ends each app's process (`app.spawn`, `app.exit`, internal
 calls an app cannot make).

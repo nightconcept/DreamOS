@@ -409,8 +409,13 @@ impl Shared {
     }
 
     /// [`dream_kernel::Kernel::app_read_done`].
-    pub fn app_read_done(&self, session: u64, pid: u64) -> Result<dream_kernel::sys::Answer, Stop> {
-        self.call(&KernelCall::AppReadDone { session, pid }, |_, _| {})
+    pub fn app_read_done(
+        &self,
+        session: u64,
+        pid: u64,
+        keys: bool,
+    ) -> Result<dream_kernel::sys::Answer, Stop> {
+        self.call(&KernelCall::AppReadDone { session, pid, keys }, |_, _| {})
     }
 
     /// [`dream_kernel::Kernel::abort`].

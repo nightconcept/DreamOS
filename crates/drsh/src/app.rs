@@ -178,12 +178,16 @@ pub struct AppInfo {
 /// The syscall ABI of an app that declares none.
 pub const NO_ABI: Version = Version::new(1, 0);
 
-/// What one call of an app gave: its value, and how long it waited for
-/// the terminal (`term.read`), which is not app time.
+/// What one call of an app gave: its value, how long it waited for the
+/// terminal (`term.read`), which is not app time, and its app time since
+/// its last turn (a `term.read` that got keys), if one started while it
+/// ran: the line's app time counts again from there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Ran {
     pub value: Result<Value, AppError>,
     pub waited_ms: u64,
+    #[serde(default)]
+    pub turn_ms: Option<u64>,
 }
 
 /// A place in `main.ts`: 1-based line and column (in characters).
@@ -430,7 +434,10 @@ impl Eval<'_> {
         let started = self.host.monotonic_ms();
         let ran = loaded.call(&args, &input, env, Some(process));
         self.host.app_exit(process);
-        self.spend(started, ran.waited_ms);
+        match ran.turn_ms {
+            Some(ms) => self.app_time = Duration::from_millis(ms),
+            None => self.spend(started, ran.waited_ms),
+        }
         ran.value.map_err(|e| app_error(e, &source, at, by_line))
     }
 

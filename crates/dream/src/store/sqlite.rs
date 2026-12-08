@@ -163,7 +163,7 @@ impl Sqlite {
     }
 
     fn commit_in_tx(&mut self, transition: &Transition) -> Result<(), StoreError> {
-        self.begin()?;
+        self.start_tx()?;
         if let Err(e) = self.write(transition) {
             self.rollback();
             return Err(e);
@@ -181,10 +181,24 @@ impl Sqlite {
         }
     }
 
-    fn restore_sync(&mut self) {
-        if self.lazy && !self.in_tx && self.db.execute_batch("PRAGMA synchronous = FULL").is_ok() {
+    fn start_tx(&mut self) -> Result<(), StoreError> {
+        if !self.in_tx {
+            self.db
+                .execute_batch("BEGIN IMMEDIATE")
+                .map_err(err("begin"))?;
+            self.in_tx = true;
+        }
+        Ok(())
+    }
+
+    fn restore_sync(&mut self) -> Result<(), StoreError> {
+        if self.lazy && !self.in_tx {
+            self.db
+                .execute_batch("PRAGMA synchronous = FULL")
+                .map_err(err("synchronous"))?;
             self.lazy = false;
         }
+        Ok(())
     }
 
     fn migrate(&mut self) -> Result<(), StoreError> {
@@ -520,13 +534,8 @@ impl Store for Sqlite {
     }
 
     fn begin(&mut self) -> Result<(), StoreError> {
-        if !self.in_tx {
-            self.db
-                .execute_batch("BEGIN IMMEDIATE")
-                .map_err(err("begin"))?;
-            self.in_tx = true;
-        }
-        Ok(())
+        self.restore_sync()?;
+        self.start_tx()
     }
 
     fn changed_since(&mut self, seq: u64, max: usize) -> Result<Recent, StoreError> {
@@ -557,9 +566,11 @@ impl Store for Sqlite {
                 .execute_batch("PRAGMA synchronous = NORMAL")
                 .map_err(err("synchronous"))?;
             self.lazy = true;
+        } else {
+            self.restore_sync()?;
         }
         let result = self.commit_in_tx(transition);
-        self.restore_sync();
+        let _full_again_at_the_next_begin = self.restore_sync();
         result
     }
 
