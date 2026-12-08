@@ -8,7 +8,7 @@ use std::time::Duration;
 use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain, wait_until};
 
 const WAIT: Duration = Duration::from_secs(20);
-const BURN_ROUNDS: &str = "15000000";
+const BURN_ROUNDS: &str = "5000000";
 
 fn session(dream: &Dream) -> Result<Terminal, Error> {
     let mut term = dream.terminal_sized(120, 40)?;
@@ -413,7 +413,7 @@ fn a_replacement_shell_lives_for_a_session_because_the_limits_hold_per_turn() ->
         term.send("calls20\r")?;
         term.expect("calls\r\nmysh> ", WAIT)?;
     }
-    for _ in 0..10 {
+    for _ in 0..30 {
         term.send("burn\r")?;
         term.expect("burnt\r\nmysh> ", WAIT)?;
     }
