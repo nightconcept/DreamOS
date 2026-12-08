@@ -360,3 +360,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 13:57 | F9-04 | implementer | opus | item/F9-04 | done 7f5788a (just ready READY; override and host-call check untested; kernel-release not rerun after fixes)
 - 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | started r1; pushed item/F9-04 and started CI on 7f5788a
 - 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 14:01 | F9-04 | reviewer | sonnet | item/F9-04 | seat sonnet r1: CHANGES_REQUESTED (code-read only, lock busy; P1 override/host-call/migrate untested; kernel-release untested)
