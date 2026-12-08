@@ -80,8 +80,8 @@ target/              every build and test output (gitignored)
   both were already in the tree through axum), tokio's `process` and
   `io-util` (`dream chat` runs Claude Code),
   libc (Unix only, the test-only fault injection and the pid check of
-  `client.rs`) and windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE` and the
-  pid check).
+  `client.rs`) and windows-sys (Windows only, `SO_EXCLUSIVEADDRUSE`, the
+  pid check and the job object of `dream chat`).
   - `dream --version` prints `dream <build info>`, for example
     `dream 0.1.0 (2026-12-04 a1b2c3d)`. `build.rs` stamps the build info from
     git (the commit date in UTC and the short hash), or from
@@ -245,7 +245,11 @@ target/              every build and test output (gitignored)
     for a stderr line or a line that is not JSON. Each text is cut at
     64 KiB. It prints one line when it is attached, and ends on Ctrl-C
     (exit 0), when Claude Code exits or when Dream closes the chat (both
-    exit 1, and the box gets an `error` event).
+    exit 1, and the box gets an `error` event). On Windows, `dream chat`
+    first puts itself in a job object that ends its processes when its
+    handle closes, so even when `dream chat` is killed, Claude Code and
+    its `dream mcp` end with it and stop holding `DREAM_HOME/chat`, their
+    working folder.
   - `/ws/chat` and `/ws/chat/bridge` (`chat.rs`, F4-03) relay the chat. The
     page socket has `guard::own_page`; the bridge socket has `guard::agent`
     and the token (403, 401) and takes one bridge at a time (409). Dream

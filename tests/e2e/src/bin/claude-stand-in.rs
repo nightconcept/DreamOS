@@ -15,7 +15,9 @@
 //! - anything else: reply `You said: <message>`.
 //!
 //! With `CLAUDE_STAND_IN_LOG` set, it appends its arguments and environment
-//! to that file as one JSON line.
+//! to that file as one JSON line. With `CLAUDE_STAND_IN_LINGER` set, it
+//! does not exit when its stdin ends: it waits a minute, its MCP servers
+//! still running, like a Claude Code that finishes its work first.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -410,6 +412,14 @@ fn log(args: &[String]) {
     }
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the linger plays a Claude Code that is still busy when its stdin ends; it waits for nothing"
+)]
+fn linger() {
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     log(&args);
@@ -470,6 +480,9 @@ fn main() -> ExitCode {
             }
             session.turn(&text);
         }
+    }
+    if std::env::var_os("CLAUDE_STAND_IN_LINGER").is_some() {
+        linger();
     }
     ExitCode::SUCCESS
 }

@@ -293,6 +293,25 @@ fn when_claude_code_exits_the_box_says_so_and_dream_chat_fails() -> Result<(), E
     Ok(())
 }
 
+#[cfg(windows)]
+#[test]
+fn when_dream_chat_is_killed_claude_code_and_its_dream_mcp_end_with_it() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut page = dream.socket("/ws/chat")?;
+    let linger = std::ffi::OsStr::new("1");
+    let mut bridge =
+        dream.chat_bridge(Path::new(STAND_IN), &[("CLAUDE_STAND_IN_LINGER", linger)])?;
+    wait_event(&mut page, "the session event", |e| e["type"] == "session")?;
+    bridge.kill();
+    let chat = dream.home().join("chat");
+    wait_for(
+        "nothing to hold DREAM_HOME/chat",
+        Duration::from_secs(5),
+        || Ok(std::fs::remove_dir(&chat).ok()),
+    )?;
+    Ok(())
+}
+
 #[test]
 fn dream_chat_with_no_running_dream_fails_in_one_line() -> Result<(), Error> {
     let home = tempfile::tempdir()?;

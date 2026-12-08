@@ -89,10 +89,48 @@ pub fn chat(home: &Path, program: &OsStr) -> Result<bool, String> {
     } else {
         program.to_owned()
     };
+    end_children_with_me();
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
     runtime.block_on(relay(&instance, &program, &arguments(&config), &dir))
 }
+
+#[cfg(windows)]
+fn end_children_with_me() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+    // SAFETY: null attributes and a null name are allowed, and give a job handle that children do not inherit; a null handle is checked before use.
+    let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if job.is_null() {
+        return;
+    }
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>()).unwrap_or(0);
+    // SAFETY: `job` is a valid job handle, and `limits` is the structure of this class, of `size` bytes, and outlives the call.
+    let set = unsafe {
+        SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            (&raw const limits).cast(),
+            size,
+        )
+    };
+    // SAFETY: `job` is a valid job handle, and GetCurrentProcess gives a pseudo handle that needs no closing.
+    let joined = set != 0 && unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } != 0;
+    if !joined {
+        // SAFETY: `job` is a valid handle that is closed once, here; a joined job stays open until dream chat ends.
+        unsafe { CloseHandle(job) };
+    }
+}
+
+#[cfg(not(windows))]
+fn end_children_with_me() {}
 
 async fn relay(
     instance: &Instance,
