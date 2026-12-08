@@ -35,3 +35,6 @@ pub mod version;
 pub use abi::Host;
 pub use session::{BootError, Kernel, Session, Shell};
 pub use version::{Supported, Version};
+
+#[cfg(test)]
+mod tests;

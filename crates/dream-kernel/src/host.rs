@@ -29,13 +29,22 @@
 use std::fmt;
 
 use crate::abi::{FsKind, Login, Size, Time};
-use crate::version::{Supported, Version};
+use crate::version::Version;
 
 /// The version of the host calls that this kernel defines.
 pub const VERSION: Version = Version::new(1, 0);
 
-/// The versions of the host calls that this kernel can run on.
-pub const SUPPORTED: Supported = Supported(&[VERSION]);
+/// Why a supervisor that implements host calls `supplied` cannot serve a
+/// kernel that needs `need`; `None` if it can: the same major, and at
+/// least the minor that the kernel needs (decision 0011).
+pub fn refusal(need: Version, supplied: Version) -> Option<String> {
+    if supplied.major == need.major && need.minor <= supplied.minor {
+        return None;
+    }
+    Some(format!(
+        "this kernel needs host calls {need}, the supervisor serves {supplied}"
+    ))
+}
 
 /// One stored entry of Dream's filesystem: a row of the flat file table.
 #[derive(Clone, Debug, PartialEq, Eq)]

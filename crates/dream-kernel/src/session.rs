@@ -204,7 +204,7 @@ impl Kernel {
         calls: HostCalls,
         old_apps: Option<Vec<OldApp>>,
     ) -> Result<(Arc<Kernel>, Option<Vec<Outcome>>), BootError> {
-        if let Some(why) = host::SUPPORTED.refusal("host calls", calls.version) {
+        if let Some(why) = host::refusal(host::VERSION, calls.version) {
             return Err(BootError::Version(why));
         }
         if let Some(why) = abi::SUPPORTED.refusal("syscall ABI", S::ABI) {
@@ -336,6 +336,17 @@ impl Session {
         kind: Client,
         terminal: Arc<dyn Terminal>,
     ) -> Result<Session, Full> {
+        Session::open_as(kernel, key, fresh_key, kind, terminal, Caps::SESSION)
+    }
+
+    pub(crate) fn open_as(
+        kernel: &Arc<Kernel>,
+        key: Option<&str>,
+        fresh_key: String,
+        kind: Client,
+        terminal: Arc<dyn Terminal>,
+        caps: Caps,
+    ) -> Result<Session, Full> {
         if lock(&kernel.procs).is_full() {
             return Err(Full);
         }
@@ -359,7 +370,7 @@ impl Session {
             let id = procs.add(NewProc {
                 key: key.clone(),
                 kind,
-                caps: Caps::SESSION,
+                caps,
                 started: kernel.clock.now(),
                 now_ms: kernel.clock.monotonic_ms(),
                 terminal: terminal.clone(),
