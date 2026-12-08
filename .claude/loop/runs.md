@@ -321,3 +321,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 01:11 | F9-01 | reviewer | opus | item/F9-01 | PASS r3
 - 2026-12-08 01:22 | F9-01 | merge | - | item/F9-01 | PASS r3, merged f3fd31e; 11 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-01-20261208-011909.log
 - 2026-12-08 01:22 | F9-02 | implementer | opus | item/F9-02 | started
+- 2026-12-08 02:49 | F9-02 | implementer | opus | item/F9-02 | done 9e32af6 (just ready READY; fuel caps unmeasured)
+- 2026-12-08 02:49 | F9-02 | reviewer | opus | item/F9-02 | started r1; pushed item/F9-02 and started CI on 9e32af6
+- 2026-12-08 02:50 | F9-02 | reviewer | opus | item/F9-02 | r1 panel started: opus, fable, sonnet seats
