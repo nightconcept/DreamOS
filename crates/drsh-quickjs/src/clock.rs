@@ -11,6 +11,15 @@ struct Paused {
     done: Duration,
     since: Option<Instant>,
     depth: u32,
+    turn: Option<Turn>,
+    turns: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Turn {
+    number: u64,
+    at: Instant,
+    paused: Duration,
 }
 
 impl Pause {
@@ -18,6 +27,28 @@ impl Pause {
     pub fn total(&self) -> Duration {
         let paused = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         paused.done + paused.since.map_or(Duration::ZERO, |since| since.elapsed())
+    }
+
+    /// A `term.read` got keys: the app time of every call of the session
+    /// that started before starts again, in full. The limits hold between
+    /// two inputs, not for a whole session.
+    pub fn new_turn(&self) {
+        let total = self.total();
+        let mut paused = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        paused.turns += 1;
+        paused.turn = Some(Turn {
+            number: paused.turns,
+            at: Instant::now(),
+            paused: total,
+        });
+    }
+
+    fn turns(&self) -> u64 {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).turns
+    }
+
+    fn turn(&self) -> Option<Turn> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).turn
     }
 
     pub fn begin(&self) {
@@ -42,21 +73,30 @@ impl Pause {
 #[derive(Clone)]
 pub struct Deadline {
     end: Instant,
+    limit: Duration,
     pause: Pause,
     paused_before: Duration,
+    turns_before: u64,
 }
 
 impl Deadline {
     pub fn after(limit: Duration, pause: &Pause) -> Deadline {
         Deadline {
             end: Instant::now() + limit,
+            limit,
             pause: pause.clone(),
             paused_before: pause.total(),
+            turns_before: pause.turns(),
         }
     }
 
     fn moved_end(&self) -> Instant {
-        self.end + self.pause.total().saturating_sub(self.paused_before)
+        match self.pause.turn() {
+            Some(turn) if turn.number > self.turns_before => {
+                turn.at + self.limit + self.pause.total().saturating_sub(turn.paused)
+            }
+            _ => self.end + self.pause.total().saturating_sub(self.paused_before),
+        }
     }
 
     pub fn passed(&self) -> bool {

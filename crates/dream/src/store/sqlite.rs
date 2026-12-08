@@ -162,6 +162,33 @@ impl Sqlite {
         Ok(store)
     }
 
+    fn commit_in_tx(&mut self, transition: &Transition) -> Result<(), StoreError> {
+        self.begin()?;
+        if let Err(e) = self.write(transition) {
+            self.rollback();
+            return Err(e);
+        }
+        fault::hit(Point::MidCommit);
+        match self.db.execute_batch("COMMIT") {
+            Ok(()) => {
+                self.in_tx = false;
+                Ok(())
+            }
+            Err(e) => {
+                self.rollback();
+                Err(StoreError(format!("commit: {e}")))
+            }
+        }
+    }
+
+    fn restore_sync(&mut self) {
+        if self.lazy && !self.in_tx {
+            if self.db.execute_batch("PRAGMA synchronous = FULL").is_ok() {
+                self.lazy = false;
+            }
+        }
+    }
+
     fn migrate(&mut self) -> Result<(), StoreError> {
         self.db
             .execute_batch(
@@ -527,31 +554,15 @@ impl Store for Sqlite {
     }
 
     fn commit(&mut self, transition: &Transition) -> Result<(), StoreError> {
-        if !self.in_tx && self.lazy != transition.lazy {
-            let pragma = if transition.lazy {
-                "PRAGMA synchronous = NORMAL"
-            } else {
-                "PRAGMA synchronous = FULL"
-            };
-            self.db.execute_batch(pragma).map_err(err("synchronous"))?;
-            self.lazy = transition.lazy;
+        if transition.lazy && !self.in_tx {
+            self.db
+                .execute_batch("PRAGMA synchronous = NORMAL")
+                .map_err(err("synchronous"))?;
+            self.lazy = true;
         }
-        self.begin()?;
-        if let Err(e) = self.write(transition) {
-            self.rollback();
-            return Err(e);
-        }
-        fault::hit(Point::MidCommit);
-        match self.db.execute_batch("COMMIT") {
-            Ok(()) => {
-                self.in_tx = false;
-                Ok(())
-            }
-            Err(e) => {
-                self.rollback();
-                Err(StoreError(format!("commit: {e}")))
-            }
-        }
+        let result = self.commit_in_tx(transition);
+        self.restore_sync();
+        result
     }
 
     fn rollback(&mut self) {
@@ -561,5 +572,39 @@ impl Store for Sqlite {
             let _ = self.db.execute_batch("ROLLBACK");
             self.in_tx = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn synchronous(store: &Sqlite) -> i64 {
+        store
+            .db
+            .query_row("PRAGMA synchronous", [], |r| r.get(0))
+            .unwrap_or(-1)
+    }
+
+    #[test]
+    fn a_lazy_commit_leaves_the_next_commit_in_a_begun_transaction_synced() {
+        let dir = std::env::temp_dir().join(format!("dream-sqlite-lazy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let mut store = Sqlite::open(&dir.join("dream.db")).expect("a store");
+        assert_eq!(synchronous(&store), 2);
+        let lazy = Transition {
+            lazy: true,
+            ..Transition::default()
+        };
+        store.commit(&lazy).expect("a lazy commit");
+        assert_eq!(synchronous(&store), 2, "FULL again after a lazy commit");
+        store.begin().expect("a begun transaction");
+        store
+            .commit(&Transition::default())
+            .expect("a commit in that transaction");
+        assert_eq!(synchronous(&store), 2, "the commit in a transaction syncs");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

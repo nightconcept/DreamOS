@@ -210,6 +210,9 @@ impl Syscalls {
         let answer = port.call(request, &caller);
         if reading {
             self.pause.end();
+            if answer.is_ok() {
+                self.pause.new_turn();
+            }
         }
         answer
     }

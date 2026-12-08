@@ -311,6 +311,25 @@ impl Kernel {
     /// changed what the line used meanwhile. Else the read fails with
     /// [`Code::Changed`], and the line keeps none of its changes.
     pub fn app_read_done(&mut self, session: u64, pid: u64) -> Called<Answer> {
+        let answer = self.read_done(session, pid)?;
+        if answer.is_ok() {
+            self.new_turn(pid);
+        }
+        Ok(answer)
+    }
+
+    fn new_turn(&mut self, pid: u64) {
+        let root = self.running.get(&pid).map(|p| p.root);
+        if let Some(spent) = root
+            .and_then(|root| self.running.get_mut(&root))
+            .map(|p| &mut p.spent)
+        {
+            spent.calls = 0;
+            spent.output = 0;
+        }
+    }
+
+    fn read_done(&mut self, session: u64, pid: u64) -> Called<Answer> {
         let Some(running) = self.sessions.get(&session) else {
             return Err(Refused::Lost);
         };
@@ -375,7 +394,7 @@ impl Kernel {
             return Err(SysError::new(
                 Code::Limit,
                 format!(
-                    "it made more than {MAX_CALLS} syscalls, the most one app call may make (with the apps it runs)"
+                    "it made more than {MAX_CALLS} syscalls, the most one turn may make (between two reads of keys, with the apps it runs)"
                 ),
             ));
         }
@@ -410,7 +429,7 @@ impl Kernel {
                 return Err(SysError::new(
                     Code::Limit,
                     format!(
-                        "it wrote more than {MAX_OUTPUT} bytes to the terminal, the most one app call may write (with the apps it runs)"
+                        "it wrote more than {MAX_OUTPUT} bytes to the terminal, the most one turn may write (between two reads of keys, with the apps it runs)"
                     ),
                 ));
             }
