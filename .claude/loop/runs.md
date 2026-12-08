@@ -285,3 +285,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-07 21:29 | F5-01 | fixer | sonnet | item/F5-01 | started r1
 - 2026-12-07 21:45 | F4-03 | fixer | sonnet | item/F4-03 | done 81f09eb (both P1s fixed; just ready READY)
 - 2026-12-07 21:45 | F4-03 | reviewer | opus | item/F4-03 | started r2; pushed item/F4-03 and started CI on 81f09eb
+- 2026-12-07 21:49 | F5-01 | fixer | sonnet | item/F5-01 | done 3d31fb5 (P1 and symlink fixed; just ready READY)
+- 2026-12-07 21:49 | F5-01 | reviewer | opus | item/F5-01 | started r2; pushed item/F5-01 and started CI on 3d31fb5
