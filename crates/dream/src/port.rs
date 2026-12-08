@@ -29,10 +29,7 @@ impl SysPort {
     fn ask(&self, call: Call) -> Result<Reply, SysError> {
         match self.kernel.app_syscall(self.session, self.pid, call) {
             Ok(answer) => answer,
-            Err(Stop::Lost | Stop::Fault(_)) => Err(SysError::new(
-                Code::Ended,
-                "the kernel restarted, so the app's call has ended",
-            )),
+            Err(Stop::Lost | Stop::Fault(_)) => Err(Self::ended_by_the_kernel()),
         }
     }
 
@@ -45,19 +42,38 @@ impl SysPort {
         })
     }
 
+    fn ended_by_the_kernel() -> SysError {
+        SysError::new(
+            Code::Ended,
+            "the kernel restarted, so the app's call has ended",
+        )
+    }
+
+    fn read(&self, caller: &Caller<'_>) -> Result<Value, SysError> {
+        self.ask(Call::TermRead)?;
+        let read = self
+            .console()
+            .and_then(|console| console.read(caller.stopped));
+        match self.kernel.app_read_done(self.session, self.pid) {
+            Ok(Ok(_)) => read.map(Value::String),
+            Ok(Err(e)) => {
+                if let (Ok(keys), Some(console)) = (read, &self.console) {
+                    console.give_back(keys);
+                }
+                Err(e)
+            }
+            Err(Stop::Lost | Stop::Fault(_)) => Err(Self::ended_by_the_kernel()),
+        }
+    }
+
     fn kernel_call(&self, call: Call, caller: &Caller<'_>) -> Result<Value, SysError> {
         match call {
             Call::TermWrite { text } => {
-                let console = self.console()?;
                 self.ask(Call::TermWrite { text: text.clone() })?;
-                console.write(text);
+                self.console()?.write(text);
                 Ok(Value::Nothing)
             }
-            Call::TermRead => {
-                let console = self.console()?;
-                self.ask(Call::TermRead)?;
-                console.read(caller.stopped).map(Value::String)
-            }
+            Call::TermRead => self.read(caller),
             call => self.ask(call).map(drsh::reply_value),
         }
     }

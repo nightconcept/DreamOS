@@ -534,10 +534,16 @@ target/              every build and test output (gitignored)
     app's `sys`, `SCHEMAS` their schemas (each `since` 1.1), `Code` the
     error codes. `Kernel::app_syscall(session, pid, call)` checks that the
     app's process is alive (else `ended`), counts it against `MAX_CALLS`
-    and `MAX_OUTPUT`, checks its ABI and capability, runs it, and audits
-    it (the last `MAX_AUDIT` records, `/sys/audit`). `spawn_app` starts an
-    app's process with the capabilities it declares that its caller holds,
-    at most `MAX_DEPTH` deep; a line's end ends its apps' processes.
+    and `MAX_OUTPUT` of its app call (the root process and the apps it
+    runs), checks its ABI and capability, runs it, and audits it (the last
+    `MAX_AUDIT` records, `/sys/audit`; at most `MAX_AUDIT_PER_CALL` ok and
+    as many failed records per app call, the rest in one `more` record).
+    Before a `term.read` waits, it sets the line's file changes aside
+    (`Fs::set_aside`) and lets go of the filesystem;
+    `Kernel::app_read_done` takes them back (`Fs::take_back`), or fails the
+    read with `changed`. `spawn_app` starts an app's process with the
+    capabilities it declares that its caller holds, at most `MAX_DEPTH`
+    deep; a line's end ends its apps' processes.
   - `proc.rs`: the process and session table (`MAX_SESSIONS`, ids, kinds,
     capabilities, idle times, `kill`). `fs.rs`: Dream's own filesystem
     (limits and the F2-04 concurrency). `path.rs`: path resolution and its

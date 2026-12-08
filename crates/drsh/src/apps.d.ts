@@ -113,7 +113,7 @@ declare module "dream" {
     | "denied" | "abi" | "not_found" | "not_a_dir" | "is_a_dir" | "exists" | "too_big"
     | "full" | "too_deep" | "too_long" | "changed" | "protected" | "read_only"
     | "into_itself" | "bad_path" | "bad_argument" | "limit" | "ended" | "no_terminal"
-    | "interrupted" | "not_an_app" | "app_failed";
+    | "busy" | "interrupted" | "not_an_app" | "app_failed";
 
   /** A file or folder, as `ls` lists it. */
   export interface Entry {

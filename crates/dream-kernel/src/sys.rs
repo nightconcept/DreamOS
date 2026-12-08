@@ -6,15 +6,17 @@
 //! shell, or by another app through `app.run`). The process holds the
 //! capabilities its app declares in `command({ caps })`, and no more than
 //! the process that started it. Every call is checked against them by the
-//! kernel, counted against the process's limits ([`MAX_CALLS`],
-//! [`MAX_OUTPUT`], [`MAX_DEPTH`]) and kept in the audit log ([`Record`],
-//! the newest [`MAX_AUDIT`]). A call of a process that has ended fails with
-//! [`Code::Ended`].
+//! kernel, counted against the limits of its app call, with the apps it
+//! runs ([`MAX_CALLS`], [`MAX_OUTPUT`], [`MAX_DEPTH`]), and kept in the
+//! audit log ([`Record`], the newest [`MAX_AUDIT`], at most
+//! [`MAX_AUDIT_PER_CALL`] of each kind per app call). A call of a process
+//! that has ended fails with [`Code::Ended`].
 //!
 //! The kernel serves the filesystem, the processes, the clock and the audit
 //! log itself. For the terminal (`term.write`, `term.read`) and for running
-//! another app (`app.run`) it checks, counts and audits the call, and the
-//! supervisor carries it out ([`Reply::Granted`], [`Reply::Source`]).
+//! another app (`app.run`) it checks, counts and audits the call, also in a
+//! session with no terminal, and the supervisor carries it out
+//! ([`Reply::Granted`], [`Reply::Source`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -26,7 +28,7 @@ use crate::version::Version;
 /// The first version of the syscall ABI with the apps' syscalls.
 pub const SINCE: Version = Version::new(1, 1);
 /// The most syscalls one app process may make.
-pub const MAX_CALLS: u32 = 10_000;
+pub const MAX_CALLS: u32 = 1_000;
 /// The most bytes one app process may write to the terminal.
 pub const MAX_OUTPUT: usize = 1024 * 1024;
 /// The most bytes one `term.read` gives.
@@ -35,6 +37,13 @@ pub const MAX_READ: usize = 64 * 1024;
 pub const MAX_DEPTH: usize = 8;
 /// The audit log keeps the newest this many records.
 pub const MAX_AUDIT: usize = 1000;
+/// The most records one app call (with the apps it runs) adds to the audit
+/// log one by one for the calls that succeeded, and as many for those that
+/// failed. Its later calls are counted in one `more` record, so an app call
+/// cannot push its own records out of the log.
+pub const MAX_AUDIT_PER_CALL: usize = 200;
+
+const _: () = assert!(2 * MAX_AUDIT_PER_CALL < MAX_AUDIT);
 
 /// One syscall of an app, with its arguments. A path is absolute or
 /// relative to the session's folder when the app was called, as in the
@@ -128,16 +137,20 @@ impl Call {
     }
 
     /// What the audit log shows of its arguments: a path, a name or an id.
-    pub fn subject(&self) -> String {
+    /// A path is the absolute path the kernel uses, from the process's
+    /// folder `cwd` (or, with none, when it needs no folder), shortened
+    /// from the left; one that does not resolve is shown as typed.
+    pub fn subject(&self, cwd: Option<&str>) -> String {
+        let at = |path: &str| audited_path(cwd, path);
         match self {
             Call::FsStat { path }
             | Call::FsList { path }
             | Call::FsRead { path }
             | Call::FsMkdir { path }
-            | Call::FsRemove { path } => shown(path),
-            Call::FsWrite { path, text } => format!("{} ({} bytes)", shown(path), text.len()),
+            | Call::FsRemove { path } => at(path),
+            Call::FsWrite { path, text } => format!("{} ({} bytes)", at(path), text.len()),
             Call::FsMove { from, to } | Call::FsCopy { from, to } => {
-                format!("{} -> {}", shown(from), shown(to))
+                format!("{} -> {}", at(from), at(to))
             }
             Call::TermWrite { text } => format!("{} bytes", text.len()),
             Call::AppRun { name } | Call::AppSpawn { name, .. } => shown(name),
@@ -153,6 +166,28 @@ impl Call {
             | Call::AuditList => String::new(),
         }
     }
+}
+
+const MOST_CHARS_OF_AN_AUDITED_PATH: usize = 120;
+
+fn audited_path(cwd: Option<&str>, text: &str) -> String {
+    let base = match cwd {
+        Some(cwd) => Some(cwd),
+        None if text.starts_with('/') || text.starts_with('~') => Some("/"),
+        None => None,
+    };
+    let Some(path) = base.and_then(|base| crate::path::resolve(base, text).ok()) else {
+        return shown(text);
+    };
+    let count = path.chars().count();
+    if count <= MOST_CHARS_OF_AN_AUDITED_PATH {
+        return path;
+    }
+    let tail: String = path
+        .chars()
+        .skip(count.saturating_sub(MOST_CHARS_OF_AN_AUDITED_PATH.saturating_sub(1)))
+        .collect();
+    format!("…{tail}")
 }
 
 /// The answer to a [`Call`].
@@ -297,6 +332,9 @@ pub enum Code {
     Ended,
     /// The session has no terminal (an agent's session).
     NoTerminal,
+    /// The line cannot let go of the filesystem now, so the app cannot
+    /// wait for keys.
+    Busy,
     /// Ctrl-C stopped the call.
     Interrupted,
     /// No such app, or it cannot run.
@@ -328,6 +366,7 @@ impl Code {
             Code::Limit => "limit",
             Code::Ended => "ended",
             Code::NoTerminal => "no_terminal",
+            Code::Busy => "busy",
             Code::Interrupted => "interrupted",
             Code::NotAnApp => "not_an_app",
             Code::AppFailed => "app_failed",

@@ -4,7 +4,11 @@
 //!   when [`Store::commit`] returns, and a process killed at any moment
 //!   leaves the last commit whole (SQLite rolls back a half-written
 //!   transaction on the next open). On macOS `fullfsync` is on too, so a
-//!   commit also survives a power cut there.
+//!   commit also survives a power cut there. A [`Transition::lazy`] one (a
+//!   line of a paste with more lines after it) commits with
+//!   `synchronous=NORMAL`: it is whole after a crash of the process at
+//!   once, and on disk with the paste's last line, whose sync writes the
+//!   whole log, before any output of the paste is sent.
 //! - **One writer.** Only the `dream` process that holds the computer's
 //!   lock (`dream.lock`, see `session.rs`) opens the database, and it
 //!   writes one transition at a time under the computer's mutex. Each
@@ -111,6 +115,7 @@ CREATE INDEX commits_input ON commits(input);
 pub struct Sqlite {
     db: Connection,
     in_tx: bool,
+    lazy: bool,
 }
 
 fn err(what: &str) -> impl Fn(rusqlite::Error) -> StoreError + '_ {
@@ -148,7 +153,11 @@ impl Sqlite {
             "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON; PRAGMA foreign_keys = ON;",
         )
         .map_err(err("pragmas"))?;
-        let mut store = Sqlite { db, in_tx: false };
+        let mut store = Sqlite {
+            db,
+            in_tx: false,
+            lazy: false,
+        };
         store.migrate()?;
         Ok(store)
     }
@@ -518,6 +527,15 @@ impl Store for Sqlite {
     }
 
     fn commit(&mut self, transition: &Transition) -> Result<(), StoreError> {
+        if !self.in_tx && self.lazy != transition.lazy {
+            let pragma = if transition.lazy {
+                "PRAGMA synchronous = NORMAL"
+            } else {
+                "PRAGMA synchronous = FULL"
+            };
+            self.db.execute_batch(pragma).map_err(err("synchronous"))?;
+            self.lazy = transition.lazy;
+        }
         self.begin()?;
         if let Err(e) = self.write(transition) {
             self.rollback();

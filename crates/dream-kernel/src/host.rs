@@ -109,6 +109,11 @@ pub struct Transition {
     pub files: Vec<FileChange>,
     pub session: Option<SessionWrite>,
     pub login: Option<Login>,
+    /// It may reach the disk with the next commit that is not lazy: a
+    /// line of a paste with more lines after it. The paste's last line
+    /// commits before the supervisor sends any output of the paste.
+    #[serde(default)]
+    pub lazy: bool,
 }
 
 impl Transition {
