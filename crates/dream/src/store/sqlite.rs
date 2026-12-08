@@ -182,10 +182,8 @@ impl Sqlite {
     }
 
     fn restore_sync(&mut self) {
-        if self.lazy && !self.in_tx {
-            if self.db.execute_batch("PRAGMA synchronous = FULL").is_ok() {
-                self.lazy = false;
-            }
+        if self.lazy && !self.in_tx && self.db.execute_batch("PRAGMA synchronous = FULL").is_ok() {
+            self.lazy = false;
         }
     }
 
