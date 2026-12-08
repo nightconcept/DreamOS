@@ -505,7 +505,7 @@ the port (decision 0008).
   - drsh and its builtins run as a separate module, `shell.wasm`, under the supervisor. It reaches the system only through DreamKernel syscalls. It stays sealed (decision 0009): only an artifact signed for a Dream release can replace it. The supervisor also embeds a known-good `shell.wasm` for rescue.
 
 ### F9-03 · Syscalls for apps
-- status: implementing
+- status: reviewing
 - deps: F9-02
 - model: opus
 - review: panel
