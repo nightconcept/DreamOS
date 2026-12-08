@@ -493,7 +493,7 @@ the port (decision 0008).
   - Every existing e2e test passes, with no behavior change.
 
 ### F9-02 · Run the DreamKernel and the shell on Wasmtime under the supervisor
-- status: fixing
+- status: reviewing
 - deps: F9-01
 - model: opus
 - review: panel
