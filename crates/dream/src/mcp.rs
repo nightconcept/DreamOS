@@ -26,7 +26,7 @@ struct Tool {
     params: &'static [(&'static str, &'static str, bool)],
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 8] = [
     Tool {
         name: "dream_run",
         method: "shell.run",
@@ -72,6 +72,38 @@ const TOOLS: [Tool; 5] = [
         description: "Give facts about the Dream computer, as `sys` does: version, uptime, sessions and more.",
         params: &[],
     },
+    Tool {
+        name: "dream_kernel_stage",
+        method: "kernel.stage",
+        description: "Stage a kernel.wasm (or a signed shell.wasm) with its test receipt from `just kernel-release`: Dream checks it, replays recent lines on it in a shadow, activates it live and watches it. Needs the administrator capability (the `Dream-Admin` header), not only the agent token.",
+        params: &[
+            ("wasm", "The module's bytes, in base64", true),
+            ("receipt", "The test receipt, as JSON text", false),
+            ("module", "`kernel` (the default) or `shell`", false),
+            (
+                "signature",
+                "A shell's Dream release signature, in base64",
+                false,
+            ),
+            (
+                "override",
+                "The apps that would stop working, by name, separated by commas: an administrator's override",
+                false,
+            ),
+        ],
+    },
+    Tool {
+        name: "dream_kernel_status",
+        method: "kernel.status",
+        description: "Show the kernel and the shell that run, their known good builds, and the newest staging and rollback attempts.",
+        params: &[],
+    },
+    Tool {
+        name: "dream_kernel_rollback",
+        method: "kernel.rollback",
+        description: "Go back to the last known good kernel (or shell). Needs the administrator capability.",
+        params: &[("module", "`kernel` (the default) or `shell`", false)],
+    },
 ];
 
 impl Tool {
@@ -113,8 +145,8 @@ pub async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request
         .get(VERSION_HEADER)
         .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned());
     let accepts = accepts_json(request.headers());
-    let bytes = match rpc.admit(request).await {
-        Ok(bytes) => bytes,
+    let (bytes, admin) = match rpc.admit(request).await {
+        Ok(admitted) => admitted,
         Err(refused) => return refused,
     };
     if let Some(version) = version
@@ -169,7 +201,7 @@ pub async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request
             StatusCode::ACCEPTED.into_response()
         }
         (Some(id @ (Json::String(_) | Json::Number(_))), Some(Json::String(method))) => {
-            let reply = match answer(&rpc, method, message.get("params")).await {
+            let reply = match answer(&rpc, method, message.get("params"), admin).await {
                 Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                 Err((code, text)) => rpc::error(id, code, &text),
             };
@@ -197,7 +229,12 @@ pub async fn not_allowed() -> Response {
     response
 }
 
-async fn answer(rpc: &Rpc, method: &str, params: Option<&Json>) -> Result<Json, (i64, String)> {
+async fn answer(
+    rpc: &Rpc,
+    method: &str,
+    params: Option<&Json>,
+    admin: bool,
+) -> Result<Json, (i64, String)> {
     let params = params.cloned().unwrap_or(Json::Null);
     match method {
         "initialize" => {
@@ -219,7 +256,7 @@ async fn answer(rpc: &Rpc, method: &str, params: Option<&Json>) -> Result<Json, 
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": TOOLS.iter().map(Tool::listed).collect::<Vec<_>>() })),
-        "tools/call" => call(rpc, &params).await,
+        "tools/call" => call(rpc, &params, admin).await,
         _ => Err((
             METHOD_NOT_FOUND,
             format!(
@@ -230,7 +267,7 @@ async fn answer(rpc: &Rpc, method: &str, params: Option<&Json>) -> Result<Json, 
     }
 }
 
-async fn call(rpc: &Rpc, params: &Json) -> Result<Json, (i64, String)> {
+async fn call(rpc: &Rpc, params: &Json, admin: bool) -> Result<Json, (i64, String)> {
     let name = params["name"].as_str().unwrap_or_default();
     let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
         let names: Vec<&str> = TOOLS.iter().map(|t| t.name).collect();
@@ -250,11 +287,15 @@ async fn call(rpc: &Rpc, params: &Json) -> Result<Json, (i64, String)> {
             tool.name
         )));
     }
-    let request = match rpc::request(tool.method, tool.name, arguments) {
-        Ok(request) => request,
+    let ran = match rpc::kernel_op(tool.method, tool.name, arguments) {
+        Ok(Some(op)) => rpc.kernel(op, admin).await,
+        Ok(None) => match rpc::request(tool.method, tool.name, arguments) {
+            Ok(request) => rpc.run(request).await,
+            Err((_, message)) => return Ok(failed(&message)),
+        },
         Err((_, message)) => return Ok(failed(&message)),
     };
-    Ok(match rpc.run(request).await {
+    Ok(match ran {
         Ok(result) => json!({
             "content": [{ "type": "text", "text": result["text"] }],
             "structuredContent": result,

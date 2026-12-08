@@ -17,6 +17,7 @@ use crate::host::{
     StoreError, Terminals, Transition,
 };
 use crate::session::{Adopted, Called, Kernel, Left, Refused};
+use crate::swap;
 use crate::version::Version;
 use crate::wire::SysCall;
 
@@ -72,6 +73,21 @@ pub enum KernelCall {
     Abort { session: u64 },
     /// [`Kernel::finish`]; answers `Called<Finished>`.
     Finish { session: u64, left: Left },
+    /// [`swap::info`]: what this kernel module serves, before any boot;
+    /// answers [`swap::Info`].
+    Info,
+    /// [`Kernel::export`]: the state to hand the next kernel at a swap;
+    /// answers `Called<swap::Handover>`.
+    Export,
+    /// [`Kernel::migrate`]: take over from the kernel that gave
+    /// `handover`; answers `Result<(), BootError>`.
+    Migrate {
+        host_calls: Version,
+        handover: swap::Handover,
+    },
+    /// [`Kernel::health`]: the health check of the watch window; answers
+    /// `Called<Result<(), String>>`.
+    Health,
 }
 
 /// What the boot gives: when it booted (monotonic milliseconds), and what
@@ -165,6 +181,18 @@ pub fn serve(
                 saved: k.adopted(session),
             })
         }),
+        KernelCall::Info => json(swap::info()),
+        KernelCall::Export => on(slot, |k| k.export()),
+        KernelCall::Migrate {
+            host_calls,
+            handover,
+        } => {
+            let migrated = Kernel::migrate(calls(host_calls), handover).map(|k| {
+                *slot = Some(k);
+            });
+            json(migrated)
+        }
+        KernelCall::Health => on(slot, |k| Ok(k.health())),
     }
 }
 

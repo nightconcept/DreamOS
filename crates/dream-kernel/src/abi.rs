@@ -17,7 +17,12 @@ use crate::version::{Supported, Version};
 pub const VERSION: Version = Version::new(1, 1);
 
 /// The versions of the syscall ABI that this kernel serves.
+#[cfg(not(feature = "fixture-old-abi"))]
 pub const SUPPORTED: Supported = Supported(&[VERSION]);
+/// The versions of the syscall ABI that the test fixture `fixture-old-abi`
+/// serves: only 1.0, older than the shell needs.
+#[cfg(feature = "fixture-old-abi")]
+pub const SUPPORTED: Supported = Supported(&[Version::new(1, 0)]);
 
 /// The terminal size in cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

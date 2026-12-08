@@ -19,6 +19,8 @@
 //! - [`sys`]: the apps' syscalls, behind the `sys` API of TypeScript apps.
 //! - [`host`]: the versioned host calls, the only way the kernel reaches
 //!   the supervisor: storage, the clock, terminal I/O and the app engine.
+//! - [`swap`]: what a kernel tells the supervisor before a swap, and the
+//!   state it hands the next kernel.
 //! - [`version`]: `MAJOR.MINOR` versions (decision 0011,
 //!   `docs/decisions/0011-versioned-syscall-abi.md`).
 //!
@@ -33,6 +35,7 @@ pub mod host;
 pub mod path;
 pub mod proc;
 pub mod session;
+pub mod swap;
 pub mod sys;
 pub mod version;
 pub mod vm;

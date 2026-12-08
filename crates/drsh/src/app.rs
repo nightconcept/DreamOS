@@ -241,6 +241,19 @@ pub trait Engine: Send + Sync {
     /// Compile `main.ts` (types stripped), run it in a sandbox, and read
     /// its definition.
     fn load(&self, app: &AppSource, env: Env) -> Result<Box<dyn Loaded>, AppError>;
+
+    /// Ask the supervisor that lends this engine about the kernel and
+    /// shell modules it runs (`kernel status`, `kernel rollback`). The
+    /// kernel never answers this: the supervisor stages, checks and rolls
+    /// back the kernel (PRD §10). An engine with no supervisor behind it
+    /// gives an error.
+    fn supervise(
+        &self,
+        call: &dream_kernel::swap::Supervise,
+    ) -> Result<dream_kernel::swap::Supervised, String> {
+        let _ = call;
+        Err("no supervisor runs this shell".to_owned())
+    }
 }
 
 /// An app that [`Engine::load`] compiled.

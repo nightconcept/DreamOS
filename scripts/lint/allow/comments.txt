@@ -557,7 +557,6 @@ crates/drsh/src/commands.rs	/// limit allows (one step per 16 bytes).
 crates/drsh/src/commands.rs	/// stack, not recursion.
 crates/drsh/src/commands.rs	/// their number. The host bounds a folder by its entry limit.
 crates/drsh/src/commands.rs	/// true.
-crates/drsh/src/config.rs	//! `/config/shell.toml`: the greeting and the prompt segments.
 crates/drsh/src/convert.rs	// A value, and the length of the path of keys above it.
 crates/drsh/src/convert.rs	//!
 crates/drsh/src/convert.rs	//!

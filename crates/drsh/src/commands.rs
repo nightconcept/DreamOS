@@ -17,6 +17,7 @@ use crate::parser::{Block, Expr, closest};
 use crate::path::{self, HOME};
 use crate::value::Value;
 use crate::{AppSource, FsEntry, FsError, FsKind};
+use dream_kernel::swap::{Part, Supervise, Supervised};
 
 /// A call to a builtin, as the evaluator gives it.
 pub struct Args<'c> {
@@ -299,6 +300,7 @@ impl Eval<'_> {
             }
             "ps" => self.ps(call),
             "kill" => self.kill(call),
+            "kernel status" | "kernel rollback" => self.kernel(call),
             "which" => self.which(call),
             "apps" => self.apps(call),
             "new tool" => self.new_tool(call),
@@ -1066,6 +1068,37 @@ impl Eval<'_> {
         Ok(Value::Nothing)
     }
 
+    fn kernel(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(0, Some(0))?;
+        let call = if c.name == "kernel status" {
+            Supervise::Status
+        } else {
+            Supervise::Rollback {
+                part: if c.has("shell") {
+                    Part::Shell
+                } else {
+                    Part::Kernel
+                },
+            }
+        };
+        let answer = match self.host.app_engine() {
+            Some(engine) => engine.supervise(&call),
+            None => Err("this session has no supervisor to ask".to_owned()),
+        };
+        let value = match answer {
+            Ok(Supervised::Status(status)) => status_value(*status),
+            Ok(Supervised::Done(text)) => Value::String(text),
+            Err(why) => {
+                return Err(Error::new(name::KERNEL_SWAP, why)
+                    .label("refused")
+                    .help("`kernel status` shows the kernel, the shell and their known good builds")
+                    .at(c.at));
+            }
+        };
+        self.charge_copy(&value)?;
+        Ok(value)
+    }
+
     /// `which <command>...`: where each command comes from.
     fn which(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(1, None)?;
@@ -1195,6 +1228,59 @@ impl Eval<'_> {
             ("rows".to_owned(), Value::Int(i64::from(size.rows))),
         ])
     }
+}
+
+fn versions_value(versions: &[dream_kernel::Version]) -> Value {
+    Value::list(
+        versions
+            .iter()
+            .map(|v| Value::String(v.to_string()))
+            .collect(),
+    )
+}
+
+fn module_value(m: dream_kernel::swap::Module) -> Value {
+    let text = |t: Option<String>| t.map_or(Value::Nothing, Value::String);
+    Value::Record(vec![
+        ("sha256".to_owned(), Value::String(m.sha256)),
+        ("source".to_owned(), Value::String(m.source)),
+        ("abi".to_owned(), versions_value(&m.abi)),
+        (
+            "host_calls".to_owned(),
+            text(m.host_calls.map(|v| v.to_string())),
+        ),
+        (
+            "activated".to_owned(),
+            m.activated.map_or(Value::Nothing, Value::Datetime),
+        ),
+        (
+            "watched_until".to_owned(),
+            m.watched_until.map_or(Value::Nothing, Value::Datetime),
+        ),
+        ("known_good".to_owned(), text(m.known_good)),
+    ])
+}
+
+fn status_value(status: dream_kernel::swap::Status) -> Value {
+    let log = status
+        .log
+        .into_iter()
+        .map(|e| {
+            Value::Record(vec![
+                ("at".to_owned(), Value::Datetime(e.at)),
+                ("by".to_owned(), Value::String(e.by)),
+                ("op".to_owned(), Value::String(e.op)),
+                ("part".to_owned(), Value::String(e.part.name().to_owned())),
+                ("sha256".to_owned(), Value::String(e.sha256)),
+                ("outcome".to_owned(), Value::String(e.outcome)),
+            ])
+        })
+        .collect();
+    Value::Record(vec![
+        ("kernel".to_owned(), module_value(status.kernel)),
+        ("shell".to_owned(), module_value(status.shell)),
+        ("log".to_owned(), Value::list(log)),
+    ])
 }
 
 fn not_a_command(word: &str) -> Error {

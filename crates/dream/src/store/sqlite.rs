@@ -162,6 +162,51 @@ impl Sqlite {
         Ok(store)
     }
 
+    fn saved(&mut self) -> Result<Saved, StoreError> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT path, kind, text, modified_ms, offset_min FROM files")
+            .map_err(err("load files"))?;
+        let entries = stmt
+            .query_map([], |r| {
+                let kind: String = r.get(1)?;
+                Ok(dream_kernel::host::Entry {
+                    path: r.get(0)?,
+                    kind: if kind == "dir" {
+                        FsKind::Dir
+                    } else {
+                        FsKind::File
+                    },
+                    text: r.get(2)?,
+                    modified: Time {
+                        unix_ms: r.get(3)?,
+                        offset_min: r.get(4)?,
+                    },
+                })
+            })
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            .map_err(err("load files"))?;
+        drop(stmt);
+        let seq: i64 = self
+            .db
+            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| {
+                r.get(0)
+            })
+            .map_err(err("load the journal"))?;
+        let login: Option<String> = self
+            .db
+            .query_row("SELECT value FROM meta WHERE key = 'last_login'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(err("load the last login"))?;
+        Ok(Saved {
+            entries,
+            seq: u64::try_from(seq).unwrap_or(0),
+            last_login: login.as_deref().map(parse_login).transpose()?,
+        })
+    }
+
     fn commit_in_tx(&mut self, transition: &Transition) -> Result<(), StoreError> {
         self.start_tx()?;
         if let Err(e) = self.write(transition) {
@@ -382,48 +427,7 @@ impl Store for Sqlite {
                 [],
             )
             .map_err(err("recover the journal"))?;
-        let mut stmt = self
-            .db
-            .prepare("SELECT path, kind, text, modified_ms, offset_min FROM files")
-            .map_err(err("load files"))?;
-        let entries = stmt
-            .query_map([], |r| {
-                let kind: String = r.get(1)?;
-                Ok(dream_kernel::host::Entry {
-                    path: r.get(0)?,
-                    kind: if kind == "dir" {
-                        FsKind::Dir
-                    } else {
-                        FsKind::File
-                    },
-                    text: r.get(2)?,
-                    modified: Time {
-                        unix_ms: r.get(3)?,
-                        offset_min: r.get(4)?,
-                    },
-                })
-            })
-            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            .map_err(err("load files"))?;
-        drop(stmt);
-        let seq: i64 = self
-            .db
-            .query_row("SELECT COALESCE(MAX(seq), 0) FROM commits", [], |r| {
-                r.get(0)
-            })
-            .map_err(err("load the journal"))?;
-        let login: Option<String> = self
-            .db
-            .query_row("SELECT value FROM meta WHERE key = 'last_login'", [], |r| {
-                r.get(0)
-            })
-            .optional()
-            .map_err(err("load the last login"))?;
-        Ok(Saved {
-            entries,
-            seq: u64::try_from(seq).unwrap_or(0),
-            last_login: login.as_deref().map(parse_login).transpose()?,
-        })
+        self.saved()
     }
 
     fn session(&mut self, key: &str) -> Result<Option<SavedSession>, StoreError> {
@@ -581,6 +585,53 @@ impl Store for Sqlite {
             let _ = self.db.execute_batch("ROLLBACK");
             self.in_tx = false;
         }
+    }
+}
+
+impl super::Journal for Sqlite {
+    fn snapshot(&mut self) -> Result<Saved, StoreError> {
+        self.saved()
+    }
+
+    fn recent_lines(&mut self, max: usize) -> Result<Vec<(String, String)>, StoreError> {
+        let mut stmt = self
+            .db
+            .prepare_cached("SELECT session, line FROM lines ORDER BY id DESC LIMIT ?1")
+            .map_err(err("read the history"))?;
+        let limit = int(u64::try_from(max).unwrap_or(u64::MAX));
+        let mut lines = stmt
+            .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?)))
+            .and_then(Iterator::collect::<Result<Vec<(String, String)>, _>>)
+            .map_err(err("read the history"))?;
+        lines.reverse();
+        Ok(lines)
+    }
+
+    fn audit(&mut self, data: &str, at_ms: i64) -> Result<(), StoreError> {
+        self.db
+            .execute(
+                "INSERT INTO inputs (session, kind, data, at_ms, status)
+                 VALUES (NULL, 'kernel', ?1, ?2, 'done')",
+                params![data, at_ms],
+            )
+            .map_err(err("audit"))?;
+        Ok(())
+    }
+
+    fn audits(&mut self, max: usize) -> Result<Vec<String>, StoreError> {
+        let mut stmt = self
+            .db
+            .prepare_cached(
+                "SELECT data FROM inputs WHERE kind = 'kernel' ORDER BY id DESC LIMIT ?1",
+            )
+            .map_err(err("read the audit log"))?;
+        let limit = int(u64::try_from(max).unwrap_or(u64::MAX));
+        let mut rows = stmt
+            .query_map([limit], |r| r.get::<_, String>(0))
+            .and_then(Iterator::collect::<Result<Vec<String>, _>>)
+            .map_err(err("read the audit log"))?;
+        rows.reverse();
+        Ok(rows)
     }
 }
 

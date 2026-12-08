@@ -267,11 +267,69 @@ pub fn read_kernel(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A shell module stored for the computer, `kernel/shell.wasm`, if there
-/// is one.
-pub fn stored_shell(computer: &Path) -> Option<PathBuf> {
-    let path = modules_dir(computer).join("shell.wasm");
-    fs::symlink_metadata(&path).is_ok().then_some(path)
+/// The kernel at `DREAM_TEST_KERNEL`, in a debug build when it is set
+/// (see `vm::built_in_kernel`). A release build never reads it.
+pub fn test_kernel() -> Option<Vec<u8>> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let path = PathBuf::from(std::env::var_os("DREAM_TEST_KERNEL")?);
+    match read_kernel(&path) {
+        Ok(bytes) => Some(bytes),
+        Err(why) => {
+            eprintln!("dream: DREAM_TEST_KERNEL {}: {why}", path.display());
+            None
+        }
+    }
+}
+
+/// The file of a module part in the computer's `kernel/` folder: `name`
+/// is `kernel.wasm`, `kernel.receipt.json`, `shell.wasm`, `shell.wasm.sig`,
+/// or one of these in `good/` (the last known good build).
+pub fn module_file(computer: &Path, name: &str) -> PathBuf {
+    modules_dir(computer).join(name)
+}
+
+/// The bytes of the module file `name`, if there is one: only a regular
+/// file of at most [`MAX_KERNEL`] bytes, as [`read_kernel`] reads it.
+pub fn read_module(computer: &Path, name: &str) -> Option<Result<Vec<u8>, String>> {
+    let path = module_file(computer, name);
+    fs::symlink_metadata(&path).ok()?;
+    Some(read_kernel(&path))
+}
+
+/// Write the module file `name` whole, durably: a temp file, then a
+/// rename over the old one.
+pub fn write_module(computer: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = module_file(computer, name);
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    let dir = path.parent().unwrap_or(computer).to_path_buf();
+    fs::create_dir_all(&dir).map_err(fail)?;
+    let file_name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let temp = dir.join(format!("{file_name}.{}.tmp", std::process::id()));
+    let written = File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, &path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(fail(e));
+    }
+    Ok(())
+}
+
+/// Remove the module file `name`, if it is there.
+pub fn remove_module(computer: &Path, name: &str) -> Result<(), String> {
+    let path = module_file(computer, name);
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot remove {}: {e}", path.display())),
+    }
 }
 
 /// The apps of the old host folder `dir`, sorted by name: each folder whose
@@ -372,11 +430,40 @@ pub fn token(home: &Path) -> Result<String, String> {
     }
 }
 
+const ADMIN: &str = "admin";
+
+/// The administrator key: the capability to stage, activate and roll back
+/// a kernel or shell through the port (PRD S-05), separate from the agent
+/// token. It is `DREAM_HOME/admin`, made like the token at the first boot,
+/// and a request shows it as the header `Dream-Admin: <key>`.
+pub fn admin_key(home: &Path) -> Result<String, String> {
+    let path = home.join(ADMIN);
+    match fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => {
+            let key = text.trim();
+            if key.len() < MIN_TOKEN_CHARS || !key.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(format!(
+                    "{} is not an administrator key (it must be one word of plain text, at least {MIN_TOKEN_CHARS} characters); delete it, and Dream makes a new one",
+                    path.display()
+                ));
+            }
+            owner_only(&path)?;
+            Ok(key.to_owned())
+        }
+        Ok(_) => new_token(home, &path),
+        Err(e) if e.kind() == ErrorKind::NotFound => new_token(home, &path),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 fn new_token(home: &Path, path: &Path) -> Result<String, String> {
     let mut bytes = [0_u8; TOKEN_BYTES];
     getrandom::fill(&mut bytes).map_err(|e| format!("cannot make a token: {e}"))?;
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    let temp = home.join(format!("{TOKEN}.{}.tmp", std::process::id()));
+    let name = path
+        .file_name()
+        .map_or_else(|| TOKEN.to_owned(), |n| n.to_string_lossy().into_owned());
+    let temp = home.join(format!("{name}.{}.tmp", std::process::id()));
     let written = private_file(&temp)
         .and_then(|mut file| {
             file.write_all(format!("{token}\n").as_bytes())?;

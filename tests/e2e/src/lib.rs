@@ -32,6 +32,7 @@ use tempfile::TempDir;
 use tungstenite::{Message, WebSocket};
 
 mod container;
+pub mod swap;
 pub use container::{Container, container_skip_reason, image, skip_container};
 
 /// How long `Dream::start` waits for the ready line.
@@ -513,28 +514,7 @@ impl Dream {
         headers: &[(&str, &str)],
         body: &str,
     ) -> Result<Response, Error> {
-        let addr = self.url.trim_start_matches("http://");
-        let mut request = format!("POST {path} HTTP/1.1\r\n");
-        if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
-            request.push_str(&format!("Host: {addr}\r\n"));
-        }
-        for (name, value) in headers {
-            request.push_str(&format!("{name}: {value}\r\n"));
-        }
-        if !headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
-        {
-            request.push_str(&format!("Content-Length: {}\r\n", body.len()));
-        }
-        request.push_str("Connection: close\r\n\r\n");
-        request.push_str(body);
-        let mut stream = TcpStream::connect(addr)?;
-        stream.set_read_timeout(Some(Duration::from_secs(60)))?;
-        stream.write_all(request.as_bytes())?;
-        let mut raw = Vec::new();
-        stream.read_to_end(&mut raw)?;
-        Response::parse(&raw)
+        post_to(&self.url, path, headers, body)
     }
 
     /// Call `method` with `params` on `/rpc`, as an agent does: with the
@@ -764,6 +744,38 @@ pub fn plain(text: &str) -> String {
         }
     }
     out
+}
+
+/// POST `body` to `path` of the Dream at `url`, as [`Dream::post`] does.
+/// It needs no `Dream`, so another thread can call it.
+pub fn post_to(
+    url: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<Response, Error> {
+    let addr = url.trim_start_matches("http://");
+    let mut request = format!("POST {path} HTTP/1.1\r\n");
+    if !headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        request.push_str(&format!("Host: {addr}\r\n"));
+    }
+    for (name, value) in headers {
+        request.push_str(&format!("{name}: {value}\r\n"));
+    }
+    if !headers
+        .iter()
+        .any(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+    {
+        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
+    }
+    request.push_str("Connection: close\r\n\r\n");
+    request.push_str(body);
+    let mut stream = TcpStream::connect(addr)?;
+    stream.set_read_timeout(Some(Duration::from_secs(60)))?;
+    stream.write_all(request.as_bytes())?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw)?;
+    Response::parse(&raw)
 }
 
 /// An HTTP response: status and body text.
