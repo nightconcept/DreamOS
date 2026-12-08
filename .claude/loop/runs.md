@@ -350,3 +350,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 09:35 | F9-03 | fixer | sonnet | item/F9-03 | started r2
 - 2026-12-08 10:30 | F9-03 | fixer | sonnet | item/F9-03 | done r2 355e3b4 (per-turn budgets; restore FULL sync after lazy commit)
 - 2026-12-08 10:30 | F9-03 | reviewer | opus | item/F9-03 | started r3; pushed item/F9-03 and started CI on 355e3b4
+- 2026-12-08 10:52 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r3 (P1: app starts its own turns via ESC[6n answered by xterm.js, escapes every limit; time-limit docs stale)
+- 2026-12-08 10:52 | F9-03 | fixer | sonnet | item/F9-03 | started r3
