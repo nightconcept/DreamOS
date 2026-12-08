@@ -1,7 +1,8 @@
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::abi::{
-    self, Cap, Caps, Client, Effect, Host, Input, LineEnd, Login, Size, Syscall, Time,
+    self, Cap, Caps, Client, Effect, FsError, Host, Input, LineEnd, Login, Size, Syscall, Time,
 };
 use crate::host::{self, Accepted, Clock, HostCalls, Recent, Retention, Saved, no_probe};
 use crate::host::{SavedSession, Store, StoreError, Terminal, Transition};
@@ -277,4 +278,193 @@ fn each_syscall_has_a_schema_in_each_served_version_and_none_in_others() {
                 .is_none()
         );
     }
+}
+
+thread_local! {
+    static RETURNED: RefCell<Vec<(&'static str, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+fn note(call: &'static str, value: impl std::fmt::Debug) {
+    RETURNED.with(|r| r.borrow_mut().push((call, format!("{value:?}"))));
+}
+
+fn returned() -> Vec<(&'static str, String)> {
+    RETURNED.with(|r| std::mem::take(&mut *r.borrow_mut()))
+}
+
+struct Recording;
+
+impl Shell for Recording {
+    type State = ();
+    type Engine = ();
+    const ABI: Version = Version::new(1, 0);
+
+    fn first(_: Vec<String>, _: Option<String>) {}
+
+    fn update<H: Host<Engine = ()>>(_: (), _: Input, sys: &mut H) -> ((), Vec<Effect>) {
+        note("fs_stat", sys.fs_stat("/"));
+        note("fs_list", sys.fs_list("/"));
+        note("fs_read", sys.fs_read("/x"));
+        note("fs_write", sys.fs_write("/x", "kept".to_owned()));
+        note("fs_touch", sys.fs_touch("/t"));
+        note("fs_mkdir", sys.fs_mkdir("/d"));
+        note("fs_remove", sys.fs_remove("/x"));
+        note("fs_move", sys.fs_move("/a", "/b"));
+        note("fs_copy", sys.fs_copy("/a", "/b"));
+        note("fs_resume", sys.fs_resume(false));
+        note("kill", sys.kill(9_999));
+        note("app_source", sys.app_source("a"));
+        note("shell_config", sys.shell_config());
+        note("last_login", sys.last_login());
+        let login = Login {
+            at: sys.now(),
+            client: Client::Cli,
+        };
+        note("record_login", sys.record_login(&login));
+        note("procs", sys.procs());
+        note("app_names", sys.app_names());
+        note("app_engine", sys.app_engine());
+        ((), Vec::new())
+    }
+
+    fn history(_: &()) -> &[String] {
+        &[]
+    }
+    fn history_count(_: &()) -> u64 {
+        0
+    }
+    fn cwd(_: &()) -> &str {
+        "/home"
+    }
+}
+
+struct Readback;
+
+impl Shell for Readback {
+    type State = ();
+    type Engine = ();
+    const ABI: Version = Version::new(1, 0);
+
+    fn first(_: Vec<String>, _: Option<String>) {}
+
+    fn update<H: Host<Engine = ()>>(_: (), _: Input, sys: &mut H) -> ((), Vec<Effect>) {
+        note("fs_read", sys.fs_read("/x"));
+        note("fs_stat", sys.fs_stat("/t"));
+        note("fs_stat_d", sys.fs_stat("/d"));
+        ((), Vec::new())
+    }
+
+    fn history(_: &()) -> &[String] {
+        &[]
+    }
+    fn history_count(_: &()) -> u64 {
+        0
+    }
+    fn cwd(_: &()) -> &str {
+        "/home"
+    }
+}
+
+fn run_shell<S: Shell<State = ()>>(kernel: &Arc<Kernel>, id: &str, caps: Caps) {
+    let mut session = Session::open_as(
+        kernel,
+        None,
+        id.repeat(32),
+        Client::Cli,
+        Arc::new(Quiet),
+        caps,
+    )
+    .map_err(|_| "full")
+    .expect("a session opens");
+    session
+        .update::<S>((), Input::Keys("x".to_owned()), None)
+        .expect("the update commits");
+}
+
+fn result_of(results: &[(&'static str, String)], call: &str) -> String {
+    results
+        .iter()
+        .find(|(name, _)| *name == call)
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| panic!("{call} did not return"))
+}
+
+#[test]
+fn a_denied_call_is_refused_and_changes_nothing() {
+    let kernel = boot_current();
+    returned();
+    run_shell::<Recording>(&kernel, "d", Caps::NONE);
+    let refused = returned();
+    let fs_calls = [
+        ("fs_stat", Syscall::FsStat),
+        ("fs_list", Syscall::FsList),
+        ("fs_read", Syscall::FsRead),
+        ("fs_write", Syscall::FsWrite),
+        ("fs_touch", Syscall::FsTouch),
+        ("fs_mkdir", Syscall::FsMkdir),
+        ("fs_remove", Syscall::FsRemove),
+        ("fs_move", Syscall::FsMove),
+        ("fs_copy", Syscall::FsCopy),
+        ("fs_resume", Syscall::FsResume),
+    ];
+    for (call, syscall) in fs_calls {
+        let cap = syscall
+            .schema(abi::VERSION)
+            .and_then(|s| s.cap)
+            .unwrap_or_else(|| panic!("{call} needs no capability"));
+        assert_eq!(
+            result_of(&refused, call),
+            format!("Err({:?})", FsError::Denied(cap)),
+            "{call}"
+        );
+    }
+    for call in [
+        "kill",
+        "app_source",
+        "shell_config",
+        "last_login",
+        "record_login",
+    ] {
+        let got = result_of(&refused, call);
+        if call == "kill" {
+            assert_eq!(got, "false");
+        } else {
+            assert!(
+                got.starts_with("Err(\"this process does not hold the `")
+                    && got.contains("` capability"),
+                "{call}: {got}"
+            );
+        }
+    }
+    assert_eq!(result_of(&refused, "procs"), "[]");
+    assert_eq!(result_of(&refused, "app_names"), "[]");
+    assert_eq!(result_of(&refused, "app_engine"), "None");
+
+    run_shell::<Readback>(&kernel, "e", Caps::SESSION);
+    let after = returned();
+    assert_eq!(
+        result_of(&after, "fs_read"),
+        format!("Err({:?})", FsError::NotFound)
+    );
+    assert_eq!(
+        result_of(&after, "fs_stat"),
+        format!("Err({:?})", FsError::NotFound)
+    );
+    assert_eq!(
+        result_of(&after, "fs_stat_d"),
+        format!("Err({:?})", FsError::NotFound)
+    );
+}
+
+#[test]
+fn the_same_calls_succeed_with_the_capabilities() {
+    let kernel = boot_current();
+    returned();
+    run_shell::<Recording>(&kernel, "f", Caps::SESSION);
+    let allowed = returned();
+    assert_eq!(result_of(&allowed, "fs_write"), "Ok(())");
+    run_shell::<Readback>(&kernel, "g", Caps::SESSION);
+    let after = returned();
+    assert!(result_of(&after, "fs_stat").starts_with("Ok("));
+    assert!(result_of(&after, "fs_stat_d").starts_with("Ok("));
 }
