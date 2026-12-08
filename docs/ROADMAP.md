@@ -415,7 +415,7 @@ Agents use the same operations as humans, through RPC, the CLI or MCP (PRD §13)
     - `dream run` in both modes, and when no instance is running
 
 ### F4-03 · Chat box: a window onto an external Claude Code session
-- status: fixing
+- status: reviewing
 - deps: F4-02
 - model: opus
 - done when:
