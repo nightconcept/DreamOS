@@ -107,7 +107,8 @@ target/              every build and test output (gitignored)
   - `dream rescue` takes the flags of `dream up`, and starts Dream with
     the kernel and shell built into this `dream`, even if the stored
     active kernel (`computers/default/kernel/kernel.wasm`) cannot start.
-    It leaves the stored kernel as it is. The banner says so
+    It never opens or reads the stored kernel, and leaves it as it is.
+    The banner says so
     (`➜  Kernel:  built-in (rescue); the active kernel <path> is not
     started`).
   - `dream up [--port <n>] [--host <addr>] [--no-open] [--ready-json] [--dev]`
@@ -405,8 +406,9 @@ target/              every build and test output (gitignored)
     line's next kernel call too little fuel, and `shell-fuel` gives the
     shell's update of the line too little fuel. `DREAM_FAULT=clock-jump:<minutes>` moves the wall clock
     forward at each reading instead, to test that app time is monotonic.
-    A panic never commits half a line: the computer reloads its
-    filesystem from the store and the session ends (`session.rs`, "Panics").
+    A panic never commits half a line: the session ends, and a new kernel
+    instance takes over from the store's last commit (`after_panic` in
+    `session.rs`).
 - `web/`: the terminal page. `terminal.js` runs xterm.js 6.0.0 (vendored ES
   modules in `web/vendor/xterm/`, with the fit, unicode11, web-links and
   webgl addons) on `/ws/terminal`. It draws with the WebGL renderer, and falls
@@ -470,9 +472,17 @@ target/              every build and test output (gitignored)
     `drsh::shell::out_of_fuel`, `dream::kernel::trap`,
     `dream::kernel::out_of_fuel`, or `dream::kernel::restarted` for a line
     of another session that ran while the kernel restarted). Session
-    variables and the other sessions survive. A panic in the supervisor's
-    own host calls still ends the session (see "Panics" in `session.rs`).
-  - Fuel is a cap on each call into a module. The wall-clock limits of
+    variables and the other sessions survive. The new kernel instance
+    also takes over each session's waiting line (`sleep`) with its set
+    aside changes, so that line still commits when its wait ends. Each
+    line of a paste is its own update and commit (`Left::more`), so a
+    fault fails only its line. A panic in the supervisor's own host calls
+    still ends the session (`after_panic` in `session.rs`).
+  - Fuel is a cap on each call into a module. A new instance gets 2^31
+    units for its start-up, where Wasmtime copies the data segments into
+    memory with WASM code (about one unit a byte). Copy-on-write memory
+    images are off, so start-up is the same on Linux, macOS and Windows
+    (which has none). The wall-clock limits of
     apps (QuickJS, native, in the supervisor) and the work steps of a
     line stay as they were: the backlog asks for fuel only for apps,
     deferred past the MVP.
@@ -680,7 +690,9 @@ compatibility), but the names are familiar:
   computer, so there is one writer
 - `computers/default/kernel/kernel.wasm`: the computer's stored active
   kernel, if there is one. `dream up` runs it instead of the built-in
-  kernel (`➜  Kernel:  active, <path>` in the banner); if it cannot start,
+  kernel (`➜  Kernel:  active, <path>` in the banner). It reads only a
+  regular file (not a link, a pipe or a device) of at most 32 MiB
+  (`home::read_kernel`). If it cannot read it or the kernel cannot start,
   `dream up` fails and says to run `dream rescue`, which boots with the
   built-in kernel. A `shell.wasm` here is refused (the shell is sealed).
 - `computers/default/apps.moved/`: the old host folder of apps

@@ -257,3 +257,70 @@ fn a_kernel_trap_in_a_pasted_line_fails_only_that_line() -> Result<(), Error> {
     ok(&mut term, "[(ls).name] | to text", "[\"kept\"]")?;
     Ok(())
 }
+
+fn up_refuses_the_stored_kernel_and_rescue_boots(
+    store: impl Fn(&std::path::Path) -> Result<(), Error>,
+    why: &str,
+) -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    store(&dir.join("kernel.wasm"))?;
+    let Err(error) = launch.start() else {
+        panic!("dream up started with a stored kernel that {why}");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("cannot start the active kernel") && error.contains(why),
+        "{error}"
+    );
+
+    let launch = Dream::launch()?.args(["rescue", "--port", "0"]);
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    store(&dir.join("kernel.wasm"))?;
+    let mut dream = launch.start()?;
+    dream.expect_stdout("built-in (rescue); the active kernel", WAIT)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "1 + 1", "2")?;
+    Ok(())
+}
+
+#[test]
+fn a_stored_kernel_larger_than_the_limit_is_not_read_and_rescue_boots() -> Result<(), Error> {
+    up_refuses_the_stored_kernel_and_rescue_boots(
+        |path| {
+            fs::File::create(path)?.set_len((32 << 20) + 1)?;
+            Ok(())
+        },
+        "it is larger than 32 MiB, the most a kernel may be",
+    )
+}
+
+#[test]
+fn a_stored_kernel_that_is_a_folder_is_refused_and_rescue_boots() -> Result<(), Error> {
+    up_refuses_the_stored_kernel_and_rescue_boots(
+        |path| {
+            fs::create_dir(path)?;
+            Ok(())
+        },
+        "it is not a regular file",
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stored_kernel_that_is_a_pipe_is_never_opened_and_rescue_boots() -> Result<(), Error> {
+    use std::os::unix::ffi::OsStrExt as _;
+    up_refuses_the_stored_kernel_and_rescue_boots(
+        |path| {
+            let name = std::ffi::CString::new(path.as_os_str().as_bytes())
+                .map_err(|e| Error::new(e.to_string()))?;
+            // SAFETY: `name` is a NUL-terminated path that lives for the call.
+            let made = unsafe { libc::mkfifo(name.as_ptr(), 0o600) };
+            assert_eq!(made, 0, "mkfifo {}", path.display());
+            Ok(())
+        },
+        "it is not a regular file",
+    )
+}

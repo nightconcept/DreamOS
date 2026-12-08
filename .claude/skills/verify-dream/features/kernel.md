@@ -48,6 +48,14 @@ done.
   active kernel <path>: ...` and `` `dream rescue` starts Dream with the
   kernel built into this dream``. `dream rescue` boots, and its banner has
   `➜  Kernel:  built-in (rescue); the active kernel <path> is not started`.
+- A stored kernel that is not a regular file (a folder, a pipe, a link)
+  or is larger than 32 MiB is never read: `dream up` fails at once with
+  `it is not a regular file` or `it is larger than 32 MiB, the most a
+  kernel may be`, and `dream rescue` boots without opening it.
+- Three lines pasted at once, with a fault in the third: only the third
+  fails; the first two keep their variables and files.
+- A line waiting in `sleep` in one session while another session's line
+  traps the kernel still saves its files when its wait ends.
 - A stored `shell.wasm` gives `dream: the shell is sealed: <path> is not a
   shell signed for a Dream release, so the built-in shell runs` on stderr.
 

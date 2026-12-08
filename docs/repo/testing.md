@@ -67,9 +67,13 @@ at each commit boundary it starts dream with
 the process kills itself at `accept`, `before-commit`, `mid-commit` or
 `after-commit` of the line that holds `<text>`. With a `wait-` prefix
 (`wait-mid-commit`) it kills at that point of the commit a waiting line
-makes when its timer fires. The points
-`panic-in-line`, `panic-in-change` and `panic-in-commit` panic there instead, as a bug
-would: the panic path must save nothing of the line.
+makes when its timer fires. `panic-in-line` fails a host call of the
+line's `save` instead (the line fails with `drsh::shell::internal`), and
+`panic-in-change` and `panic-in-commit` panic in a host call, as a bug
+would: the panic path must save nothing of the line. `kernel-trap` traps
+the kernel as the line writes a file, `kernel-fuel` gives the line's next
+kernel call too little fuel, and `shell-fuel` gives the shell's update of
+the line too little fuel (`tests/e2e/tests/kernel.rs`).
 `DREAM_FAULT=clock-jump:<minutes>` makes each reading of the wall clock
 that much later than the one before (the app time test). A new backend joins
 `BACKENDS` and must pass all of it.
