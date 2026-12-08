@@ -185,6 +185,7 @@ limits. Start from the feature that your item or finding touches.
 | [sessions-and-history.md](features/sessions-and-history.md) | Sessions, reconnects, shared history, concurrency |
 | [look.md](features/look.md) | Greeting, prompt, colors, tables, the page |
 | [limits-and-errors.md](features/limits-and-errors.md) | Error format and the limits |
+| [kernel.md](features/kernel.md) | `kernel.wasm` and `shell.wasm` on Wasmtime, faults that fail one line, `dream rescue` |
 
 **Keep the map current.** When an item adds or changes a user-facing feature
 (a builtin, a family in `help`, a limit, an error), update its feature file

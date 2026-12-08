@@ -10,18 +10,21 @@ browser (web/: xterm.js)        agent (Claude Code, ...)
    │ HTTP / , WS /ws/terminal,      │ POST /mcp, POST /rpc (token); dream mcp (stdio), dream run;
    │ WS /ws/chat (the chat box)     │ dream chat: WS /ws/chat/bridge (token), Claude Code on the host
    ▼                                ▼
-dream (binary, the supervisor): CLI, banner, server, RPC, SQLite store   ← only I/O crate
-   │  host calls 1.0 (storage, clock, terminal I/O, app engine)
+dream (binary, the supervisor): CLI, banner, server, RPC, SQLite store,   ← only I/O crate
+   │  Wasmtime (fuel metering), QuickJS for apps
+   │  host calls 1.0 (storage, clock, terminals), as JSON across the WASM boundary
    ▼
-dream-kernel (lib): syscall dispatch + capabilities, sessions and processes,   ← no host I/O
-   │  Dream's filesystem rules, budgets, audit records
-   │  Input ─▶ Session::update ─▶ Shell::update(state, input, syscalls) ─▶ (state, effects)
+kernel.wasm = dream-kernel: syscall dispatch + capabilities, sessions and   ← no host I/O
+   │  processes, Dream's filesystem rules, budgets, audit records
+   │  begin(input) ─▶ the shell's update, through syscalls ─▶ finish (one commit)
+   │  syscall ABI 1.0, as JSON across the WASM boundary (through the supervisor)
    ▼
-drsh (lib): line editor, parser, evaluator, Rust builtins, renderer   ← no host I/O
-   │  syscall ABI 1.0 (the Host trait)   │  app call: copies of args + input in, a Value out
-   ▼                                     ▼
-the kernel's syscalls                QuickJS sandbox (Engine trait), only for the
-                                     TypeScript apps in /apps/<name>/main.ts
+shell.wasm = drsh, one instance per session: line editor, parser,   ← no host I/O
+   evaluator, Rust builtins, renderer
+   │  app call: copies of args + input out to the supervisor, a Value back
+   ▼
+QuickJS sandbox in the supervisor (Engine trait), only for the
+TypeScript apps in /apps/<name>/main.ts
 ```
 
 - **Humans and agents use the same path.** Terminal keystrokes and RPC calls
@@ -48,14 +51,16 @@ the kernel's syscalls                QuickJS sandbox (Engine trait), only for th
 Each transition commits to SQLite before its output is sent. This mirrors the
 PRD actor model in a small form. The DreamKernel (`crates/dream-kernel`, F9-01)
 holds the system's rules and runs each transition; the `dream` binary is the
-supervisor that lends it host I/O.
+supervisor that lends it host I/O. Since F9-02 the kernel and the shell are
+WASM modules, `kernel.wasm` and `shell.wasm`, that the supervisor runs on
+Wasmtime (see "WASM modules" below); there is no native in-process kernel.
 
 ## Repo layout
 
 ```text
 crates/dream/        binary: the supervisor
-crates/dream-kernel/ the DreamKernel: the system's rules, the syscall ABI and the host calls
-crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app boundary
+crates/dream-kernel/ the DreamKernel (kernel.wasm): the system's rules, the syscall ABI and the host calls
+crates/drsh/         the shell (shell.wasm): editor, parser, evaluator, builtins, renderer, app boundary
 crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
 web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), style.css, theme/ (colors), vendor/xterm/, fonts/
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
@@ -72,7 +77,11 @@ target/              every build and test output (gitignored)
 
 ## Crates and commands (now)
 
-- `crates/dream`: the binary. Dependencies: drsh, drsh-quickjs, tokio, axum (with `ws`), clap,
+- `crates/dream`: the binary. Dependencies: dream-kernel and drsh (their
+  types and wire formats; the code that runs is the WASM modules),
+  drsh-quickjs, wasmtime 51 (no default features but `cranelift`,
+  `runtime`, `std` and `parallel-compilation`; the WASM runtime, with fuel
+  metering), serde, tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
   (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
   local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
@@ -95,6 +104,12 @@ target/              every build and test output (gitignored)
     shows `0.1.0`, and a build with no git and no overrides shows
     `0.1.0 (unknown)`. The banner and the shell greeting show the same string.
   - `dream` with no command is `dream up`, and takes the same flags.
+  - `dream rescue` takes the flags of `dream up`, and starts Dream with
+    the kernel and shell built into this `dream`, even if the stored
+    active kernel (`computers/default/kernel/kernel.wasm`) cannot start.
+    It leaves the stored kernel as it is. The banner says so
+    (`➜  Kernel:  built-in (rescue); the active kernel <path> is not
+    started`).
   - `dream up [--port <n>] [--host <addr>] [--no-open] [--ready-json] [--dev]`
     serves on `127.0.0.1` and `[::1]` (the same port on both), port 7777 by default. If
     either address is in use, or a wildcard address holds the port, it uses
@@ -290,9 +305,10 @@ target/              every build and test output (gitignored)
     Each socket is one session: it starts
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
-    `Input::Timer`. `DreamHost` holds the kernel's `Session`, its
-    terminal (`PageTerminal`: its size and the wake-up on `kill`) and its
-    app engine, and runs each input through `Session::update`.
+    `Input::Timer`. `DreamHost` holds the session's process id in the
+    kernel, its instance of `shell.wasm`, its terminal (`PageTerminal`: its
+    size and the wake-up on `kill`) and its app engine, and runs each input
+    as `begin`, the shell's update and `finish` (see "WASM modules").
     Each update runs on a blocking thread (`spawn_blocking`), so an app
     call does not hold up a tokio worker, and the session reads its socket
     meanwhile: a Ctrl-C then raises the session's
@@ -304,9 +320,10 @@ target/              every build and test output (gitignored)
     At most 64 sessions are open at once: one more socket gets a one-line
     refusal and is closed with code 1013, and the page waits for a reload
     (drsh.md, "Sessions and their cost", also for what a session costs).
-  - All sessions share one `Computer` (`session.rs`): the computer's lock
-    and the DreamKernel's `Kernel`, which holds Dream's filesystem and its
-    store under two locks (always the filesystem first), a snapshot of the
+  - All sessions share one `Computer` (`session.rs`): the computer's lock,
+    the shell module, and the DreamKernel's `Kernel` (in `kernel.wasm`),
+    which holds Dream's filesystem and its store (each held by one
+    session's update at a time; always the filesystem first), a snapshot of the
     committed `/apps`, and the process table (`ps`, `kill`, session ids
     from 1 in each run). A session takes the
     filesystem lock when an update first uses the filesystem, and holds it
@@ -381,8 +398,12 @@ target/              every build and test output (gitignored)
     `DREAM_FAULT=<point>:<text>` kills the process at `accept`,
     `before-commit`, `mid-commit` or `after-commit` of the first transition
     whose input holds `<text>`; `wait-<point>` does it in the commit of a
-    waiting line, and `panic-in-line`, `panic-in-change` or `panic-in-commit` panic
-    as a bug would. `DREAM_FAULT=clock-jump:<minutes>` moves the wall clock
+    waiting line. `panic-in-line` fails a host call of the line's `save`
+    (the line fails with `drsh::shell::internal`); `panic-in-change` and
+    `panic-in-commit` panic in a host call as a bug would. `kernel-trap`
+    traps the kernel as the line writes a file, `kernel-fuel` gives the
+    line's next kernel call too little fuel, and `shell-fuel` gives the
+    shell's update of the line too little fuel. `DREAM_FAULT=clock-jump:<minutes>` moves the wall clock
     forward at each reading instead, to test that app time is monotonic.
     A panic never commits half a line: the computer reloads its
     filesystem from the store and the session ends (`session.rs`, "Panics").
@@ -404,8 +425,62 @@ target/              every build and test output (gitignored)
     reads apps from the host disk. The boot moves the apps of the old host
     folder `DREAM_HOME/computers/default/apps/` into `/apps` once (see
     "`DREAM_HOME`" below).
+- **WASM modules** (F9-02). `just kernel` builds `kernel.wasm` (the
+  DreamKernel) and `shell.wasm` (drsh) into `target/kernel/`: each crate
+  as a `cdylib` for `wasm32-unknown-unknown`, with its cargo feature
+  `module` (the exports and imports, in `src/wasm.rs`), in release, with
+  `__stack_pointer` exported (and an 8 MiB stack for the shell).
+  `crates/dream/build.rs` builds the same two modules (into
+  `target/wasm/`), and the binary embeds them as its known-good kernel and
+  shell (`vm.rs`, `KERNEL` and `SHELL`). The `rust` tool in `mise.toml`
+  carries the `wasm32-unknown-unknown` target.
+  - The ABI of both modules: the supervisor writes a call as JSON into
+    memory from `dream_alloc(len)`, and `dream_call(at, len)` gives the
+    place and length of the JSON answer (`place << 32 | len`). A module
+    calls out through its imports (the kernel: `dream_host.call`; the
+    shell: `dream_shell.syscall` and `dream_shell.app`), which give the
+    length of the answer that `take` then copies in; `panicked` passes a
+    panic's message before the trap. The calls are
+    `dream_kernel::vm::KernelCall` (boot, recover, open, close, begin,
+    syscall, abort, finish, …), `dream_kernel::vm::HostCall` (the host
+    calls), `dream_kernel::wire::SysCall` (one per syscall, the ABI 1.0
+    `Host` trait), `drsh::vm::ShellCall` and `drsh::vm::AppCall`.
+  - `kernel.rs`: one instance of `kernel.wasm` for the computer, behind a
+    lock; the kernel runs one call at a time, and a call it refuses as
+    busy (another session's update holds what it needs) waits for the
+    next call to end. Each call gets 20 billion units of fuel. The
+    supervisor answers the kernel's host calls with its store, clock and
+    terminals.
+  - `shell.rs`: one instance of `shell.wasm` for each session. The shell
+    reaches the system only through its `syscall` import, which the
+    supervisor passes to the kernel as `KernelCall::Syscall`, and runs apps
+    through its `app` import on the session's QuickJS engine. Each update
+    gets 200 billion units of fuel. The shell is sealed (decision 0009):
+    the supervisor runs only the built-in `shell.wasm`. A stored
+    `computers/default/kernel/shell.wasm` is refused with a warning, as
+    only an artifact signed for a Dream release may replace the shell.
+  - A line runs as `begin` (the input into the journal), the shell's
+    update, and `finish` (the commit). If the shell traps or runs out of
+    fuel, or the kernel traps or runs out of fuel in one of the line's
+    syscalls, only that line fails: the supervisor puts the shell's memory
+    back as it was before the update, the kernel undoes the update (a new
+    kernel instance takes over from the store's last commit and adopts the
+    open sessions, if the kernel stopped), and the shell runs the input
+    again as a failed line (`drsh::Fault`: `drsh::shell::internal`,
+    `drsh::shell::out_of_fuel`, `dream::kernel::trap`,
+    `dream::kernel::out_of_fuel`, or `dream::kernel::restarted` for a line
+    of another session that ran while the kernel restarted). Session
+    variables and the other sessions survive. A panic in the supervisor's
+    own host calls still ends the session (see "Panics" in `session.rs`).
+  - Fuel is a cap on each call into a module. The wall-clock limits of
+    apps (QuickJS, native, in the supervisor) and the work steps of a
+    line stay as they were: the backlog asks for fuel only for apps,
+    deferred past the MVP.
+  - In dev builds Wasmtime's compiler is optimized (`Cargo.toml`), so a
+    debug `dream` boots in about a second.
 - `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
-  Dependencies: serde_json only. It has no host I/O: `scripts/lint/crates.py`
+  Dependencies: serde (derive) and serde_json (`unbounded_depth`: the
+  wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
   forbids every I/O crate, clock and workspace crate, Clippy denies
   printing, and it builds for `wasm32-unknown-unknown` (`just wasm-check`).
   - `abi.rs`: the **syscall ABI**, version `1.0` (decision 0011). The
@@ -423,18 +498,21 @@ target/              every build and test output (gitignored)
   - `host.rs`: the **host calls**, version `1.0`, the only way the kernel
     reaches the supervisor: storage (the `Store` trait, decision 0005, and
     a `Probe` at each durability boundary, which `fault.rs` uses), the
-    `Clock`, each session's `Terminal` (its size, and the wake-up on
-    `kill`), and the app engine, lent for each update. `Kernel::boot`
-    refuses host calls or a shell ABI that it does not serve, naming both
-    versions.
+    `Clock`, and the sessions' `Terminals` (a session's size, and the
+    hang-up on `kill`). `Kernel::boot` refuses host calls or a shell ABI
+    that it does not serve, naming both versions.
   - `session.rs`: the `Kernel` (the computer: its filesystem and store
     under two locks, the snapshot of `/apps`, the process table, the
-    denied calls) and each `Session`. `Session::update` runs one input as
-    one transition: the audit record into the journal, the shell's
-    `update` through the syscalls, then one commit. Its dispatch checks
-    the calling process's capabilities on every syscall; a session holds
-    them all (decision 0010). The shell plugs in through the `Shell`
-    trait, which declares the ABI version it needs.
+    denied calls). It runs one input of a session as one transition, in
+    calls: `begin` (the audit record into the journal), one `syscall` for
+    each syscall of the shell's update, and `finish` (one commit), or
+    `abort`. A call that needs what another session's update holds gets
+    `Refused::Busy`; `Refused::Lost` means the kernel no longer has the
+    update. `Kernel::recover` makes a kernel that takes over from the
+    store's last commit with the open sessions. The dispatch checks the
+    calling process's capabilities on every syscall; a session holds them
+    all (decision 0010). `vm.rs` and `wire.rs` are the calls as values
+    (see "WASM modules").
   - `proc.rs`: the process and session table (`MAX_SESSIONS`, ids, kinds,
     capabilities, idle times, `kill`). `fs.rs`: Dream's own filesystem
     (limits and the F2-04 concurrency). `path.rs`: path resolution and its
@@ -473,8 +551,14 @@ target/              every build and test output (gitignored)
     `drsh::Request`). `Effect` is `Output` (text for the terminal),
     `Timer` or `Reply` (the answer to a `Request`). drsh's `Host` is the
     kernel's syscall ABI (`dream_kernel::Host`) with drsh's app engine;
-    drsh and its builtins reach the system only through it. `Drsh`
-    implements the kernel's `Shell` trait and needs ABI `1.0`.
+    drsh and its builtins reach the system only through it. drsh needs
+    ABI `1.0` (`drsh::ABI`). `Drsh::first(history, cwd)` is a session's
+    first state, `Drsh::update_failed(state, input, host, fault)` runs an
+    input again as a failed line after a `Fault`, and `State::left(since)`
+    is what the kernel saves of the session at `finish`. `vm.rs` is the
+    calls of `shell.wasm` (`ShellCall`, `AppCall`), and `wasm.rs` (cargo
+    feature `module`) its exports and imports, where `Engine` and `Loaded`
+    reach the supervisor's QuickJS through the `app` import.
   - **Apps** (F2-06): `app.rs` is the app boundary: the `Engine` and
     `Loaded` traits (drsh runs no JS itself, so it still builds for
     wasm32), the binding of args and flags to an app's params, the input
@@ -594,6 +678,11 @@ compatibility), but the names are familiar:
   state of one computer, in SQLite. Only the `dream` crate writes it.
 - `computers/default/dream.lock`: held by the `dream` process that runs the
   computer, so there is one writer
+- `computers/default/kernel/kernel.wasm`: the computer's stored active
+  kernel, if there is one. `dream up` runs it instead of the built-in
+  kernel (`➜  Kernel:  active, <path>` in the banner); if it cannot start,
+  `dream up` fails and says to run `dream rescue`, which boots with the
+  built-in kernel. A `shell.wasm` here is refused (the shell is sealed).
 - `computers/default/apps.moved/`: the old host folder of apps
   (`computers/default/apps/<name>/main.ts`, before F5-01), renamed. If the
   boot finds `computers/default/apps/`, it moves each `<name>/main.ts` of
