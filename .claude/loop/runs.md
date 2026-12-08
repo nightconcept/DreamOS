@@ -304,3 +304,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-07 23:56 | F9-01 | implementer | opus | item/F9-01 | started
 - 2026-12-07 23:56 | F6-01 | implementer | opus | item/F6-01 | started
 - 2026-12-07 23:56 | F6-01 | orchestrator | - | item/F6-01 | start undone: held to todo until F9-01 lands (same code)
+- 2026-12-08 00:22 | F9-01 | implementer | opus | item/F9-01 | done d9e1820 (just ready READY; 2 commits)
+- 2026-12-08 00:22 | F9-01 | reviewer | opus | item/F9-01 | started r1; pushed item/F9-01 and started CI on d9e1820
+- 2026-12-08 00:23 | F9-01 | reviewer | opus | item/F9-01 | r1 panel started: opus, fable, sonnet seats
