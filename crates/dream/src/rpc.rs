@@ -13,7 +13,7 @@ use crate::session::{self, AgentError, AgentSlot, Computer};
 
 /// The largest request body: a file at the filesystem's limit, with every
 /// byte escaped in JSON (`\u0000` is 6 bytes), and room for the rest.
-pub const MAX_BODY: usize = 6 * crate::fs::MAX_FILE as usize + 64 * 1024;
+pub const MAX_BODY: usize = 6 * dream_kernel::fs::MAX_FILE as usize + 64 * 1024;
 
 /// The most calls in one batch.
 pub const MAX_BATCH: usize = 64;

@@ -245,6 +245,39 @@ impl Drsh {
     }
 }
 
+impl dream_kernel::Shell for Drsh {
+    type State = State;
+    type Engine = dyn Engine;
+    const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 0);
+
+    fn first(history: Vec<String>, cwd: Option<String>) -> State {
+        match cwd {
+            Some(cwd) => Drsh::resume(history, cwd),
+            None => Drsh::with_history(history),
+        }
+    }
+
+    fn update<H: dream_kernel::Host<Engine = dyn Engine>>(
+        state: State,
+        input: Input,
+        sys: &mut H,
+    ) -> (State, Vec<Effect>) {
+        Drsh::update(state, input, sys)
+    }
+
+    fn history(state: &State) -> &[String] {
+        state.history()
+    }
+
+    fn history_count(state: &State) -> u64 {
+        state.history_count()
+    }
+
+    fn cwd(state: &State) -> &str {
+        state.cwd()
+    }
+}
+
 /// Collects effects during one update.
 #[derive(Default)]
 struct Out {

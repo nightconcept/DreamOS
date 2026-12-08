@@ -1,0 +1,85 @@
+//! Audit records: who asked the system to do what.
+//!
+//! - Each input that can run a line is journaled before it runs, as a
+//!   [`Record`]: its kind and its data. An agent's call names its principal
+//!   (`by`, decision 0010), its method and its params.
+//! - Each syscall that the kernel's dispatch denies (the process lacks its
+//!   capability) is kept as a [`Denial`], the newest [`MAX_DENIALS`].
+
+use std::collections::VecDeque;
+
+use crate::abi::{Cap, Client, Input, Request, Syscall, Time};
+
+/// The journal form of one input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    /// `start`, `keys`, `timer` or `rpc`.
+    pub kind: &'static str,
+    pub data: String,
+}
+
+/// The audit record of `input`, if it can run a line: a session start,
+/// keys with an Enter, a timer, or an agent's call. Keys with no Enter
+/// only edit the line, and are not journaled.
+pub fn record(input: &Input) -> Option<Record> {
+    let (kind, data) = match input {
+        Input::Start { client, .. } => ("start", client.name().to_owned()),
+        Input::Keys(keys) if keys.contains(['\r', '\n']) => ("keys", keys.clone()),
+        Input::Keys(_) => return None,
+        Input::Timer(id) => ("timer", id.to_string()),
+        Input::Request(request) => ("rpc", request_record(request)),
+    };
+    Some(Record { kind, data })
+}
+
+fn request_record(request: &Request) -> String {
+    let (method, params) = match request {
+        Request::Run(line) => ("shell.run", serde_json::json!({ "line": line })),
+        Request::Read(path) => ("fs.read", serde_json::json!({ "path": path })),
+        Request::Write { path, text } => (
+            "fs.write",
+            serde_json::json!({ "path": path, "text": text }),
+        ),
+        Request::List(path) => ("fs.list", serde_json::json!({ "path": path })),
+        Request::Remove { path, recursive } => (
+            "fs.remove",
+            serde_json::json!({ "path": path, "recursive": recursive }),
+        ),
+        Request::Info => ("sys.info", serde_json::json!({})),
+    };
+    serde_json::json!({ "by": Client::Agent.name(), "method": method, "params": params })
+        .to_string()
+}
+
+/// One denied syscall.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Denial {
+    pub at: Time,
+    /// The process that made the call.
+    pub process: u64,
+    pub call: Syscall,
+    /// The capability it lacked.
+    pub cap: Cap,
+}
+
+/// The most denials kept: the newest.
+pub const MAX_DENIALS: usize = 1000;
+
+/// The denials, oldest first.
+#[derive(Default)]
+pub struct Denials(VecDeque<Denial>);
+
+impl Denials {
+    /// Keep `denial`, and drop the oldest past [`MAX_DENIALS`].
+    pub fn push(&mut self, denial: Denial) {
+        if self.0.len() >= MAX_DENIALS {
+            self.0.pop_front();
+        }
+        self.0.push_back(denial);
+    }
+
+    /// The denials kept, oldest first.
+    pub fn list(&self) -> Vec<Denial> {
+        self.0.iter().copied().collect()
+    }
+}

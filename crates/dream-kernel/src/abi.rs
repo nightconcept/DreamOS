@@ -164,6 +164,15 @@ pub struct AppSource {
     pub text: String,
 }
 
+/// Can `name` be an app's name? A letter, then letters, digits, `-` and
+/// `_`, as a builtin's name is, at most 64 bytes.
+pub fn is_app_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && name.len() <= 64
+}
+
 /// What a process reacts to: the messages the kernel delivers to it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {

@@ -4,23 +4,22 @@
 //!
 //! - `/home`: your files. The shell starts here.
 //! - `/apps`: userland TypeScript apps, one folder each (`/apps/<name>/main.ts`).
-//! - `/sys`: live views that are read-only. drsh makes them on demand; they
-//!   are never stored (see `fs.rs`), so the boot makes nothing there.
+//! - `/sys`: live views that are read-only. The shell makes them on demand;
+//!   they are never stored (see [`crate::fs`]), so the boot makes nothing
+//!   there.
 //! - `/config`: the shell and system config (`/config/shell.toml`).
 //! - `/tmp`: scratch space, empty at each boot.
 //!
-//! [`boot`] runs on the filesystem as the store gives it: empty for a new
-//! computer, or as it was saved (from F3-02 on). It makes each missing top
-//! folder and a commented `/config/shell.toml` if there is none, empties
-//! `/tmp`, and commits that as one unit. Everything else it keeps.
+//! [`layout`] runs on the filesystem as the store gives it: empty for a new
+//! computer, or as it was saved. It makes each missing top folder and a
+//! commented `/config/shell.toml` if there is none, empties `/tmp`, and
+//! stages that as one unit. Everything else it keeps.
 
-use drsh::{FsError, LineEnd, Time};
-
-use crate::fs::{Fs, TOP};
-use crate::home::OldApp;
+use crate::abi::{FsError, FsKind, LineEnd, Time};
+use crate::fs::{Fs, TOP, describe};
 
 /// The commented defaults of `/config/shell.toml`, made on the first boot.
-const SHELL_TOML: &str = "\
+pub const SHELL_TOML: &str = "\
 # drsh settings. Every setting is commented out and shows its default.
 # Remove the leading `# ` from a line to change it. A new session reads it.
 
@@ -35,10 +34,11 @@ const SHELL_TOML: &str = "\
 # took = true     # how long the last line ran, when it took more than 2 s
 ";
 
-/// Make the layout on `fs` and empty `/tmp`. An error names the path that
-/// is in the way, such as a file where a top folder must be.
-pub fn boot(fs: &mut Fs, now: Time) -> Result<(), String> {
-    let done = layout(fs, now);
+/// Make the layout on `fs` and empty `/tmp`, staged as one unit. An error
+/// names the path that is in the way, such as a file where a top folder
+/// must be; then nothing is staged.
+pub fn layout(fs: &mut Fs, now: Time) -> Result<(), String> {
+    let done = make_layout(fs, now);
     fs.end(if done.is_ok() {
         LineEnd::Commit
     } else {
@@ -47,17 +47,14 @@ pub fn boot(fs: &mut Fs, now: Time) -> Result<(), String> {
     done
 }
 
-fn layout(fs: &mut Fs, now: Time) -> Result<(), String> {
+fn make_layout(fs: &mut Fs, now: Time) -> Result<(), String> {
     let fail = |path: &str, e: FsError| {
-        format!(
-            "cannot boot Dream's filesystem: {path}: {}",
-            crate::fs::describe(&e)
-        )
+        format!("cannot boot Dream's filesystem: {path}: {}", describe(&e))
     };
     for top in TOP {
         let path = format!("/{top}");
         match fs.stat(&path) {
-            Ok(entry) if entry.kind == drsh::FsKind::Dir => {}
+            Ok(entry) if entry.kind == FsKind::Dir => {}
             Ok(_) => {
                 return Err(format!(
                     "cannot boot Dream's filesystem: {path}: it is a file, but it must be a folder"
@@ -82,6 +79,15 @@ fn layout(fs: &mut Fs, now: Time) -> Result<(), String> {
     Ok(())
 }
 
+/// An app of the old host folder of apps, `computers/default/apps/<name>/`,
+/// that the supervisor read once to move it into Dream's own `/apps`
+/// (F5-01).
+pub struct OldApp {
+    pub name: String,
+    /// The text of its `main.ts`, or why it cannot be moved.
+    pub main: Result<String, String>,
+}
+
 /// What [`move_apps`] did with one app of the old host folder.
 pub enum Outcome {
     /// It is now `/apps/<name>/main.ts`.
@@ -93,9 +99,9 @@ pub enum Outcome {
     Kept(String, String),
 }
 
-/// Move each app of the old host folder into `/apps/<name>/main.ts`, as
-/// one unit. A name that `/apps` has already keeps Dream's own copy, as
-/// before the move, when the app of `/apps` won over the host's.
+/// Move each app of the old host folder into `/apps/<name>/main.ts`,
+/// staged as one unit. A name that `/apps` has already keeps Dream's own
+/// copy.
 pub fn move_apps(fs: &mut Fs, apps: Vec<OldApp>, now: Time) -> Vec<Outcome> {
     let moved = apps.into_iter().map(|app| move_app(fs, app, now)).collect();
     fs.end(LineEnd::Commit);
@@ -119,7 +125,7 @@ fn move_app(fs: &mut Fs, app: OldApp, now: Time) -> Outcome {
                 format!("{folder} is in Dream already, and Dream's own copy stays"),
             );
         }
-        Err(e) => return Outcome::Kept(name, format!("{folder}: {}", crate::fs::describe(&e))),
+        Err(e) => return Outcome::Kept(name, format!("{folder}: {}", describe(&e))),
     }
     let made = fs.mkdir(&folder, now).and_then(|()| {
         fs.write(&path, text, now).inspect_err(|_| {
@@ -128,6 +134,6 @@ fn move_app(fs: &mut Fs, app: OldApp, now: Time) -> Outcome {
     });
     match made {
         Ok(()) => Outcome::Moved(name),
-        Err(e) => Outcome::Kept(name, format!("{path}: {}", crate::fs::describe(&e))),
+        Err(e) => Outcome::Kept(name, format!("{path}: {}", describe(&e))),
     }
 }

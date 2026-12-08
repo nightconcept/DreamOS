@@ -10,14 +10,18 @@ browser (web/: xterm.js)        agent (Claude Code, ...)
    │ HTTP / , WS /ws/terminal,      │ POST /mcp, POST /rpc (token); dream mcp (stdio), dream run;
    │ WS /ws/chat (the chat box)     │ dream chat: WS /ws/chat/bridge (token), Claude Code on the host
    ▼                                ▼
-dream (binary): CLI, banner, server, RPC, SQLite store, Host impl   ← only I/O crate
-   │  Input ─▶ update(state, input) ─▶ (state, effects)
+dream (binary, the supervisor): CLI, banner, server, RPC, SQLite store   ← only I/O crate
+   │  host calls 1.0 (storage, clock, terminal I/O, app engine)
+   ▼
+dream-kernel (lib): syscall dispatch + capabilities, sessions and processes,   ← no host I/O
+   │  Dream's filesystem rules, budgets, audit records
+   │  Input ─▶ Session::update ─▶ Shell::update(state, input, syscalls) ─▶ (state, effects)
    ▼
 drsh (lib): line editor, parser, evaluator, Rust builtins, renderer   ← no host I/O
-   │  sys.* primitives (Host trait)    │  app call: copies of args + input in, a Value out
-   ▼                                   ▼
-Dream's own filesystem, processes  QuickJS sandbox (Engine trait), only for the
-and clock, from the dream crate    TypeScript apps in /apps/<name>/main.ts
+   │  syscall ABI 1.0 (the Host trait)   │  app call: copies of args + input in, a Value out
+   ▼                                     ▼
+the kernel's syscalls                QuickJS sandbox (Engine trait), only for the
+                                     TypeScript apps in /apps/<name>/main.ts
 ```
 
 - **Humans and agents use the same path.** Terminal keystrokes and RPC calls
@@ -42,13 +46,15 @@ and clock, from the dream crate    TypeScript apps in /apps/<name>/main.ts
   messages. Apps never send HTML or JS.
 
 Each transition commits to SQLite before its output is sent. This mirrors the
-PRD actor model in a small form. Later, the kernel runs the shell as a PRD §5
-actor, behind the same `update` seam.
+PRD actor model in a small form. The DreamKernel (`crates/dream-kernel`, F9-01)
+holds the system's rules and runs each transition; the `dream` binary is the
+supervisor that lends it host I/O.
 
 ## Repo layout
 
 ```text
-crates/dream/        binary
+crates/dream/        binary: the supervisor
+crates/dream-kernel/ the DreamKernel: the system's rules, the syscall ABI and the host calls
 crates/drsh/         the shell: editor, parser, evaluator, builtins, renderer, app boundary
 crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
 web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), style.css, theme/ (colors), vendor/xterm/, fonts/
@@ -284,7 +290,9 @@ target/              every build and test output (gitignored)
     Each socket is one session: it starts
     with `Input::Start` (client `browser`), then each message is
     `Input::Keys`, and a timer that drsh asked for comes back as
-    `Input::Timer`. `DreamHost` implements `drsh::Host` for the session.
+    `Input::Timer`. `DreamHost` holds the kernel's `Session`, its
+    terminal (`PageTerminal`: its size and the wake-up on `kill`) and its
+    app engine, and runs each input through `Session::update`.
     Each update runs on a blocking thread (`spawn_blocking`), so an app
     call does not hold up a tokio worker, and the session reads its socket
     meanwhile: a Ctrl-C then raises the session's
@@ -296,10 +304,11 @@ target/              every build and test output (gitignored)
     At most 64 sessions are open at once: one more socket gets a one-line
     refusal and is closed with code 1013, and the page waits for a reload
     (drsh.md, "Sessions and their cost", also for what a session costs).
-  - All sessions share one `Computer` (`session.rs`): Dream's filesystem
-    and its store under two locks (always the filesystem first), a
-    snapshot of the committed `/apps`, and the list of open sessions
-    (`ps`, `kill`, session ids from 1 in each run). A session takes the
+  - All sessions share one `Computer` (`session.rs`): the computer's lock
+    and the DreamKernel's `Kernel`, which holds Dream's filesystem and its
+    store under two locks (always the filesystem first), a snapshot of the
+    committed `/apps`, and the process table (`ps`, `kill`, session ids
+    from 1 in each run). A session takes the
     filesystem lock when an update first uses the filesystem, and holds it
     to the end of the update. It takes the store lock only to journal an
     input and to commit, so a line that uses no file (an `echo`, an app)
@@ -315,9 +324,9 @@ target/              every build and test output (gitignored)
     waits commits at the end of its wait, only if no other commit changed
     a path it used (drsh.md, "Concurrency"). `kill` wakes the other session, which prints
     `Session ended: killed by session <id>.` and closes its socket.
-  - `fs.rs` is Dream's own filesystem (`sys.fs`): a tree in memory, never
+  - The kernel's `fs.rs` is Dream's own filesystem (`fs.*`): a tree in memory, never
     the host's files, with no mapping to host paths, loaded from the store
-    at boot and kept in step with it. `boot.rs` makes the
+    at boot and kept in step with it. The kernel's `boot.rs` makes the
     layout on it at each boot (see [Dream's filesystem](#dreams-filesystem-inside-the-os)).
     It stores nothing at `/sys`, and refuses every change there. Every change is logged, so a
     line's changes are staged for the store, undone (the line failed, or
@@ -325,7 +334,8 @@ target/              every build and test output (gitignored)
     the line waits (`sleep`) and applied when it ends (dropped on Ctrl-C).
     Limits are in "Files" in [drsh.md](drsh.md). The rules (paths, limits,
     what conflicts) stay here, not in the store.
-  - `store/` is all persistence, behind the `Store` trait (decision 0005):
+  - `store/` is all persistence, behind the kernel's `Store` trait (the
+    storage host calls, `dream_kernel::host`; decision 0005):
     load the computer, load a saved session, `accept` an input into the
     journal before it runs, `begin` the writer's transaction,
     `changed_since` (the paths committed after a sequence, for the
@@ -359,7 +369,8 @@ target/              every build and test output (gitignored)
     A commit of a simple line takes about 10 ms p50 and 11 ms p95 on the
     development Mac (debug and release builds alike), round trip (PRD §17 target: p95 at most 50 ms).
   - Owner modules (decision 0013; Clippy bans the APIs everywhere else and
-    names the owner): `clock.rs` is the Host clock, the one place `dream`
+    names the owner): `clock.rs` is the supervisor's clock (the kernel's
+    `Clock` host call), the one place `dream`
     reads the wall clock or the monotonic clock; `home.rs` is the host
     disk (`DREAM_HOME`: settings, the port file, the RPC token,
     `run.json`, the computer's lock and the apps folders on disk); `store/sqlite.rs` is the one module that
@@ -393,6 +404,45 @@ target/              every build and test output (gitignored)
     reads apps from the host disk. The boot moves the apps of the old host
     folder `DREAM_HOME/computers/default/apps/` into `/apps` once (see
     "`DREAM_HOME`" below).
+- `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
+  Dependencies: serde_json only. It has no host I/O: `scripts/lint/crates.py`
+  forbids every I/O crate, clock and workspace crate, Clippy denies
+  printing, and it builds for `wasm32-unknown-unknown` (`just wasm-check`).
+  - `abi.rs`: the **syscall ABI**, version `1.0` (decision 0011). The
+    `Host` trait is the syscalls (`now`, `term_size`, `shell_config`,
+    `last_login`, `record_login`, `running_apps`, `fs_stat` … `fs_copy`,
+    `fs_end`, `fs_resume`, `procs`, `session_id`, `kill`, `uptime_ms`,
+    `monotonic_ms`, `app_names`, `app_source`, `app_engine`) with their
+    types, and `Input`, `Request` and `Effect`, what a process gets and
+    gives. `SUPPORTED` is the range the kernel serves (`1.0` to `1.0`).
+    `schemas(version)` gives each syscall's schema in a version: its name
+    (`fs.read`), its params and return type, the capability it needs
+    (`Cap`: `clock`, `term`, `login`, `fs.read`, `fs.write`, `proc`,
+    `app`) and what a process without it gets. A compile-time check keeps
+    one schema per syscall.
+  - `host.rs`: the **host calls**, version `1.0`, the only way the kernel
+    reaches the supervisor: storage (the `Store` trait, decision 0005, and
+    a `Probe` at each durability boundary, which `fault.rs` uses), the
+    `Clock`, each session's `Terminal` (its size, and the wake-up on
+    `kill`), and the app engine, lent for each update. `Kernel::boot`
+    refuses host calls or a shell ABI that it does not serve, naming both
+    versions.
+  - `session.rs`: the `Kernel` (the computer: its filesystem and store
+    under two locks, the snapshot of `/apps`, the process table, the
+    denied calls) and each `Session`. `Session::update` runs one input as
+    one transition: the audit record into the journal, the shell's
+    `update` through the syscalls, then one commit. Its dispatch checks
+    the calling process's capabilities on every syscall; a session holds
+    them all (decision 0010). The shell plugs in through the `Shell`
+    trait, which declares the ABI version it needs.
+  - `proc.rs`: the process and session table (`MAX_SESSIONS`, ids, kinds,
+    capabilities, idle times, `kill`). `fs.rs`: Dream's own filesystem
+    (limits and the F2-04 concurrency). `path.rs`: path resolution and its
+    limits. `boot.rs`: the layout. `budget.rs`: the work steps of a line
+    and of a session's variables, the app time of a call and of a line,
+    and the history a session keeps. `audit.rs`: the journal records of
+    inputs (an agent's call names its principal) and the denied
+    syscalls.
 - `crates/drsh-quickjs`: the native app engine, `QuickJs`, which
   implements `drsh::Engine`. Dependencies: drsh, serde_json, oxc 0.161
   (pinned; parser, semantic, transformer, codegen with source maps) and
@@ -408,7 +458,8 @@ target/              every build and test output (gitignored)
   its time limit and 0.5 s, or until Ctrl-C, then leaves a thread stuck in
   a native built-in to end on its own (at most 4 in the process). See
   "Apps" in [drsh.md](drsh.md).
-- `crates/drsh`: the shell library. Dependencies: toml (`shell.toml`,
+- `crates/drsh`: the shell library. Dependencies: dream-kernel (the
+  syscall ABI, path resolution and budgets), toml (`shell.toml`,
   `open` and `save`), unicode-width (cell widths) and serde_json (the JSON
   form of `Value`, `open` and `save`), both with `preserve_order`. No
   tokio, rusqlite, `std::fs` or `std::net`. It builds for
@@ -420,14 +471,10 @@ target/              every build and test output (gitignored)
     `Drsh::update(state, Input, &mut dyn Host) -> (State, Vec<Effect>)`.
     `Input` is `Start`, `Keys`, `Timer` or `Request` (an agent's call,
     `drsh::Request`). `Effect` is `Output` (text for the terminal),
-    `Timer` or `Reply` (the answer to a `Request`). `Host` is the `sys` primitives: `now`, `term_size`,
-    `shell_config`, `last_login`, `record_login`, `running_apps`, the
-    filesystem (`fs_stat`, `fs_list`, `fs_read`, `fs_write`, `fs_touch`,
-    `fs_mkdir`, `fs_remove`, `fs_move`, `fs_copy`, and `fs_end` and
-    `fs_resume` to end a line), the processes (`procs`, `session_id`,
-    `kill`), `uptime_ms`, `monotonic_ms` (the clock that app time is
-    measured with), and the apps (`app_names`, `app_source`,
-    `app_engine`).
+    `Timer` or `Reply` (the answer to a `Request`). drsh's `Host` is the
+    kernel's syscall ABI (`dream_kernel::Host`) with drsh's app engine;
+    drsh and its builtins reach the system only through it. `Drsh`
+    implements the kernel's `Shell` trait and needs ABI `1.0`.
   - **Apps** (F2-06): `app.rs` is the app boundary: the `Engine` and
     `Loaded` traits (drsh runs no JS itself, so it still builds for
     wasm32), the binding of args and flags to an app's params, the input

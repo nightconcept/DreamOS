@@ -223,13 +223,7 @@ pub fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
     result
 }
 
-/// An app of the old host folder of apps, `computers/default/apps/<name>/`,
-/// read once to move it into Dream's own `/apps` (F5-01).
-pub struct OldApp {
-    pub name: String,
-    /// The text of its `main.ts`, or why it cannot be moved.
-    pub main: Result<String, String>,
-}
+pub use dream_kernel::boot::OldApp;
 
 /// The apps of the old host folder `dir`, sorted by name: each folder whose
 /// name can be an app's and that holds a `main.ts` file. `None` if `dir`

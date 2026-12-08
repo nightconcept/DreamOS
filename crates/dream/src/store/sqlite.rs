@@ -341,7 +341,7 @@ impl Store for Sqlite {
         let entries = stmt
             .query_map([], |r| {
                 let kind: String = r.get(1)?;
-                Ok(super::Entry {
+                Ok(dream_kernel::host::Entry {
                     path: r.get(0)?,
                     kind: if kind == "dir" {
                         FsKind::Dir
@@ -410,6 +410,10 @@ impl Store for Sqlite {
         }
         lines.reverse();
         Ok(lines)
+    }
+
+    fn prune_failed(&mut self, error: &StoreError) {
+        eprintln!("dream: cannot prune the store: {error}");
     }
 
     fn prune(&mut self, keep: &Retention) -> Result<(), StoreError> {
