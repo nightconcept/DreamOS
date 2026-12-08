@@ -272,3 +272,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 15:14 | F5-01 | reviewer | opus | item/F5-01 | started r1; pushed item/F5-01 and started CI on 79ed71b
 - 2026-12-06 15:18 | F4-03 | reviewer | opus | item/F4-03 | started r1; pushed item/F4-03 and started CI on e879ee9
 - 2026-12-06 15:30 | loop | orchestrator | - | - | paused by Danny for a move to another computer; cron 5d263ae6 deleted; F4-03 and F5-01 panel seats stopped; HANDOFF.md written
+- 2026-12-07 21:13 | F4-03 | reviewer | opus | item/F4-03 | r1 panel restarted on tidus: opus, fable, sonnet seats
+- 2026-12-07 21:13 | F5-01 | reviewer | opus | item/F5-01 | r1 panel restarted on tidus: opus, sonnet seats (fable done)

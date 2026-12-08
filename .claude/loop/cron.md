@@ -17,3 +17,7 @@ Tick prompt now uses loop.py for mechanical steps. Cron job 5d263ae6 replaces 4d
 
 ## Paused 2026-12-06 15:30
 Cron 5d263ae6 deleted. Follow HANDOFF.md to resume on another computer.
+
+## Resumed 2026-12-07 21:13 on tidus (NixOS)
+Cron job 7c169692 (7,27,47 * * * *), session-only. Panel seats restarted: F4-03 opus/fable/sonnet, F5-01 opus/sonnet (F5-01 fable r1 already done).
+Machine notes: mise python/node installed with MISE_ALL_COMPILE=false (nix-ld); Playwright Chromium libs via untracked mise.local.toml (NIX_LD_LIBRARY_PATH, GC roots in ~/.local/share/dreamos-nixld); docker is native (no colima); gh not yet logged in.
