@@ -361,3 +361,7 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | started r1; pushed item/F9-04 and started CI on 7f5788a
 - 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | r1 panel started: opus, fable, sonnet seats
 - 2026-12-08 14:01 | F9-04 | reviewer | sonnet | item/F9-04 | seat sonnet r1: CHANGES_REQUESTED (code-read only, lock busy; P1 override/host-call/migrate untested; kernel-release untested)
+- 2026-12-08 14:29 | F9-04 | reviewer | opus | item/F9-04 | seat opus r1: CHANGES_REQUESTED (P1 agent erases admin audit; shadow replay misses write lines; override and host-call untested)
+- 2026-12-08 14:44 | F9-04 | reviewer | fable | item/F9-04 | seat fable r1: CHANGES_REQUESTED (double stage poisons last-good; rollback races stage; watch window lost on restart; rollback needs no credential; tests)
+- 2026-12-08 14:46 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r1 (panel merged; 8 P1: double stage poisons last-good, rollback/stage race, watch lost on restart, replay misses writes, audit erasable, rollback docs, tests, recipe)
+- 2026-12-08 14:46 | F9-04 | fixer | opus | item/F9-04 | started r1
