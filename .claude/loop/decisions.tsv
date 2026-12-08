@@ -32,3 +32,4 @@ time	item	decision	reason	evidence
 2026-12-08 01:22	F9-02	marked review: panel	it runs the kernel and shell on Wasmtime with rescue kernels: the kernel and its swap (orchestrate skill panel rule)	docs/ROADMAP.md F9-02
 2026-12-08 05:20	F9-02	let the r1 fixer push item/F9-02 and run Windows CI itself	the P0 was Windows-only and needed CI proof; reviewers run on Linux	the fixer prompt note; CI run 48055757726
 2026-12-08 05:22	F9-02	reset status to reviewing and reran the merge	the first merge was killed by the orchestrator command timeout (590 s) mid-suite, not by a failure; merges now run in the background with no timeout	target/loop/merge-F9-02-20261208-051051.log
+2026-12-08 05:58	F9-03	marked review: panel	apps reach kernel syscalls behind capability checks: a sandbox boundary (orchestrate skill panel rule)	docs/ROADMAP.md F9-03

@@ -505,9 +505,10 @@ the port (decision 0008).
   - drsh and its builtins run as a separate module, `shell.wasm`, under the supervisor. It reaches the system only through DreamKernel syscalls. It stays sealed (decision 0009): only an artifact signed for a Dream release can replace it. The supervisor also embeds a known-good `shell.wasm` for rescue.
 
 ### F9-03 · Syscalls for apps
-- status: todo
+- status: implementing
 - deps: F9-02
 - model: opus
+- review: panel
 - done when:
   - TypeScript apps get a `sys` API that calls the DreamKernel's syscalls: the filesystem, sessions and processes, terminal I/O for interactive apps, running other apps, and the clock. Each call is checked against the capabilities the app declares in `command({...})` or `app({...})`. A call without the capability fails with a clear error. Every call is limited and audited.
   - The syscall API is documented as a versioned public API in `docs/repo/syscalls.md`, with examples and error codes, and `/sys/apps.d.ts` gives its types.
