@@ -1,7 +1,7 @@
 //! `/config/shell.toml`: the greeting and the prompt segments.
 
 /// The shell settings. Every setting is on by default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ShellConfig {
     /// Print the greeting at session start.
     pub greeting: bool,
@@ -9,7 +9,7 @@ pub struct ShellConfig {
 }
 
 /// Which segments the prompt's info line shows (`[prompt]` in the file).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Segments {
     pub folder: bool,
     pub apps: bool,

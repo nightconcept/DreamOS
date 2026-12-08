@@ -14,8 +14,11 @@ const WAIT: Duration = Duration::from_secs(20);
 
 const STAND_IN: &str = env!("CARGO_BIN_EXE_claude-stand-in");
 
-const DREAM_TOOLS: [&str; 5] = [
+const DREAM_TOOLS: [&str; 8] = [
     "dream_info",
+    "dream_kernel_rollback",
+    "dream_kernel_stage",
+    "dream_kernel_status",
     "dream_list",
     "dream_read",
     "dream_run",

@@ -62,6 +62,13 @@ impl Engine for Apps {
             }) as Box<dyn Loaded>
         })
     }
+
+    fn supervise(
+        &self,
+        call: &dream_kernel::swap::Supervise,
+    ) -> Result<dream_kernel::swap::Supervised, String> {
+        ask(&AppCall::Supervise { call: call.clone() }, app)
+    }
 }
 
 impl Loaded for App {
@@ -104,6 +111,14 @@ fn serve(request: ShellCall) -> Json {
             let left = state.left(since);
             STATE.with(|kept| *kept.borrow_mut() = Some(state));
             serde_json::to_value(Updated { effects, left }).unwrap_or(Json::Null)
+        }
+        ShellCall::Export => {
+            let handover = STATE.with(|state| state.borrow().as_ref().and_then(State::handover));
+            serde_json::to_value(handover).unwrap_or(Json::Null)
+        }
+        ShellCall::Adopt { handover } => {
+            STATE.with(|state| *state.borrow_mut() = Some(Drsh::adopt(handover)));
+            Json::Null
         }
     }
 }

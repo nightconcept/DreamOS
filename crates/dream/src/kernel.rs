@@ -3,6 +3,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use dream_kernel::boot::{OldApp, Outcome};
 use dream_kernel::host::{Clock, Store, StoreError, Terminals};
+use dream_kernel::swap::{Handover, Info};
 use dream_kernel::vm::{Booted, Finished, HostCall, KernelCall, serve_host};
 use dream_kernel::wire::{SysCall, SysReply};
 use dream_kernel::{Adopted, BootError, Called, Left, Opened, Refused, Version};
@@ -46,8 +47,9 @@ impl Clock for SupervisorClock {
 /// clock and terminals.
 pub struct HostSide {
     store: Box<dyn Store>,
-    clock: SupervisorClock,
+    clock: Arc<dyn Clock>,
     terminals: Arc<dyn Terminals>,
+    shadow: bool,
     answer: Vec<u8>,
     panic: Option<String>,
     fail_line: bool,
@@ -61,11 +63,27 @@ impl Limited for HostSide {
 }
 
 impl HostSide {
+    /// The host calls of a shadow kernel (a shadow replay, PRD §10): its
+    /// own `store`, `clock` and `terminals`, and no fault injection, so it
+    /// has no real effects.
+    pub fn shadow(
+        store: Box<dyn Store>,
+        clock: Arc<dyn Clock>,
+        terminals: Arc<dyn Terminals>,
+    ) -> HostSide {
+        HostSide {
+            clock,
+            shadow: true,
+            ..HostSide::new(store, terminals)
+        }
+    }
+
     pub fn new(store: Box<dyn Store>, terminals: Arc<dyn Terminals>) -> HostSide {
         HostSide {
             store,
-            clock: SupervisorClock,
+            clock: Arc::new(SupervisorClock),
             terminals,
+            shadow: false,
             answer: Vec::new(),
             panic: None,
             fail_line: false,
@@ -78,6 +96,7 @@ fn host_call(mut caller: Caller<'_, HostSide>, at: u32, len: u32) -> wasmtime::R
     let request: HostCall = vm::parse(&vm::read(&mut caller, at, len)?)?;
     let data = caller.data_mut();
     let answer = match request {
+        HostCall::Probe { .. } if data.shadow => serde_json::Value::Null,
         HostCall::Probe { boundary } => {
             match fault::probe(boundary.boundary()) {
                 Probe::Go => {}
@@ -89,7 +108,7 @@ fn host_call(mut caller: Caller<'_, HostSide>, at: u32, len: u32) -> wasmtime::R
         other => serve_host(
             other,
             data.store.as_mut(),
-            &data.clock,
+            data.clock.as_ref(),
             data.terminals.as_ref(),
         )
         .unwrap_or_default(),
@@ -137,16 +156,15 @@ struct Instance {
 
 struct Runtime {
     engine: Engine,
-    module: Module,
     linker: Linker<HostSide>,
 }
 
 impl Runtime {
-    fn start(&self, side: HostSide) -> Result<Instance, String> {
+    fn start(&self, module: &Module, side: HostSide) -> Result<Instance, String> {
         let mut store = vm::store(&self.engine, side)?;
         let instance = self
             .linker
-            .instantiate(&mut store, &self.module)
+            .instantiate(&mut store, module)
             .map_err(|e| format!("it does not start: {e}"))?;
         let guest = Guest::of(&mut store, &instance)?;
         Ok(Instance {
@@ -168,19 +186,63 @@ pub enum BootFailure {
     Layout(String),
 }
 
+struct Slot {
+    instance: Option<Instance>,
+    active: Module,
+    good: Option<Module>,
+    watched_until_ms: Option<u64>,
+    swapping: bool,
+}
+
+/// What became of a watched kernel that stopped: the supervisor went back
+/// to the last known good kernel, and why.
+pub type OnRollback = Box<dyn Fn(String) + Send + Sync>;
+
 /// The DreamKernel of one computer, shared by its sessions.
 pub struct Shared {
     runtime: Runtime,
-    instance: Mutex<Option<Instance>>,
+    slot: Mutex<Slot>,
     turn: Condvar,
+    shadow: bool,
+    on_rollback: std::sync::OnceLock<OnRollback>,
+}
+
+fn unhealthy(e: &wasmtime::Error, panic: Option<String>, when: &str) -> String {
+    match Stopped::after(e, panic) {
+        Stopped::Fuel => format!("it ran out of fuel {when}"),
+        Stopped::Trap(why) => format!("it stopped {when}: {why}"),
+    }
+}
+
+/// What a module says about itself before it boots ([`KernelCall::Info`]).
+pub fn info(engine: &Engine, module: &Module) -> Result<Info, String> {
+    let runtime = Runtime {
+        linker: linker(engine)?,
+        engine: engine.clone(),
+    };
+    let side = HostSide::shadow(
+        Box::new(crate::swap::MemStore::default()),
+        Arc::new(crate::swap::StillClock),
+        Arc::new(crate::swap::NoTerminals),
+    );
+    let mut instance = runtime.start(module, side)?;
+    instance
+        .guest
+        .invoke(&mut instance.store, &KernelCall::Info, vm::KERNEL_FUEL)
+        .map_err(|e| {
+            let panic = instance.store.data_mut().panic.take();
+            unhealthy(&e, panic, "when asked what it serves")
+        })
 }
 
 impl Shared {
     /// Start the kernel `module` and boot the computer on `side`, for a
-    /// shell that needs the syscall ABI `shell_abi`.
+    /// shell that needs the syscall ABI `shell_abi`. `good` is the kernel
+    /// a rollback goes back to, if any.
     pub fn boot(
         engine: &Engine,
         module: Module,
+        good: Option<Module>,
         side: HostSide,
         shell_abi: Version,
         old_apps: Option<Vec<OldApp>>,
@@ -188,9 +250,9 @@ impl Shared {
         let runtime = Runtime {
             linker: linker(engine).map_err(BootFailure::Kernel)?,
             engine: engine.clone(),
-            module,
         };
-        let mut instance = runtime.start(side).map_err(BootFailure::Kernel)?;
+        let shadow = side.shadow;
+        let mut instance = runtime.start(&module, side).map_err(BootFailure::Kernel)?;
         let request = KernelCall::Boot {
             host_calls: HOST_CALLS,
             shell_abi,
@@ -214,24 +276,62 @@ impl Shared {
         instance.booted_ms = booted.booted_ms;
         let shared = Shared {
             runtime,
-            instance: Mutex::new(Some(instance)),
+            slot: Mutex::new(Slot {
+                instance: Some(instance),
+                active: module,
+                good,
+                watched_until_ms: None,
+                swapping: false,
+            }),
             turn: Condvar::new(),
+            shadow,
+            on_rollback: std::sync::OnceLock::new(),
         };
         Ok((shared, booted.moved))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Instance>> {
-        self.instance.lock().unwrap_or_else(|poisoned| {
-            self.instance.clear_poison();
-            let mut instance = poisoned.into_inner();
-            self.take_over(&mut instance);
-            instance
+    /// Call `hook` after each automatic rollback of a watched kernel.
+    pub fn on_rollback(&self, hook: OnRollback) {
+        let _ = self.on_rollback.set(hook);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(|poisoned| {
+            self.slot.clear_poison();
+            let mut slot = poisoned.into_inner();
+            self.take_over(&mut slot);
+            slot
         })
     }
 
-    fn take_over(&self, slot: &mut Option<Instance>) {
-        let Some(old) = slot.take() else {
+    fn wait<'a>(&self, guard: MutexGuard<'a, Slot>) -> MutexGuard<'a, Slot> {
+        self.turn.wait(guard).unwrap_or_else(|poisoned| {
+            self.slot.clear_poison();
+            let mut slot = poisoned.into_inner();
+            self.take_over(&mut slot);
+            slot
+        })
+    }
+
+    fn watching(slot: &Slot) -> bool {
+        slot.good.is_some()
+            && slot
+                .watched_until_ms
+                .is_some_and(|until| clock::monotonic_ms() < until)
+    }
+
+    fn take_over(&self, slot: &mut Slot) {
+        let Some(old) = slot.instance.take() else {
             return;
+        };
+        let rolled_back = if Self::watching(slot)
+            && let Some(good) = slot.good.take()
+        {
+            slot.active = good;
+            slot.watched_until_ms = None;
+            true
+        } else {
+            false
         };
         let Instance {
             store,
@@ -244,7 +344,7 @@ impl Shared {
         side.panic = None;
         side.fail_line = false;
         side.limits = vm::limits();
-        let mut instance = match self.runtime.start(side) {
+        let mut instance = match self.runtime.start(&slot.active, side) {
             Ok(instance) => instance,
             Err(why) => {
                 eprintln!("dream: the DreamKernel cannot restart: {why}");
@@ -264,7 +364,15 @@ impl Shared {
             Ok(Ok(())) => {
                 instance.sessions = sessions;
                 instance.booted_ms = booted_ms;
-                *slot = Some(instance);
+                slot.instance = Some(instance);
+                if rolled_back {
+                    eprintln!(
+                        "dream: the new DreamKernel stopped in its watch window; Dream went back to the last known good kernel"
+                    );
+                    if let Some(hook) = self.on_rollback.get() {
+                        hook("it stopped in its watch window".to_owned());
+                    }
+                }
             }
             Ok(Err(e)) => eprintln!("dream: the DreamKernel cannot restart: {e:?}"),
             Err(e) => eprintln!("dream: the DreamKernel cannot restart: {e}"),
@@ -276,12 +384,20 @@ impl Shared {
         request: &KernelCall,
         after: impl Fn(&mut Instance, &T),
     ) -> Result<T, Stop> {
+        let waits_for_a_swap = matches!(
+            request,
+            KernelCall::Begin { replay: false, .. } | KernelCall::Open { .. }
+        );
         let mut guard = self.lock();
         loop {
-            let Some(instance) = guard.as_mut() else {
+            if waits_for_a_swap && guard.swapping {
+                guard = self.wait(guard);
+                continue;
+            }
+            let Some(instance) = guard.instance.as_mut() else {
                 return Err(Stop::Lost);
             };
-            let fuel = if fault::take(Point::KernelFuel) {
+            let fuel = if !self.shadow && fault::take(Point::KernelFuel) {
                 vm::LITTLE_FUEL
             } else {
                 vm::KERNEL_FUEL
@@ -302,12 +418,7 @@ impl Shared {
                 }
                 Ok(Err(Refused::Lost)) => return Err(Stop::Lost),
                 Ok(Err(Refused::Busy)) => {
-                    guard = self.turn.wait(guard).unwrap_or_else(|poisoned| {
-                        self.instance.clear_poison();
-                        let mut instance = poisoned.into_inner();
-                        self.take_over(&mut instance);
-                        instance
-                    });
+                    guard = self.wait(guard);
                 }
                 Err(e) => {
                     let panic = instance.store.data_mut().panic.take();
@@ -330,6 +441,233 @@ impl Shared {
         }
     }
 
+    /// Hold back every new update (a session's next input, a new session)
+    /// until [`Shared::swap`] ends, so that the kernel reaches an event
+    /// boundary. `false` if a swap is already under way.
+    pub fn reserve(&self) -> bool {
+        let mut slot = self.lock();
+        if slot.swapping {
+            return false;
+        }
+        slot.swapping = true;
+        true
+    }
+
+    /// Swap the kernel for `module` at an event boundary (after
+    /// [`Shared::reserve`]): wait at most `within` for the updates that
+    /// run to end, while new ones wait, then take the old kernel's state
+    /// ([`KernelCall::Export`]), fence the old kernel (its instance is
+    /// dropped, so it can never run or commit again), and let `module`
+    /// migrate the state and take over. If the migration fails, the old
+    /// kernel takes over again, and nothing changed. `watch` is how long
+    /// a trap rolls back to the old kernel; `None` drops the old kernel
+    /// (a rollback, to the kernel a swap replaced).
+    pub fn swap(
+        &self,
+        module: &Module,
+        within: std::time::Duration,
+        watch: Option<std::time::Duration>,
+    ) -> Result<(), String> {
+        let deadline = clock::monotonic_ms()
+            .saturating_add(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        let (mut guard, handover) = self.at_boundary(self.lock(), deadline);
+        let swapped =
+            handover.and_then(|handover| self.hand_over(&mut guard, module, &handover, watch));
+        guard.swapping = false;
+        drop(guard);
+        self.turn.notify_all();
+        swapped
+    }
+
+    fn at_boundary<'a>(
+        &self,
+        mut guard: MutexGuard<'a, Slot>,
+        deadline: u64,
+    ) -> (MutexGuard<'a, Slot>, Result<Handover, String>) {
+        loop {
+            let Some(instance) = guard.instance.as_mut() else {
+                return (guard, Err("the DreamKernel is down".to_owned()));
+            };
+            let exported: wasmtime::Result<Called<Handover>> =
+                instance
+                    .guest
+                    .invoke(&mut instance.store, &KernelCall::Export, vm::KERNEL_FUEL);
+            match exported {
+                Ok(Ok(handover)) => return (guard, Ok(handover)),
+                Ok(Err(Refused::Lost)) => {
+                    return (guard, Err("the DreamKernel lost its state".to_owned()));
+                }
+                Ok(Err(Refused::Busy)) => {
+                    let now = clock::monotonic_ms();
+                    if now >= deadline {
+                        return (
+                            guard,
+                            Err("a line still ran when the wait for an event boundary ended; nothing changed".to_owned()),
+                        );
+                    }
+                    let left = std::time::Duration::from_millis(deadline.saturating_sub(now));
+                    guard = self
+                        .turn
+                        .wait_timeout(guard, left)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .0;
+                }
+                Err(e) => {
+                    let panic = instance.store.data_mut().panic.take();
+                    let why = unhealthy(&e, panic, "when it handed over its state");
+                    self.take_over(&mut guard);
+                    return (guard, Err(why));
+                }
+            }
+        }
+    }
+
+    fn hand_over(
+        &self,
+        guard: &mut MutexGuard<'_, Slot>,
+        module: &Module,
+        handover: &Handover,
+        watch: Option<std::time::Duration>,
+    ) -> Result<(), String> {
+        let Some(old) = guard.instance.take() else {
+            return Err("the DreamKernel is down".to_owned());
+        };
+        let sessions = old.sessions;
+        let booted_ms = old.booted_ms;
+        let mut side = old.store.into_data();
+        side.answer.clear();
+        side.panic = None;
+        side.fail_line = false;
+        side.limits = vm::limits();
+        let (mut instance, outcome) = match self.migrate(module, side, handover) {
+            Ok(instance) => (instance, Ok(())),
+            Err(failed) => {
+                let (side, why) = *failed;
+                match self.migrate(&guard.active, side, handover) {
+                    Ok(instance) => (instance, Err(why)),
+                    Err(again) => {
+                        let (_, again) = *again;
+                        return Err(format!(
+                            "{why}; and the old kernel could not take over again ({again})"
+                        ));
+                    }
+                }
+            }
+        };
+        instance.sessions = sessions;
+        instance.booted_ms = booted_ms;
+        guard.instance = Some(instance);
+        outcome?;
+        let old = std::mem::replace(&mut guard.active, module.clone());
+        match watch {
+            Some(window) => {
+                guard.good = Some(old);
+                guard.watched_until_ms = Some(
+                    clock::monotonic_ms()
+                        .saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX)),
+                );
+            }
+            None => {
+                guard.good = None;
+                guard.watched_until_ms = None;
+            }
+        }
+        Ok(())
+    }
+
+    fn migrate(
+        &self,
+        module: &Module,
+        side: HostSide,
+        handover: &Handover,
+    ) -> Result<Instance, Box<(HostSide, String)>> {
+        let mut store = wasmtime::Store::new(&self.runtime.engine, side);
+        store.limiter(|data| data.limits());
+        if let Err(e) = store.set_fuel(vm::START_FUEL) {
+            return Err(Box::new((
+                store.into_data(),
+                format!("cannot give it its start-up fuel: {e}"),
+            )));
+        }
+        let started = self
+            .runtime
+            .linker
+            .instantiate(&mut store, module)
+            .map_err(|e| format!("it does not start: {e}"))
+            .and_then(|instance| Guest::of(&mut store, &instance));
+        let guest = match started {
+            Ok(guest) => guest,
+            Err(why) => return Err(Box::new((store.into_data(), why))),
+        };
+        let request = KernelCall::Migrate {
+            host_calls: HOST_CALLS,
+            handover: handover.clone(),
+        };
+        let migrated: wasmtime::Result<Result<(), BootError>> =
+            guest.invoke(&mut store, &request, vm::KERNEL_FUEL);
+        let why = match migrated {
+            Ok(Ok(())) => {
+                return Ok(Instance {
+                    store,
+                    guest,
+                    sessions: BTreeMap::new(),
+                    booted_ms: 0,
+                });
+            }
+            Ok(Err(BootError::Version(why) | BootError::Store(why) | BootError::Layout(why))) => {
+                format!("its migration failed: {why}")
+            }
+            Err(e) => {
+                let panic = store.data_mut().panic.take();
+                unhealthy(&e, panic, "in its migration")
+            }
+        };
+        let mut side = store.into_data();
+        side.answer.clear();
+        side.panic = None;
+        side.limits = vm::limits();
+        Err(Box::new((side, why)))
+    }
+
+    /// The health check of the kernel in its watch window
+    /// ([`KernelCall::Health`]). A trap in it rolls back as any trap in
+    /// the window does.
+    pub fn health(&self) -> Result<(), String> {
+        let checked: Result<Result<(), String>, Stop> = self.call(&KernelCall::Health, |_, _| {});
+        match checked {
+            Ok(answer) => answer,
+            Err(Stop::Lost) => Err("the DreamKernel is down".to_owned()),
+            Err(Stop::Fault(fault)) => Err(format!("it stopped in its health check ({fault:?})")),
+        }
+    }
+
+    /// Is a kernel in its watch window now, and until when (monotonic
+    /// milliseconds)?
+    pub fn watched_until_ms(&self) -> Option<u64> {
+        let slot = self.lock();
+        Self::watching(&slot)
+            .then_some(slot.watched_until_ms)
+            .flatten()
+    }
+
+    /// End the watch window: the kernel that runs stays, and a trap only
+    /// restarts it.
+    pub fn end_watch(&self) {
+        self.lock().watched_until_ms = None;
+    }
+
+    /// The kernel module a rollback goes back to, if there is one.
+    pub fn good(&self) -> Option<Module> {
+        self.lock().good.clone()
+    }
+
+    /// The kernel module that runs.
+    pub fn active(&self) -> Module {
+        self.lock().active.clone()
+    }
+}
+
+impl Shared {
     /// [`dream_kernel::Kernel::open`].
     pub fn open(
         &self,
@@ -440,7 +778,7 @@ impl Shared {
     /// After a panic in an update: let a new kernel take over if one must.
     /// `true` if the computer goes on from its last commit.
     pub fn recover(&self) -> bool {
-        let up = self.lock().is_some();
+        let up = self.lock().instance.is_some();
         self.turn.notify_all();
         up
     }

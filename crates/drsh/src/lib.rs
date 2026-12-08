@@ -19,7 +19,7 @@ mod app;
 mod builtins;
 mod clock;
 mod commands;
-mod config;
+pub mod config;
 mod convert;
 mod editor;
 mod error;
@@ -50,7 +50,7 @@ pub use app::{
     ParamType, Place, Ran, app_error_text, audit_value, bind_record, check_default, input_too_big,
     is_app_name, is_taken_name, reply_value,
 };
-use config::ShellConfig;
+pub use config::ShellConfig;
 pub use dream_kernel::abi::{
     Answer, AppSource, Client, Effect, Failure, FsEntry, FsError, FsKind, Input, LineEnd, Login,
     Proc, Reply, Request, Size, Time,
@@ -99,6 +99,27 @@ fn untypable(line: &str) -> Option<error::Error> {
             u32::from(c)
         ),
     ))
+}
+
+/// A session's state, as one build of the shell hands it to another at a
+/// shell swap (F9-04): its history, folder, variables and the line being
+/// typed. Only between lines: a line that runs or waits is not handed
+/// over.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Handover {
+    pub history: Vec<String>,
+    pub count: u64,
+    pub cwd: String,
+    pub title: String,
+    pub vars: Vec<(String, Value)>,
+    pub var_steps: Vec<(String, u64)>,
+    pub line: String,
+    pub cursor: usize,
+    pub failed: bool,
+    pub took_ms: Option<u64>,
+    pub version: String,
+    pub stamp: Option<String>,
+    pub config: ShellConfig,
 }
 
 /// The state of one shell session.
@@ -241,6 +262,27 @@ impl Drsh {
         }
     }
 
+    /// Go on from the state that another build of the shell handed over
+    /// at a shell swap ([`State::handover`]).
+    pub fn adopt(handover: Handover) -> State {
+        State {
+            config: handover.config,
+            editor: Editor::resumed(&handover.line, handover.cursor),
+            history: History::resumed(handover.history, handover.count),
+            last: Outcome {
+                failed: handover.failed,
+                took_ms: handover.took_ms,
+            },
+            cwd: handover.cwd,
+            title: handover.title,
+            vars: handover.vars.into_iter().collect(),
+            var_steps: handover.var_steps.into_iter().collect(),
+            version: handover.version,
+            stamp: handover.stamp,
+            ..State::default()
+        }
+    }
+
     /// A session's first state: the shared history (oldest first), in the
     /// saved folder `cwd`, or at home if there is none.
     pub fn first(history: Vec<String>, cwd: Option<String>) -> State {
@@ -307,6 +349,41 @@ impl Out {
 }
 
 impl State {
+    /// The state to hand another build of the shell at a shell swap;
+    /// `None` while a line runs or waits, or keys wait to run.
+    pub fn handover(&self) -> Option<Handover> {
+        if self.running.is_some()
+            || !self.typed.is_empty()
+            || !self.keys_of_the_next_lines.is_empty()
+            || self.fault.is_some()
+        {
+            return None;
+        }
+        Some(Handover {
+            history: self.history.lines().to_vec(),
+            count: self.history.count(),
+            cwd: self.cwd.clone(),
+            title: self.title.clone(),
+            vars: self
+                .vars
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            var_steps: self
+                .var_steps
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect(),
+            line: self.editor.text(),
+            cursor: self.editor.cursor(),
+            failed: self.last.failed,
+            took_ms: self.last.took_ms,
+            version: self.version.clone(),
+            stamp: self.stamp.clone(),
+            config: self.config,
+        })
+    }
+
     /// The session's history, oldest first: the shared history it started
     /// with, then its own lines (see [`State::history_count`]).
     pub fn history(&self) -> &[String] {

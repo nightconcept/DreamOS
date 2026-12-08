@@ -63,7 +63,12 @@ use crate::path::{self, parts};
 pub use crate::path::{MAX_DEPTH, MAX_NAME, MAX_PATH};
 
 /// The largest file, in bytes.
+#[cfg(not(feature = "fixture-small-files"))]
 pub const MAX_FILE: u64 = 1024 * 1024;
+/// The largest file of the test fixture `fixture-small-files`, a kernel
+/// with a changed rule: 1 KiB.
+#[cfg(feature = "fixture-small-files")]
+pub const MAX_FILE: u64 = 1024;
 /// The most bytes of file text and names in the whole filesystem.
 pub const MAX_TOTAL: u64 = 16 * 1024 * 1024;
 /// The most files and folders.
@@ -566,6 +571,14 @@ impl Fs {
     pub fn peek_is_file(&self, path: &str) -> bool {
         stored(path)
             .and_then(|parts| self.get(&parts).map(|n| matches!(n, Node::File { .. })))
+            .unwrap_or(false)
+    }
+
+    /// Is there a folder at `path`? Outside any line, like
+    /// [`Fs::peek_dirs`].
+    pub fn peek_is_dir(&self, path: &str) -> bool {
+        stored(path)
+            .and_then(|parts| self.get(&parts).map(|n| matches!(n, Node::Dir { .. })))
             .unwrap_or(false)
     }
 

@@ -51,6 +51,23 @@ impl Editor {
         self.buf.iter().collect()
     }
 
+    /// The cursor, in characters from the start of the line.
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    /// A line typed in another build of the shell, with its cursor, to
+    /// draw again in full.
+    pub fn resumed(text: &str, cursor: usize) -> Editor {
+        let buf: Vec<char> = text.chars().collect();
+        Editor {
+            cursor: cursor.min(buf.len()),
+            buf,
+            row: 0,
+            dirty: Dirty::Full,
+        }
+    }
+
     /// Replace the line, with the cursor at the end (history recall).
     pub fn set(&mut self, text: &str) {
         self.buf = text.chars().collect();
@@ -223,6 +240,14 @@ pub struct History {
 
 impl History {
     /// A history that holds `lines`, oldest first (the shared history).
+    /// The history another build of the shell had: its lines, and how
+    /// many lines it ever had.
+    pub fn resumed(lines: Vec<String>, count: u64) -> History {
+        let mut history = History::from_lines(lines);
+        history.count = history.count.max(count);
+        history
+    }
+
     pub fn from_lines(lines: Vec<String>) -> History {
         let mut history = History {
             bytes: lines.iter().map(String::len).sum(),

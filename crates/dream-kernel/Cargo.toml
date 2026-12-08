@@ -8,6 +8,12 @@ license.workspace = true
 [features]
 # Build the exports and imports of kernel.wasm (with --target wasm32-unknown-unknown).
 module = []
+# Test fixtures (F9-04): kernels that differ from this one in one way, for
+# the e2e tests of kernel swaps. No product build enables them.
+fixture-small-files = ["module"]
+fixture-old-abi = ["module"]
+fixture-diverge = ["module"]
+fixture-unhealthy = ["module"]
 
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }

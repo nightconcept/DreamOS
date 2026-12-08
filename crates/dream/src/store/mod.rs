@@ -37,3 +37,28 @@ pub fn open(dir: &Path) -> Result<Box<dyn Store>, String> {
         )),
     }
 }
+
+/// The supervisor's own reads and writes of a computer's journal, on a
+/// connection of its own, outside the kernel's transitions: what a kernel
+/// swap checks and audits (F9-04).
+pub trait Journal: Send {
+    /// The committed computer, as a restart would load it, with no change
+    /// to the journal.
+    fn snapshot(&mut self) -> Result<Saved, StoreError>;
+    /// The newest `max` lines of the shared history, oldest first, each
+    /// with the key of the session that ran it.
+    fn recent_lines(&mut self, max: usize) -> Result<Vec<(String, String)>, StoreError>;
+    /// Append one audit record of a kernel or shell swap (kind `kernel`).
+    fn audit(&mut self, data: &str, at_ms: i64) -> Result<(), StoreError>;
+    /// The newest `max` audit records of swaps, oldest first.
+    fn audits(&mut self, max: usize) -> Result<Vec<String>, StoreError>;
+}
+
+/// Open the journal of the computer in `dir` for the supervisor, on the
+/// backend [`open`] picks.
+pub fn journal(dir: &Path) -> Result<Box<dyn Journal>, String> {
+    let path = dir.join("dream.db");
+    sqlite::Sqlite::open(&path)
+        .map(|s| Box::new(s) as Box<dyn Journal>)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))
+}

@@ -10,6 +10,8 @@ use drsh::Request;
 use serde_json::{Map, Value as Json, json};
 
 use crate::session::{self, AgentError, AgentSlot, Computer};
+use crate::swap::{Refused, Staged};
+use dream_kernel::swap::Part;
 
 /// The largest request body: a file at the filesystem's limit, with every
 /// byte escaped in JSON (`\u0000` is 6 bytes), and room for the rest.
@@ -27,6 +29,22 @@ pub(crate) const SHELL_ERROR: i64 = -32000;
 const UNAUTHORIZED: i64 = -32001;
 const FORBIDDEN: i64 = -32002;
 const FULL: i64 = -32003;
+const NOT_ADMIN: i64 = -32004;
+const REFUSED: i64 = -32005;
+
+/// The header that holds the administrator key (PRD S-05).
+pub const ADMIN_HEADER: &str = "dream-admin";
+
+/// The port's kernel and shell operations (F9-04): not shell lines, but
+/// calls to the supervisor, each with its params.
+pub const KERNEL_METHODS: [(&str, &[&str]); 3] = [
+    (
+        "kernel.stage",
+        &["wasm", "receipt", "module", "signature", "override"],
+    ),
+    ("kernel.status", &[]),
+    ("kernel.rollback", &["module"]),
+];
 
 const METHODS: [(&str, &[&str]); 6] = [
     ("shell.run", &["line"]),
@@ -67,7 +85,7 @@ pub fn router(computer: Arc<Computer>, token: String) -> Router {
 
 async fn handle(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> Response {
     match rpc.admit(request).await {
-        Ok(bytes) => rpc.body(&bytes).await,
+        Ok((bytes, admin)) => rpc.body(&bytes, admin).await,
         Err(refused) => refused,
     }
 }
@@ -110,8 +128,9 @@ async fn hello(State(rpc): State<Arc<Rpc>>, request: axum::extract::Request) -> 
 impl Rpc {
     /// The guards of the agent port, in order: no web page and a local
     /// `Host` (403), the token (401), JSON (415), the size limit (413).
-    /// The body, or the response that refuses the request.
-    pub async fn admit(&self, request: axum::extract::Request) -> Result<Bytes, Response> {
+    /// The body, and whether the request shows the administrator key; or
+    /// the response that refuses the request.
+    pub async fn admit(&self, request: axum::extract::Request) -> Result<(Bytes, bool), Response> {
         let (parts, body) = request.into_parts();
         if let Err(why) = crate::guard::agent(&parts.headers) {
             return Err(refuse(StatusCode::FORBIDDEN, FORBIDDEN, why));
@@ -141,8 +160,16 @@ impl Rpc {
         if declared.is_some_and(|n| n > MAX_BODY as u64) {
             return Err(too_big());
         }
+        let admin = self.computer.swaps().is_admin(
+            parts
+                .headers
+                .get(ADMIN_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim),
+        );
         axum::body::to_bytes(body, MAX_BODY)
             .await
+            .map(|bytes| (bytes, admin))
             .map_err(|_| too_big())
     }
 }
@@ -161,7 +188,7 @@ fn unauthorized() -> Response {
 }
 
 impl Rpc {
-    async fn body(&self, bytes: &Bytes) -> Response {
+    async fn body(&self, bytes: &Bytes, admin: bool) -> Response {
         let json: Json = match serde_json::from_slice(bytes) {
             Ok(json) => json,
             Err(e) => {
@@ -180,7 +207,7 @@ impl Rpc {
             Json::Array(calls) => {
                 let mut replies = Vec::new();
                 for call in calls {
-                    replies.extend(self.one(call).await);
+                    replies.extend(self.one(call, admin).await);
                 }
                 if replies.is_empty() {
                     StatusCode::NO_CONTENT.into_response()
@@ -188,14 +215,14 @@ impl Rpc {
                     reply(&Json::Array(replies))
                 }
             }
-            call => match self.one(call).await {
+            call => match self.one(call, admin).await {
                 Some(answer) => reply(&answer),
                 None => StatusCode::NO_CONTENT.into_response(),
             },
         }
     }
 
-    async fn one(&self, call: Json) -> Option<Json> {
+    async fn one(&self, call: Json, admin: bool) -> Option<Json> {
         let Json::Object(call) = call else {
             return Some(error(
                 &Json::Null,
@@ -229,8 +256,12 @@ impl Rpc {
                 "`method` must be a string",
             ));
         };
-        let answer = match request(method, method, call.get("params")) {
-            Ok(request) => self.run(request).await,
+        let answer = match kernel_op(method, method, call.get("params")) {
+            Ok(Some(op)) => self.kernel(op, admin).await,
+            Ok(None) => match request(method, method, call.get("params")) {
+                Ok(request) => self.run(request).await,
+                Err((code, message)) => Err(error(&shown_id, code, &message)),
+            },
             Err((code, message)) => Err(error(&shown_id, code, &message)),
         };
         id.map(|id| match answer {
@@ -265,6 +296,175 @@ impl Rpc {
     }
 }
 
+/// A kernel or shell operation of the port.
+pub enum KernelOp {
+    Stage(Staged),
+    Status,
+    Rollback(Part),
+}
+
+fn part_of(called: &str, value: Option<&Json>) -> Result<Part, (i64, String)> {
+    match value {
+        None | Some(Json::Null) => Ok(Part::Kernel),
+        Some(Json::String(s)) if s == "kernel" => Ok(Part::Kernel),
+        Some(Json::String(s)) if s == "shell" => Ok(Part::Shell),
+        Some(_) => Err((
+            INVALID_PARAMS,
+            format!("`module` of `{called}` must be \"kernel\" or \"shell\""),
+        )),
+    }
+}
+
+fn base64_of(
+    called: &str,
+    name: &str,
+    value: Option<&Json>,
+) -> Result<Option<Vec<u8>>, (i64, String)> {
+    use base64::Engine as _;
+    match value {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::String(text)) => base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .map(Some)
+            .map_err(|e| {
+                (
+                    INVALID_PARAMS,
+                    format!("`{name}` of `{called}` must be base64: {e}"),
+                )
+            }),
+        Some(_) => Err((
+            INVALID_PARAMS,
+            format!("`{name}` of `{called}` must be a base64 string"),
+        )),
+    }
+}
+
+/// The kernel operation of the RPC `method` with `params`; `None` if the
+/// method is not one of [`KERNEL_METHODS`].
+pub fn kernel_op(
+    method: &str,
+    called: &str,
+    params: Option<&Json>,
+) -> Result<Option<KernelOp>, (i64, String)> {
+    let Some((_, names)) = KERNEL_METHODS.iter().find(|(name, _)| *name == method) else {
+        return Ok(None);
+    };
+    let params = by_name(called, names, params)?;
+    Ok(Some(match method {
+        "kernel.stage" => {
+            let wasm = base64_of(called, "wasm", params.get("wasm"))?.ok_or_else(|| {
+                (
+                    INVALID_PARAMS,
+                    format!("`{called}` needs the param `wasm`, the module's bytes in base64"),
+                )
+            })?;
+            let receipt = match params.get("receipt") {
+                None | Some(Json::Null) => None,
+                Some(Json::String(text)) => Some(serde_json::from_str(text).map_err(|e| {
+                    (
+                        INVALID_PARAMS,
+                        format!("`receipt` of `{called}` is not JSON: {e}"),
+                    )
+                })?),
+                Some(receipt) => Some(receipt.clone()),
+            };
+            let override_apps = match params.get("override") {
+                None | Some(Json::Null) => None,
+                Some(Json::String(text)) => Some(
+                    text.split(',')
+                        .map(str::trim)
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                ),
+                Some(Json::Array(items)) => Some(
+                    items
+                        .iter()
+                        .map(|item| {
+                            item.as_str().map(str::to_owned).ok_or_else(|| {
+                                (
+                                    INVALID_PARAMS,
+                                    format!("`override` of `{called}` must list app names"),
+                                )
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?,
+                ),
+                Some(_) => {
+                    return Err((
+                        INVALID_PARAMS,
+                        format!("`override` of `{called}` must list app names"),
+                    ));
+                }
+            };
+            KernelOp::Stage(Staged {
+                part: part_of(called, params.get("module"))?,
+                wasm,
+                receipt,
+                signature: base64_of(called, "signature", params.get("signature"))?,
+                override_apps,
+            })
+        }
+        "kernel.rollback" => KernelOp::Rollback(part_of(called, params.get("module"))?),
+        _ => KernelOp::Status,
+    }))
+}
+
+fn status_text(status: &dream_kernel::swap::Status) -> String {
+    let line = |name: &str, m: &dream_kernel::swap::Module| {
+        let watched = if m.watched_until.is_some() {
+            ", in its watch window"
+        } else {
+            ""
+        };
+        format!(
+            "{name}: {} ({}{watched}), known good: {}",
+            m.sha256.get(..12).unwrap_or(&m.sha256),
+            m.source,
+            m.known_good
+                .as_deref()
+                .map_or("none", |g| g.get(..12).unwrap_or(g))
+        )
+    };
+    format!(
+        "{}\n{}",
+        line("kernel", &status.kernel),
+        line("shell", &status.shell)
+    )
+}
+
+impl Rpc {
+    /// Run a kernel operation of the port, for a caller who showed the
+    /// administrator key (`admin`) or not: `{value, text}`, or a JSON-RPC
+    /// error object.
+    pub async fn kernel(&self, op: KernelOp, admin: bool) -> Result<Json, Json> {
+        let swaps = self.computer.swaps().clone();
+        let done = session::supervise(move || match op {
+            KernelOp::Stage(staged) => swaps
+                .stage(admin, staged)
+                .map(|text| (text, swaps.status())),
+            KernelOp::Rollback(part) => swaps
+                .rollback(admin, part)
+                .map(|text| (text, swaps.status())),
+            KernelOp::Status => {
+                let status = swaps.status();
+                Ok((status_text(&status), status))
+            }
+        })
+        .await;
+        match done {
+            Some(Ok((text, status))) => Ok(json!({ "value": status, "text": text })),
+            Some(Err(Refused::NotAdmin(why))) => Err(error(&Json::Null, NOT_ADMIN, &why)),
+            Some(Err(Refused::Checks(why))) => Err(error(&Json::Null, REFUSED, &why)),
+            None => Err(error(
+                &Json::Null,
+                INTERNAL_ERROR,
+                "the supervisor stopped in the middle of the call",
+            )),
+        }
+    }
+}
+
 /// The shell request of the RPC `method` with `params`. Error messages
 /// name the call as `called` (the method, or the MCP tool that maps to it).
 pub fn request(
@@ -273,7 +473,11 @@ pub fn request(
     params: Option<&Json>,
 ) -> Result<Request, (i64, String)> {
     let Some((_, names)) = METHODS.iter().find(|(name, _)| *name == method) else {
-        let known: Vec<&str> = METHODS.iter().map(|(name, _)| *name).collect();
+        let known: Vec<&str> = METHODS
+            .iter()
+            .chain(KERNEL_METHODS.iter())
+            .map(|(name, _)| *name)
+            .collect();
         return Err((
             METHOD_NOT_FOUND,
             format!(
@@ -426,6 +630,10 @@ pub(crate) fn authorized(headers: &HeaderMap, token: &str) -> bool {
         return false;
     };
     same_bytes(given.as_bytes(), token.as_bytes())
+}
+
+pub(crate) fn same_text(given: &str, text: &str) -> bool {
+    same_bytes(given.as_bytes(), text.as_bytes())
 }
 
 fn same_bytes(given: &[u8], token: &[u8]) -> bool {

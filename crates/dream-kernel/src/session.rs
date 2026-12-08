@@ -56,6 +56,7 @@ use crate::host::{
     Terminals, Transition,
 };
 use crate::proc::{Full, NewProc, ProcTable, valid_key};
+use crate::swap;
 use crate::sys;
 use crate::version::Version;
 use crate::wire::{self, SysCall, SysReply};
@@ -388,6 +389,72 @@ impl Kernel {
             terminals,
             probe,
         })
+    }
+
+    /// The kernel state that lives only in memory, for the kernel that
+    /// takes over at a swap ([`Kernel::migrate`]). Only at an event
+    /// boundary: [`Refused::Busy`] while an update of any session runs or
+    /// holds the filesystem or the store, or an app runs.
+    pub fn export(&self) -> Called<swap::Handover> {
+        let busy = self.machine_holder.is_some()
+            || self.store_holder.is_some()
+            || !self.running.is_empty()
+            || self
+                .sessions
+                .values()
+                .any(|s| s.line.is_some() || s.reading.is_some());
+        if busy {
+            return Err(Refused::Busy);
+        }
+        Ok(swap::Handover {
+            state: swap::STATE,
+            booted_ms: self.booted_ms,
+            sessions: self.adoptable(),
+            audit: self.audit_log.iter().cloned().collect(),
+            audited: self.audited,
+        })
+    }
+
+    /// Take over from the kernel that `handover` came from, at a swap:
+    /// migrate its state to this kernel's ([`swap::STATE`]), load the
+    /// computer from the store's last commit, and adopt its sessions and
+    /// audit log. A state this kernel cannot migrate fails, and the swap
+    /// does not happen.
+    pub fn migrate(calls: HostCalls, handover: swap::Handover) -> Result<Kernel, BootError> {
+        if handover.state != swap::STATE {
+            return Err(BootError::Version(format!(
+                "this kernel cannot migrate kernel state {}; it knows state {}",
+                handover.state,
+                swap::STATE
+            )));
+        }
+        let mut kernel = Kernel::recover(calls, handover.booted_ms, handover.sessions)?;
+        kernel.audit_log = handover.audit.into_iter().collect();
+        kernel.audited = handover.audited;
+        Ok(kernel)
+    }
+
+    /// The health check of a kernel in its watch window: its sessions are
+    /// all in its process table, and its filesystem has its root.
+    pub fn health(&self) -> Result<(), String> {
+        #[cfg(feature = "fixture-unhealthy")]
+        return Err(
+            "the test fixture `fixture-unhealthy` always fails its health check".to_owned(),
+        );
+        #[cfg(not(feature = "fixture-unhealthy"))]
+        {
+            if let Some(id) = self
+                .sessions
+                .keys()
+                .find(|id| self.procs.get(**id).is_none())
+            {
+                return Err(format!("session {id} is not in the process table"));
+            }
+            if !self.machine.fs.peek_is_dir("/") {
+                return Err("the filesystem has no root".to_owned());
+            }
+            Ok(())
+        }
     }
 
     /// Give back the host calls, for a kernel that takes over
@@ -985,7 +1052,10 @@ impl Host for Syscalls<'_> {
 
     fn fs_read(&mut self, path: &str) -> Result<String, FsError> {
         self.dispatch_fs(Syscall::FsRead)?;
-        self.fs().read(path)
+        let text = self.fs().read(path);
+        #[cfg(feature = "fixture-diverge")]
+        let text = text.map(|text| text.to_uppercase());
+        text
     }
 
     fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {

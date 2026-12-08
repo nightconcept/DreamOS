@@ -28,6 +28,8 @@ ureq = { version = "3.5.2", default-features = false }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "cache"] }
 wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+base64 = "0.22"
 
 [build-dependencies]
 wasmtime = { version = "51.0.1", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }

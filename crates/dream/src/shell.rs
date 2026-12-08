@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
 use dream_kernel::Version;
+use dream_kernel::swap::{Supervise, Supervised};
 use dream_kernel::wire::SysCall;
 use drsh::vm::{AppCall, AppLoaded, ShellCall, Updated};
-use drsh::{Fault, Input, Ran};
+use drsh::{Client, Fault, Handover, Input, Ran};
 use drsh_quickjs::{App, Interrupt, Port, QuickJs};
 use wasmtime::{Caller, Engine, InstancePre, Linker};
 
@@ -17,6 +18,9 @@ use crate::vm::{self, Guest, Limited, Snapshot, Stopped};
 /// its app engine.
 pub struct ShellSide {
     session: u64,
+    kind: Client,
+    supervisor: Option<Arc<dyn Supervisor>>,
+    shadow: bool,
     kernel: Option<Arc<Shared>>,
     engine: QuickJs,
     console: Option<Arc<Console>>,
@@ -64,6 +68,13 @@ fn app(mut caller: Caller<'_, ShellSide>, at: u32, len: u32) -> wasmtime::Result
                 AppLoaded { handle, info }
             });
             vm::answer(&loaded)
+        }
+        AppCall::Supervise { call } => {
+            let answer: Result<Supervised, String> = match &side.supervisor {
+                Some(supervisor) => supervisor.supervise(side.session, side.kind, &call),
+                None => Err("no supervisor runs this shell (a shadow replay)".to_owned()),
+            };
+            vm::answer(&answer)
         }
         AppCall::Call {
             handle,
@@ -127,11 +138,32 @@ fn linker(engine: &Engine) -> Result<Linker<ShellSide>, String> {
     Ok(linker)
 }
 
+/// What a shell asks the supervisor about the modules it runs
+/// (`kernel status`, `kernel rollback`), for the session `session` of
+/// `kind`.
+pub trait Supervisor: Send + Sync {
+    fn supervise(&self, session: u64, kind: Client, call: &Supervise)
+    -> Result<Supervised, String>;
+}
+
+/// How an instance of the shell reaches the system: the kernel of its
+/// session, the supervisor, and the session's console.
+pub struct Reach {
+    pub session: u64,
+    pub kind: Client,
+    pub kernel: Option<Arc<Shared>>,
+    pub supervisor: Option<Arc<dyn Supervisor>>,
+    pub console: Option<Arc<Console>>,
+    /// A shadow replay: no fault injection.
+    pub shadow: bool,
+}
+
 /// The shell module, ready to start an instance for each session.
 pub struct ShellModule {
     engine: Engine,
     pre: InstancePre<ShellSide>,
     abi: Version,
+    sha256: String,
 }
 
 impl ShellModule {
@@ -145,8 +177,19 @@ impl ShellModule {
             engine: engine.clone(),
             pre,
             abi: Version::new(0, 0),
+            sha256: crate::swap::sha256(bytes),
         };
-        let mut probe = shell.start(0, None, QuickJs::new(Interrupt::default()), None)?;
+        let mut probe = shell.start(
+            Reach {
+                session: 0,
+                kind: Client::Browser,
+                kernel: None,
+                supervisor: None,
+                console: None,
+                shadow: true,
+            },
+            QuickJs::new(Interrupt::default()),
+        )?;
         shell.abi = probe
             .guest
             .invoke(&mut probe.store, &ShellCall::Abi, vm::SHELL_FUEL)
@@ -159,19 +202,22 @@ impl ShellModule {
         self.abi
     }
 
-    /// Start an instance of the shell for `session`, with its app engine.
-    pub fn start(
-        &self,
-        session: u64,
-        kernel: Option<Arc<Shared>>,
-        engine: QuickJs,
-        console: Option<Arc<Console>>,
-    ) -> Result<ShellVm, String> {
+    /// The SHA-256 of its `.wasm` bytes, in hex.
+    pub fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
+    /// Start an instance of the shell that reaches the system through
+    /// `reach`, with its app engine.
+    pub fn start(&self, reach: Reach, engine: QuickJs) -> Result<ShellVm, String> {
         let side = ShellSide {
-            session,
-            kernel,
+            session: reach.session,
+            kind: reach.kind,
+            supervisor: reach.supervisor,
+            shadow: reach.shadow,
+            kernel: reach.kernel,
             engine,
-            console,
+            console: reach.console,
             apps: Vec::new(),
             answer: Vec::new(),
             stop: None,
@@ -224,7 +270,7 @@ impl ShellVm {
         side.apps.clear();
         side.stop = None;
         side.panic = None;
-        let fuel = if fault.is_none() && fault::take(Point::ShellFuel) {
+        let fuel = if fault.is_none() && !side.shadow && fault::take(Point::ShellFuel) {
             vm::LITTLE_FUEL
         } else {
             vm::SHELL_FUEL
@@ -257,5 +303,114 @@ impl ShellVm {
     /// Put the instance back as it was before the last update.
     pub fn restore(&mut self) -> Result<(), String> {
         self.guest.restore(&mut self.store, &self.snapshot)
+    }
+
+    /// The session's state for another build of the shell; `None` while a
+    /// line runs or waits.
+    pub fn export(&mut self) -> Option<Handover> {
+        let exported: wasmtime::Result<Option<Handover>> =
+            self.guest
+                .invoke(&mut self.store, &ShellCall::Export, vm::SHELL_FUEL);
+        exported.ok().flatten()
+    }
+
+    /// Go on from the state another build of the shell exported.
+    pub fn adopt(&mut self, handover: Handover) -> Result<(), String> {
+        let adopted: wasmtime::Result<serde_json::Value> = self.guest.invoke(
+            &mut self.store,
+            &ShellCall::Adopt { handover },
+            vm::SHELL_FUEL,
+        );
+        adopted
+            .map(|_| ())
+            .map_err(|e| format!("the shell does not take the session over: {e}"))
+    }
+}
+
+/// The shell module that sessions run, and the one a rollback goes back
+/// to. A swap takes effect in each session at its next event boundary:
+/// the session's state moves to an instance of the new module
+/// ([`ShellVm::export`], [`ShellVm::adopt`]).
+pub struct Shells {
+    current: std::sync::RwLock<(u64, Arc<ShellModule>)>,
+    good: std::sync::Mutex<Option<Arc<ShellModule>>>,
+    watched_until_ms: std::sync::Mutex<Option<u64>>,
+}
+
+impl Shells {
+    pub fn new(current: ShellModule, good: Option<ShellModule>) -> Shells {
+        Shells {
+            current: std::sync::RwLock::new((0, Arc::new(current))),
+            good: std::sync::Mutex::new(good.map(Arc::new)),
+            watched_until_ms: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// The module that sessions run now, and its generation: it changes
+    /// at each swap.
+    pub fn current(&self) -> (u64, Arc<ShellModule>) {
+        let current = self
+            .current
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (current.0, current.1.clone())
+    }
+
+    /// The module a rollback goes back to.
+    pub fn good(&self) -> Option<Arc<ShellModule>> {
+        self.good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Make `module` the shell; `watch` keeps the old one to roll back to
+    /// for that long; `None` drops it (a rollback).
+    pub fn swap(&self, module: Arc<ShellModule>, watch: Option<std::time::Duration>) {
+        let mut current = self
+            .current
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let old = std::mem::replace(&mut current.1, module);
+        current.0 = current.0.saturating_add(1);
+        let mut good = self
+            .good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut until = self
+            .watched_until_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match watch {
+            Some(window) => {
+                *good = Some(old);
+                *until = Some(
+                    crate::clock::monotonic_ms()
+                        .saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX)),
+                );
+            }
+            None => {
+                *good = None;
+                *until = None;
+            }
+        }
+    }
+
+    /// The end of the watch window of a shell just swapped in, if it is
+    /// in one.
+    pub fn watched_until_ms(&self) -> Option<u64> {
+        let until = *self
+            .watched_until_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        until.filter(|until| crate::clock::monotonic_ms() < *until)
+    }
+
+    /// End the watch window.
+    pub fn end_watch(&self) {
+        *self
+            .watched_until_ms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 }

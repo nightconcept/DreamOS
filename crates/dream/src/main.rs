@@ -28,6 +28,7 @@ mod rpc;
 mod session;
 mod shell;
 mod store;
+mod swap;
 mod vm;
 mod wasm_config;
 mod web;
@@ -178,7 +179,8 @@ async fn serve(
     // The computer boots before dream listens, so a second dream on the
     // same DREAM_HOME stops before it takes a port. It boots before dream
     // says it is ready.
-    let booted = session::Computer::boot(home.join("computers").join("default"), boot)?;
+    let admin = home::admin_key(home)?;
+    let booted = session::Computer::boot(home.join("computers").join("default"), boot, admin)?;
     let computer = booted.computer;
     let apps_lines = booted.apps.map(|m| m.lines()).unwrap_or_default();
     let token = home::token(home)?;

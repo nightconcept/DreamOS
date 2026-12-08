@@ -31,6 +31,13 @@ pub enum ShellCall {
         since: u64,
         fault: Option<Fault>,
     },
+    /// The session's state for another build of the shell, at a shell
+    /// swap: answers `Option<`[`crate::Handover`]`>`, `None` while a line
+    /// runs or waits.
+    Export,
+    /// Go on from the state another build of the shell exported
+    /// ([`crate::Drsh::adopt`]); answers `null`.
+    Adopt { handover: crate::Handover },
 }
 
 /// What an update gives: its effects, and what the kernel commits.
@@ -56,6 +63,8 @@ pub enum AppCall {
         env: Env,
         process: Option<u64>,
     },
+    /// [`crate::Engine::supervise`]; answers `Result<Supervised, String>`.
+    Supervise { call: dream_kernel::swap::Supervise },
 }
 
 /// A loaded app: its handle for [`AppCall::Call`], and its definition.

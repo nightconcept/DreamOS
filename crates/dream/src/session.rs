@@ -30,8 +30,9 @@ use crate::clock;
 use crate::console::Console;
 use crate::home;
 use crate::kernel::{BootFailure, HostSide, Shared, Stop};
-use crate::shell::{ShellModule, ShellVm};
+use crate::shell::{Reach, ShellModule, ShellVm, Shells, Supervisor};
 use crate::store::{self, StoreError};
+use crate::swap::Manager;
 use crate::vm;
 
 pub use dream_kernel::proc::{Full, MAX_SESSIONS};
@@ -92,7 +93,8 @@ impl AppsMove {
 /// runs it (one writer).
 pub struct Computer {
     kernel: Arc<Shared>,
-    shell: ShellModule,
+    shells: Arc<Shells>,
+    swaps: Arc<Manager>,
     terminals: Arc<PageTerminals>,
     _lock: home::Lock,
 }
@@ -122,17 +124,33 @@ impl Computer {
     /// module on Wasmtime, and boot it with the supervisor's host calls.
     /// If the old host folder of apps is there, the kernel moves its apps
     /// into `/apps`, and then the folder is renamed (see [`AppsMove`]).
-    pub fn boot(dir: PathBuf, boot: Boot) -> Result<Booted, String> {
+    pub fn boot(dir: PathBuf, boot: Boot, admin: String) -> Result<Booted, String> {
         let lock = home::lock_computer(&dir)?;
         let engine = vm::engine()?;
-        let shell = ShellModule::new(&engine, vm::SHELL)
-            .map_err(|e| format!("cannot start the built-in shell: {e}"))?;
-        if let Some(path) = home::stored_shell(&dir) {
-            eprintln!(
-                "dream: the shell is sealed: {} is not a shell signed for a Dream release, so the built-in shell runs",
-                path.display()
-            );
-        }
+        let built_in_shell = || {
+            ShellModule::new(&engine, vm::SHELL)
+                .map_err(|e| format!("cannot start the built-in shell: {e}"))
+        };
+        let (shell, shell_good, shell_stored) = match boot {
+            Boot::Rescue => (built_in_shell()?, None, false),
+            Boot::Active => match stored_shell(&engine, &dir, "") {
+                Some(Ok(shell)) => {
+                    let good = match stored_shell(&engine, &dir, "good/") {
+                        Some(Ok(good)) => (good, true),
+                        _ => (built_in_shell()?, false),
+                    };
+                    (shell, Some(good), true)
+                }
+                Some(Err(path)) => {
+                    eprintln!(
+                        "dream: the shell is sealed: {} is not a shell signed for a Dream release, so the built-in shell runs",
+                        path.display()
+                    );
+                    (built_in_shell()?, None, false)
+                }
+                None => (built_in_shell()?, None, false),
+            },
+        };
         let stored = match boot {
             Boot::Active => home::active_kernel(&dir),
             Boot::Rescue => None,
@@ -142,26 +160,56 @@ impl Computer {
                 let bytes = home::read_kernel(&path).map_err(|why| cannot_start(&path, &why))?;
                 (bytes, Some(path))
             }
-            None => (vm::KERNEL.to_vec(), None),
+            None => (vm::built_in_kernel(), None),
         };
         let fail = |why: String| match &active {
             Some(path) => cannot_start(path, &why),
             None => format!("cannot start the built-in kernel: {why}"),
         };
         let module = vm::compile(&engine, &bytes).map_err(fail)?;
+        let kernel_good = match &active {
+            None => None,
+            Some(_) => {
+                let good = home::read_module(&dir, "good/kernel.wasm")
+                    .and_then(Result::ok)
+                    .and_then(|bytes| {
+                        vm::compile(&engine, &bytes)
+                            .ok()
+                            .map(|m| (m, crate::swap::sha256(&bytes), true))
+                    });
+                Some(
+                    good.map_or_else(
+                        || {
+                            let bytes = vm::built_in_kernel();
+                            vm::compile(&engine, &bytes)
+                                .map(|m| (m, crate::swap::sha256(&bytes), false))
+                        },
+                        Ok,
+                    )
+                    .map_err(|e| format!("cannot start the built-in kernel: {e}"))?,
+                )
+            }
+        };
         let store = store::open(&dir)?;
         let old = dir.join("apps");
         let old_apps = home::old_apps(&old, dream_kernel::fs::MAX_FILE);
         let terminals = Arc::new(PageTerminals::default());
         let side = HostSide::new(store, terminals.clone());
-        let (kernel, moved) =
-            Shared::boot(&engine, module, side, shell.abi(), old_apps).map_err(|e| match e {
-                BootFailure::Kernel(why) => fail(why),
-                BootFailure::Store(why) => {
-                    format!("cannot boot the computer in {}: {why}", dir.display())
-                }
-                BootFailure::Layout(why) => why,
-            })?;
+        let (kernel, moved) = Shared::boot(
+            &engine,
+            module,
+            kernel_good.as_ref().map(|(m, ..)| m.clone()),
+            side,
+            shell.abi(),
+            old_apps,
+        )
+        .map_err(|e| match e {
+            BootFailure::Kernel(why) => fail(why),
+            BootFailure::Store(why) => {
+                format!("cannot boot the computer in {}: {why}", dir.display())
+            }
+            BootFailure::Layout(why) => why,
+        })?;
         let apps = moved.map(|moved| AppsMove {
             renamed: home::retire_old_apps(&old),
             old,
@@ -178,10 +226,30 @@ impl Computer {
             (Boot::Active, Some(path)) => Some(format!("active, {}", crate::banner::tilde(path))),
             (Boot::Active, None) => None,
         };
+        let kernel = Arc::new(kernel);
+        let shell_good_info = shell_good
+            .as_ref()
+            .map(|(good, stored)| (good.sha256().to_owned(), *stored));
+        let shells = Arc::new(Shells::new(shell, shell_good.map(|(good, _)| good)));
+        let swaps = Manager::new(
+            dir.clone(),
+            admin,
+            engine,
+            kernel.clone(),
+            shells.clone(),
+            crate::swap::Boot {
+                kernel_sha256: crate::swap::sha256(&bytes),
+                kernel_stored: active.is_some(),
+                kernel_good: kernel_good.map(|(_, sha, stored)| (sha, stored)),
+                shell_stored,
+                shell_good: shell_good_info,
+            },
+        )?;
         Ok(Booted {
             computer: Arc::new(Computer {
-                kernel: Arc::new(kernel),
-                shell,
+                kernel,
+                shells,
+                swaps,
                 terminals,
                 _lock: lock,
             }),
@@ -189,6 +257,28 @@ impl Computer {
             kernel: kernel_line,
         })
     }
+
+    /// The supervisor's kernel and shell swaps of this computer.
+    pub fn swaps(&self) -> &Arc<Manager> {
+        &self.swaps
+    }
+}
+
+fn stored_shell(
+    engine: &wasmtime::Engine,
+    dir: &std::path::Path,
+    at: &str,
+) -> Option<Result<ShellModule, PathBuf>> {
+    let path = home::module_file(dir, &format!("{at}shell.wasm"));
+    let bytes = home::read_module(dir, &format!("{at}shell.wasm"))?;
+    let signature = home::read_module(dir, &format!("{at}shell.wasm.sig"));
+    let shell = bytes.ok().and_then(|bytes| {
+        let signature = signature?.ok()?;
+        crate::swap::signed_for_a_release(&bytes, &signature)
+            .then(|| ShellModule::new(engine, &bytes).ok())
+            .flatten()
+    });
+    Some(shell.ok_or(path))
 }
 
 fn cannot_start(path: &std::path::Path, why: &str) -> String {
@@ -282,7 +372,9 @@ pub struct DreamHost {
     computer: Arc<Computer>,
     id: u64,
     key: String,
+    kind: Client,
     shell: ShellVm,
+    shell_generation: u64,
     term: Arc<PageTerminal>,
     /// Ctrl-C for this session's app calls.
     interrupt: Interrupt,
@@ -332,13 +424,18 @@ impl DreamHost {
             Err(_) => return Err(Refusal::Failed(BUG.to_owned())),
         };
         let interrupt = Interrupt::default();
-        let started = computer
-            .shell
+        let (shell_generation, module) = computer.shells.current();
+        let started = module
             .start(
-                opened.id,
-                Some(computer.kernel.clone()),
+                Reach {
+                    session: opened.id,
+                    kind,
+                    kernel: Some(computer.kernel.clone()),
+                    supervisor: Some(computer.swaps.clone() as Arc<dyn Supervisor>),
+                    console,
+                    shadow: false,
+                },
                 QuickJs::new(interrupt.clone()),
-                console,
             )
             .and_then(|mut shell| {
                 shell.start(opened.history, opened.cwd)?;
@@ -355,14 +452,54 @@ impl DreamHost {
         Ok(DreamHost {
             id: opened.id,
             key: opened.key,
+            kind,
             shell,
+            shell_generation,
             computer,
             term,
             interrupt,
         })
     }
 
+    fn take_the_new_shell(&mut self) {
+        let (generation, module) = self.computer.shells.current();
+        if generation == self.shell_generation {
+            return;
+        }
+        let Some(handover) = self.shell.export() else {
+            return;
+        };
+        let console = (self.kind == Client::Browser).then(|| self.term.console.clone());
+        let started = module
+            .start(
+                Reach {
+                    session: self.id,
+                    kind: self.kind,
+                    kernel: Some(self.computer.kernel.clone()),
+                    supervisor: Some(self.computer.swaps.clone() as Arc<dyn Supervisor>),
+                    console,
+                    shadow: false,
+                },
+                QuickJs::new(self.interrupt.clone()),
+            )
+            .and_then(|mut shell| {
+                shell.adopt(handover)?;
+                Ok(shell)
+            });
+        match started {
+            Ok(shell) => {
+                self.shell = shell;
+                self.shell_generation = generation;
+            }
+            Err(why) => eprintln!(
+                "dream: session {} keeps its shell, as the new one does not take it over: {why}",
+                self.id
+            ),
+        }
+    }
+
     fn update(&mut self, input: Input) -> Result<Vec<Effect>, Ended> {
+        self.take_the_new_shell();
         let (mut effects, mut more_lines) = self.update_one_line(input)?;
         while more_lines {
             let next;
@@ -392,6 +529,11 @@ impl DreamHost {
         };
         if self.shell.restore().is_err() {
             return Err(Ended::Lost);
+        }
+        if fault == Fault::Shell {
+            self.computer
+                .swaps
+                .shell_trapped(self.shell_generation, self.id);
         }
         self.fail(input, fault, Some(since))
     }
@@ -518,7 +660,7 @@ pub async fn refuse_failed(mut socket: WebSocket, why: String) {
     let _ = socket.send(Message::Close(None)).await;
 }
 
-fn start_input(client: Client) -> Input {
+pub(crate) fn start_input(client: Client) -> Input {
     let stamp = env!("DREAM_BUILD_STAMP");
     Input::Start {
         client,
@@ -895,4 +1037,15 @@ async fn step(mut host: DreamHost, input: Input) -> Result<(DreamHost, Vec<Effec
             after_panic(computer).await
         ))),
     }
+}
+
+/// Run `work`, a kernel or shell swap of the supervisor, off the tokio
+/// workers: its shadow replay runs lines on a shadow kernel, and its
+/// activation waits for an event boundary. `None` if it panicked.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the supervisor's swaps: a shadow replay runs lines on a shadow kernel, off the tokio workers"
+)]
+pub async fn supervise<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::task::spawn_blocking(work).await.ok()
 }

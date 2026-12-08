@@ -22,6 +22,14 @@ const COMPILED: [(&str, &[u8], &[u8]); 2] = [
     ),
 ];
 
+/// The bytes of the built-in kernel. A debug build runs the kernel at
+/// `DREAM_TEST_KERNEL` instead, if it is set: `just kernel-release` runs
+/// the e2e suite against a candidate kernel that way. A release build
+/// never reads the variable.
+pub fn built_in_kernel() -> Vec<u8> {
+    crate::home::test_kernel().unwrap_or_else(|| KERNEL.to_vec())
+}
+
 /// The fuel of one kernel call: far more than any call takes (a commit
 /// of a full filesystem takes about 1% of it).
 pub const KERNEL_FUEL: u64 = 20_000_000_000;
