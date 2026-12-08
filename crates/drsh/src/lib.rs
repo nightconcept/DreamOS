@@ -46,8 +46,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub use app::{
-    AppError, AppInfo, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, Param, ParamType, Place,
-    check_default, is_app_name,
+    AppError, AppInfo, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, NO_ABI, Param,
+    ParamType, Place, Ran, app_error_text, audit_value, bind_record, check_default, input_too_big,
+    is_app_name, is_taken_name, reply_value,
 };
 use config::ShellConfig;
 pub use dream_kernel::abi::{
@@ -55,6 +56,7 @@ pub use dream_kernel::abi::{
     Proc, Reply, Request, Size, Time,
 };
 pub use dream_kernel::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
+pub use dream_kernel::{abi::Cap, sys, version::Version};
 use editor::{Editor, History};
 pub use fault::Fault;
 use keys::Key;
@@ -208,7 +210,7 @@ const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 pub struct Drsh;
 
 /// The syscall ABI version the shell was built against.
-pub const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 0);
+pub const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 1);
 
 impl Drsh {
     /// A session before it starts.

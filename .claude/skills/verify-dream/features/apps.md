@@ -59,7 +59,7 @@ now …/apps.moved; Dream no longer reads it`. `which <name>` then gives
 ## Known limits
 
 - 2 s per call and 10 s per line, 64 MiB memory, 64 KiB source, no
-  `import`, no `eval`. Apps cannot call builtins.
+  `import`, no `eval`. Apps cannot call builtins; with `caps` they make syscalls through `sys` (see syscalls.md).
 - An app may not take a builtin's, keyword's or topic's name, in any letter
   case.
 - The helper reaches Dream only through its port. Nothing reads apps from

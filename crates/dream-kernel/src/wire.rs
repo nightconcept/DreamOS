@@ -8,6 +8,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::abi::{AppSource, FsEntry, FsError, Host, LineEnd, Login, Proc, Size, Syscall, Time};
+use crate::sys::{Record, Spawn, SysError};
+use crate::version::Version;
 
 /// One syscall with its arguments.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,10 @@ pub enum SysCall {
     AppNames,
     AppSource { name: String },
     AppEngine,
+    AbiVersions,
+    AppSpawn { spawn: Spawn },
+    AppExit { pid: u64 },
+    AuditList,
 }
 
 impl SysCall {
@@ -69,6 +75,10 @@ impl SysCall {
             SysCall::AppNames => Syscall::AppNames,
             SysCall::AppSource { .. } => Syscall::AppSource,
             SysCall::AppEngine => Syscall::AppEngine,
+            SysCall::AbiVersions => Syscall::AbiVersions,
+            SysCall::AppSpawn { .. } => Syscall::AppSpawn,
+            SysCall::AppExit { .. } => Syscall::AppExit,
+            SysCall::AuditList => Syscall::AuditList,
         }
     }
 }
@@ -96,6 +106,9 @@ pub enum SysReply {
     Source(Result<Option<AppSource>, String>),
     /// Whether the supervisor lends this process the app engine.
     Engine(bool),
+    Versions(Vec<Version>),
+    Spawned(Result<u64, SysError>),
+    Audit(Vec<Record>),
 }
 
 /// Answer `call` on `host`.
@@ -129,6 +142,13 @@ pub fn serve<H: Host + ?Sized>(host: &mut H, call: SysCall) -> SysReply {
         SysCall::AppNames => SysReply::Names(host.app_names()),
         SysCall::AppSource { name } => SysReply::Source(host.app_source(&name)),
         SysCall::AppEngine => SysReply::Engine(host.app_engine().is_some()),
+        SysCall::AbiVersions => SysReply::Versions(host.abi_versions()),
+        SysCall::AppSpawn { spawn } => SysReply::Spawned(host.app_spawn(&spawn)),
+        SysCall::AppExit { pid } => {
+            host.app_exit(pid);
+            SysReply::Ended
+        }
+        SysCall::AuditList => SysReply::Audit(host.audit_list()),
     }
 }
 
@@ -312,6 +332,28 @@ impl<F: Fn(SysCall) -> SysReply, E: ?Sized> Host for Remote<'_, F, E> {
 
     fn app_engine(&self) -> Option<&E> {
         ask!(self, SysCall::AppEngine, Engine).then_some(self.engine)
+    }
+
+    fn abi_versions(&mut self) -> Vec<Version> {
+        ask!(self, SysCall::AbiVersions, Versions)
+    }
+
+    fn app_spawn(&mut self, spawn: &Spawn) -> Result<u64, SysError> {
+        let spawn = spawn.clone();
+        ask!(self, SysCall::AppSpawn { spawn }, Spawned)
+    }
+
+    fn app_exit(&mut self, pid: u64) {
+        let call = SysCall::AppExit { pid };
+        let which = call.syscall();
+        match (self.send)(call) {
+            SysReply::Ended => {}
+            other => mismatch(which, &other),
+        }
+    }
+
+    fn audit_list(&mut self) -> Vec<Record> {
+        ask!(self, SysCall::AuditList, Audit)
     }
 }
 

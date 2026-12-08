@@ -250,14 +250,9 @@ crates/drsh-quickjs/src/fault.rs	//! the engine panic, so the test asks for one.
 crates/drsh-quickjs/src/fault.rs	//! variable for its own points, and ignores this one.)
 crates/drsh-quickjs/src/glue.js	//
 crates/drsh-quickjs/src/glue.js	//
-crates/drsh-quickjs/src/glue.js	//
-crates/drsh-quickjs/src/glue.js	//
-crates/drsh-quickjs/src/glue.js	//
-crates/drsh-quickjs/src/glue.js	//   (function (snapshot) { <this file> })({ now_ms, offset_min, seed, max_text })
 crates/drsh-quickjs/src/glue.js	//   (the moment the call started), `performance` is gone, and
 crates/drsh-quickjs/src/glue.js	//   Rust (`sandbox.rs`), not here.
 crates/drsh-quickjs/src/glue.js	//   `Array.prototype.map = …`) changes only what its own code sees. Nothing
-crates/drsh-quickjs/src/glue.js	//   `Filesize`, `Duration`, `Datetime` and `Float`, frozen.
 crates/drsh-quickjs/src/glue.js	//   `Math.random` is seeded.
 crates/drsh-quickjs/src/glue.js	//   `apply`). An app that patches a built-in (`Object.is = () => true`,
 crates/drsh-quickjs/src/glue.js	//   `crates/drsh/src/value.rs`. Values from drsh into the app are built in
@@ -271,7 +266,6 @@ crates/drsh-quickjs/src/glue.js	//   to `Object.prototype` (`Object.prototype.ge
 crates/drsh-quickjs/src/glue.js	//   writes its value as wire text (`call`). The wire format is in
 crates/drsh-quickjs/src/glue.js	// (`getPrototypeOf`, `has`, `ownKeys`, …) and get the real `Date` as
 crates/drsh-quickjs/src/glue.js	// (reachable as `(function* () {}).constructor`). Each is replaced by a
-crates/drsh-quickjs/src/glue.js	// - defines the globals an app may use: `command`, and the value types
 crates/drsh-quickjs/src/glue.js	// - makes every object it hands to the engine and reads later without a
 crates/drsh-quickjs/src/glue.js	// - makes time and randomness recorded: `Date` reads the recorded clock
 crates/drsh-quickjs/src/glue.js	// - reads the app's definition (`describe`), and calls its `run` and
@@ -300,7 +294,6 @@ crates/drsh-quickjs/src/glue.js	// Run the app on `args` and `input` (built by `
 crates/drsh-quickjs/src/glue.js	// The definition as JSON text: `{"ok": {name, description, params}}`, or
 crates/drsh-quickjs/src/glue.js	// The fields of a value type, checked: an app can make an object with such
 crates/drsh-quickjs/src/glue.js	// The glue:
-crates/drsh-quickjs/src/glue.js	// The glue: run first in every sandbox, before the app's code. `sandbox.rs`
 crates/drsh-quickjs/src/glue.js	// The handler has no prototype and is frozen. A proxy looks up each trap
 crates/drsh-quickjs/src/glue.js	// The local fields of a date, or `undefined` if it is invalid.
 crates/drsh-quickjs/src/glue.js	// The snapshot's fields, read once, before the app's code runs.
@@ -327,7 +320,6 @@ crates/drsh-quickjs/src/glue.js	// `{"too_big": true}` past `MAX_TEXT` bytes. Th
 crates/drsh-quickjs/src/glue.js	// a prototype (`Object.setPrototypeOf({ bytes: "x" }, Filesize.prototype)`).
 crates/drsh-quickjs/src/glue.js	// an app puts on `Object.prototype` does not run.
 crates/drsh-quickjs/src/glue.js	// an app that sets `toJSON` on a prototype cannot change it.
-crates/drsh-quickjs/src/glue.js	// and keeps the object it returns. That object never reaches a global, so
 crates/drsh-quickjs/src/glue.js	// compiler turns the export into a plain call, so this records the
 crates/drsh-quickjs/src/glue.js	// definition.
 crates/drsh-quickjs/src/glue.js	// form (`2024-01-15`, UTC by the spec), is parsed as it is; any other time
@@ -341,19 +333,16 @@ crates/drsh-quickjs/src/glue.js	// on its handler when it is used, so with `Obje
 crates/drsh-quickjs/src/glue.js	// path leads to the host clock.
 crates/drsh-quickjs/src/glue.js	// proxy whose call and construct throw an `EvalError`; the proxy keeps
 crates/drsh-quickjs/src/glue.js	// returns it. Other floats are plain numbers.
-crates/drsh-quickjs/src/glue.js	// the app cannot reach it or change it.
 crates/drsh-quickjs/src/glue.js	// the constructors of generator, async and async generator functions
 crates/drsh-quickjs/src/glue.js	// their `target`.
 crates/drsh-quickjs/src/glue.js	// value as wire text (see `encode`).
 crates/drsh-quickjs/src/glue.js	// was read in the host's zone, so it is moved to the recorded offset.
 crates/drsh-quickjs/src/glue.js	// whole float comes to the app as a `Float`, to stay a float when the app
-crates/drsh-quickjs/src/glue.js	// wraps this file as
 crates/drsh-quickjs/src/glue.js	// year, month, … and parsing a time with no zone all use that one fixed
 crates/drsh-quickjs/src/lib.rs	// A call in JS code stops at once; one in a built-in is left.
 crates/drsh-quickjs/src/lib.rs	// It ended just now: its result is there.
 crates/drsh-quickjs/src/lib.rs	// The caller may be gone; then nobody wants the result.
 crates/drsh-quickjs/src/lib.rs	/// A call stopped because of it.
-crates/drsh-quickjs/src/lib.rs	/// An app, compiled, and its definition.
 crates/drsh-quickjs/src/lib.rs	/// Fail a call with `error`, and leave its thread to end on its own. It is
 crates/drsh-quickjs/src/lib.rs	/// How long the caller waits for a call that Ctrl-C stopped to end, before
 crates/drsh-quickjs/src/lib.rs	/// How often the caller checks for Ctrl-C while it waits.
@@ -399,7 +388,6 @@ crates/drsh-quickjs/src/sandbox.rs	/// Count a new allocation (a null pointer is
 crates/drsh-quickjs/src/sandbox.rs	/// May `size` more bytes be allocated?
 crates/drsh-quickjs/src/sandbox.rs	/// Parse wire text. Each level of a value is up to three levels of JSON
 crates/drsh-quickjs/src/sandbox.rs	/// QuickJS's allocator, with the sandbox's memory limit. It refuses an
-crates/drsh-quickjs/src/sandbox.rs	/// Run the glue, and return the object it gives.
 crates/drsh-quickjs/src/sandbox.rs	/// The deepest native stack a script may use. Deep recursion throws a
 crates/drsh-quickjs/src/sandbox.rs	/// The definition from `describe`'s JSON text.
 crates/drsh-quickjs/src/sandbox.rs	/// The first line of `text`, at most 300 characters, with control
@@ -427,7 +415,6 @@ crates/drsh/src/app.rs	// A param given as a flag takes no position.
 crates/drsh/src/app.rs	// A switch alone is true; `--verbose=false` gives its
 crates/drsh/src/app.rs	// At its place in main.ts with the full message as the label, or at
 crates/drsh/src/app.rs	// The app gets copies.
-crates/drsh/src/app.rs	// The load and the call share the call's time.
 crates/drsh/src/app.rs	// The params that take a position: all but the bools.
 crates/drsh/src/app.rs	// the command's name with a short label.
 crates/drsh/src/app.rs	// value, as in Nushell (checked to be a bool below).
@@ -458,7 +445,6 @@ crates/drsh/src/app.rs	//! what is left.
 crates/drsh/src/app.rs	//! which a change of the wall clock does not move, and gives the next one
 crates/drsh/src/app.rs	/// A bool param is a switch: `--verbose` alone is true, and
 crates/drsh/src/app.rs	/// A param is given by position, or as a flag (`--top 5`, `--top=5`).
-crates/drsh/src/app.rs	/// Add the time since `started` ([`crate::Host::monotonic_ms`]) to the line's
 crates/drsh/src/app.rs	/// An [`AppError`] as a drsh error. An error at a place in `main.ts`
 crates/drsh/src/app.rs	/// Load `source` in a sandbox and check its definition.
 crates/drsh/src/app.rs	/// Run the app `app` (its name at `at`) with `args` and the pipeline
@@ -476,7 +462,6 @@ crates/drsh/src/app.rs	/// `an int`, `a string`.
 crates/drsh/src/app.rs	/// `input`.
 crates/drsh/src/app.rs	/// `usage: wordcount [--top <int>] [--verbose]`
 crates/drsh/src/app.rs	/// `value` as this type, or `None` if it is not one. An int is a
-crates/drsh/src/app.rs	/// app time.
 crates/drsh/src/app.rs	/// at most `call` of time (see [`Eval::app_time`]), and whether the
 crates/drsh/src/app.rs	/// error if the line has no time left.
 crates/drsh/src/app.rs	/// float where a float is wanted, as in Nushell.

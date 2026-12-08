@@ -27,7 +27,10 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use dream_kernel::abi::Cap;
 use dream_kernel::budget;
+use dream_kernel::sys::{self, Code, Spawn, SysError};
+use dream_kernel::version::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::Time;
@@ -156,13 +159,31 @@ pub struct Param {
     pub description: String,
 }
 
-/// An app's definition, from `command({ name, description, params, run })`.
+/// An app's definition, from `command({ name, description, params, abi,
+/// caps, run })`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppInfo {
     pub name: String,
     pub description: String,
     /// In the order the app lists them.
     pub params: Vec<Param>,
+    /// The syscall ABI it needs (`abi: "1.1"`); `1.0`, which has no apps'
+    /// syscalls, if it declares none.
+    pub abi: Version,
+    /// The capabilities it declares (`caps: ["fs.read"]`), for its
+    /// syscalls.
+    pub caps: Vec<Cap>,
+}
+
+/// The syscall ABI of an app that declares none.
+pub const NO_ABI: Version = Version::new(1, 0);
+
+/// What one call of an app gave: its value, and how long it waited for
+/// the terminal (`term.read`), which is not app time.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ran {
+    pub value: Result<Value, AppError>,
+    pub waited_ms: u64,
 }
 
 /// A place in `main.ts`: 1-based line and column (in characters).
@@ -200,6 +221,13 @@ pub enum AppError {
     TooBig,
     /// The engine itself failed (a bug): the call was stopped.
     Crashed(String),
+    /// A syscall failed, and the app did not catch its `SysError`: the
+    /// error's code (like `denied`) and message.
+    Sys {
+        code: String,
+        message: String,
+        at: Option<Place>,
+    },
 }
 
 /// A JS engine that runs apps. Each call to [`Engine::load`] and to
@@ -216,8 +244,9 @@ pub trait Loaded: Send + Sync {
     fn info(&self) -> &AppInfo;
     /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
     /// record, one field per param) and `input`, and give a copy of its
-    /// value.
-    fn call(&self, args: &Value, input: &Value, env: Env) -> Result<Value, AppError>;
+    /// value. Its `sys` calls are the syscalls of the app process
+    /// `process` ([`crate::Host::app_spawn`]); with none, each one fails.
+    fn call(&self, args: &Value, input: &Value, env: Env, process: Option<u64>) -> Ran;
 }
 
 /// The error names of apps.
@@ -232,6 +261,7 @@ mod names {
     pub const INPUT_TOO_BIG: &str = "drsh::app::input_too_big";
     pub const BAD_VALUE: &str = "drsh::app::bad_value";
     pub const NO_ENGINE: &str = "drsh::app::no_engine";
+    pub const ABI: &str = "drsh::app::abi";
 }
 
 pub(crate) fn is_fault_of_app(error: &Error, by_line: bool) -> bool {
@@ -240,7 +270,9 @@ pub(crate) fn is_fault_of_app(error: &Error, by_line: bool) -> bool {
         | names::DEFINITION
         | names::FAILED
         | names::MEMORY_LIMIT
-        | names::BAD_VALUE => true,
+        | names::BAD_VALUE
+        | names::ABI => true,
+        name if name.starts_with("drsh::sys::") => true,
         names::TIME_LIMIT => !by_line,
         _ => false,
     }
@@ -382,13 +414,24 @@ impl Eval<'_> {
         // The app gets copies.
         self.charge_copy(&args)?;
         self.charge_copy(&input)?;
-        // The load and the call share the call's time.
         let left = budget::call_left(loaded_ms);
         let (env, by_line) = self.env(app, left, at)?;
+        let info = loaded.info();
+        let spawn = Spawn {
+            name: info.name.clone(),
+            caps: info.caps.clone(),
+            abi: info.abi,
+            cwd: self.cwd.clone(),
+        };
+        let process = self
+            .host
+            .app_spawn(&spawn)
+            .map_err(|e| spawn_error(&e, app, at))?;
         let started = self.host.monotonic_ms();
-        let result = loaded.call(&args, &input, env);
-        self.spend(started);
-        result.map_err(|e| app_error(e, &source, at, by_line))
+        let ran = loaded.call(&args, &input, env, Some(process));
+        self.host.app_exit(process);
+        self.spend(started, ran.waited_ms);
+        ran.value.map_err(|e| app_error(e, &source, at, by_line))
     }
 
     /// The time the next sandbox of `app` may run: at most `call` (what is
@@ -404,10 +447,12 @@ impl Eval<'_> {
         budget::line_time_is_tighter(self.app_time)
     }
 
-    /// Add the time since `started` ([`crate::Host::monotonic_ms`]) to the line's
-    /// app time.
-    fn spend(&mut self, started: u64) {
-        let ms = self.host.monotonic_ms().saturating_sub(started);
+    fn spend(&mut self, started: u64, waited_ms: u64) {
+        let ms = self
+            .host
+            .monotonic_ms()
+            .saturating_sub(started)
+            .saturating_sub(waited_ms);
         self.app_time = self.app_time.saturating_add(Duration::from_millis(ms));
     }
 
@@ -460,7 +505,7 @@ impl Eval<'_> {
             .at(at));
         };
         let loaded = engine.load(source, env);
-        self.spend(started);
+        self.spend(started, 0);
         let loaded = loaded.map_err(|e| app_error(e, source, at, by_line))?;
         let declared = &loaded.info().name;
         if *declared != source.name {
@@ -479,6 +524,14 @@ impl Eval<'_> {
                 source.name
             ))
             .at(at));
+        }
+        let need = loaded.info().abi;
+        let served = self.host.abi_versions();
+        let serves = served
+            .iter()
+            .any(|v| v.major == need.major && need.minor <= v.minor);
+        if !serves {
+            return Err(abi_error(&source.name, need, &served).at(at));
         }
         Ok(loaded)
     }
@@ -620,6 +673,212 @@ impl Eval<'_> {
     }
 }
 
+/// The error of an app that needs the syscall ABI `need`, which the
+/// running kernel, serving `served`, cannot serve: both versions named
+/// (decision 0011).
+pub fn abi_error(app: &str, need: Version, served: &[Version]) -> Error {
+    let serves = match (served.iter().min(), served.iter().max()) {
+        (Some(oldest), Some(newest)) => format!(
+            "this kernel serves {} to {newest}",
+            Version::new(oldest.major, 0)
+        ),
+        _ => "this kernel serves none".to_owned(),
+    };
+    Error::new(
+        names::ABI,
+        format!("the app `{app}` needs the syscall ABI {need}, but {serves}"),
+    )
+    .label("needs another ABI")
+    .help(format!(
+        "declare an ABI this kernel serves, like `abi: \"{}\"`, in its command({{ … }})",
+        served.iter().max().copied().unwrap_or(NO_ABI)
+    ))
+}
+
+/// The drsh error name of a syscall error's code: `drsh::sys::denied`.
+pub fn sys_error_name(code: &str) -> &'static str {
+    match code {
+        "denied" => "drsh::sys::denied",
+        "abi" => "drsh::sys::abi",
+        "not_found" => "drsh::sys::not_found",
+        "not_a_dir" => "drsh::sys::not_a_dir",
+        "is_a_dir" => "drsh::sys::is_a_dir",
+        "exists" => "drsh::sys::exists",
+        "too_big" => "drsh::sys::too_big",
+        "full" => "drsh::sys::full",
+        "too_deep" => "drsh::sys::too_deep",
+        "too_long" => "drsh::sys::too_long",
+        "changed" => "drsh::sys::changed",
+        "protected" => "drsh::sys::protected",
+        "read_only" => "drsh::sys::read_only",
+        "into_itself" => "drsh::sys::into_itself",
+        "bad_path" => "drsh::sys::bad_path",
+        "bad_argument" => "drsh::sys::bad_argument",
+        "limit" => "drsh::sys::limit",
+        "ended" => "drsh::sys::ended",
+        "no_terminal" => "drsh::sys::no_terminal",
+        "interrupted" => "drsh::sys::interrupted",
+        "not_an_app" => "drsh::sys::not_an_app",
+        "app_failed" => "drsh::sys::app_failed",
+        _ => "drsh::sys::failed",
+    }
+}
+
+fn spawn_error(error: &SysError, app: &str, at: Span) -> Error {
+    let name = match error.code {
+        Code::Abi => names::ABI,
+        code => sys_error_name(code.name()),
+    };
+    Error::new(
+        name,
+        format!("the app `{app}` did not start: {}", error.message),
+    )
+    .label("not started")
+    .at(at)
+}
+
+/// The args record of a call that another app makes (`sys.app.run(name,
+/// args, input)`): `args` is a record of params by name (or nothing), as
+/// `help <app>` lists them. A param it does not give takes its default.
+pub fn bind_record(info: &AppInfo, args: Value) -> Result<Value, String> {
+    let given = match args {
+        Value::Nothing => Vec::new(),
+        Value::Record(fields) => fields,
+        other => {
+            return Err(format!(
+                "the args of `{}` must be a record of params by name, not {}",
+                info.name,
+                other.type_name()
+            ));
+        }
+    };
+    if let Some((unknown, _)) = given
+        .iter()
+        .find(|(name, _)| !info.params.iter().any(|p| p.name == *name))
+    {
+        return Err(format!("`{}` has no param `{}`", info.name, shown(unknown)));
+    }
+    let mut fields = Vec::with_capacity(info.params.len());
+    for param in &info.params {
+        let value = match given.iter().find(|(name, _)| *name == param.name) {
+            Some((_, value)) => {
+                let kind = value.type_name();
+                param.kind.accept(value.clone()).ok_or_else(|| {
+                    format!(
+                        "`{}` of `{}` needs {}, not {kind}",
+                        param.name,
+                        info.name,
+                        a(param.kind)
+                    )
+                })?
+            }
+            None => match &param.default {
+                Some(value) => value.clone(),
+                None if param.kind == ParamType::Bool => Value::Bool(false),
+                None => return Err(format!("`{}` needs `{}`", info.name, param.name)),
+            },
+        };
+        fields.push((param.name.clone(), value));
+    }
+    Ok(Value::Record(fields))
+}
+
+/// The size of the args and input of a call, as JSON, if it is past
+/// [`MAX_INPUT`].
+pub fn input_too_big(args: &Value, input: &Value) -> Option<usize> {
+    let size = json_len(args).saturating_add(json_len(input));
+    (size > MAX_INPUT).then_some(size)
+}
+
+/// An [`AppError`] as one line, as the shell's error would say it.
+pub fn app_error_text(error: AppError, source: &AppSource) -> String {
+    app_error(error, source, Span::new(0, 0), false)
+        .message()
+        .to_owned()
+}
+
+/// What `sys` gives an app for a syscall's reply, as a drsh value.
+pub fn reply_value(reply: sys::Reply) -> Value {
+    let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+    let text = |s: &str| Value::String(s.to_owned());
+    let entry = |e: crate::FsEntry| {
+        Value::Record(vec![
+            ("name".to_owned(), Value::String(e.name)),
+            (
+                "type".to_owned(),
+                text(match e.kind {
+                    crate::FsKind::File => "file",
+                    crate::FsKind::Dir => "dir",
+                }),
+            ),
+            (
+                "size".to_owned(),
+                Value::Filesize(i64::try_from(e.size).unwrap_or(i64::MAX)),
+            ),
+            ("modified".to_owned(), Value::Datetime(e.modified)),
+        ])
+    };
+    match reply {
+        sys::Reply::Entry(e) => entry(e),
+        sys::Reply::Entries(entries) => Value::list(entries.into_iter().map(entry).collect()),
+        sys::Reply::Text(s) => Value::String(s),
+        sys::Reply::Done | sys::Reply::Granted | sys::Reply::Source(_) => Value::Nothing,
+        sys::Reply::Me(me) => Value::Record(vec![
+            ("pid".to_owned(), int(me.pid)),
+            ("session".to_owned(), int(me.session)),
+            ("app".to_owned(), Value::String(me.app)),
+            (
+                "caps".to_owned(),
+                Value::List(me.caps.iter().map(|c| text(c.name())).collect()),
+            ),
+            ("abi".to_owned(), Value::String(me.abi.to_string())),
+        ]),
+        sys::Reply::Procs(rows) => Value::list(
+            rows.into_iter()
+                .map(|r| {
+                    Value::Record(vec![
+                        ("id".to_owned(), int(r.id)),
+                        ("kind".to_owned(), Value::String(r.kind)),
+                        ("app".to_owned(), Value::String(r.app)),
+                        ("session".to_owned(), int(r.session)),
+                        ("started".to_owned(), Value::Datetime(r.started)),
+                    ])
+                })
+                .collect(),
+        ),
+        sys::Reply::Killed(b) => Value::Bool(b),
+        sys::Reply::Size(size) => Value::Record(vec![
+            ("cols".to_owned(), int(u64::from(size.cols))),
+            ("rows".to_owned(), int(u64::from(size.rows))),
+        ]),
+        sys::Reply::Names(names) => Value::List(names.into_iter().map(Value::String).collect()),
+        sys::Reply::Spawned(pid) | sys::Reply::Ms(pid) => int(pid),
+        sys::Reply::Time(t) => Value::Datetime(t),
+        sys::Reply::Audit(records) => audit_value(records),
+    }
+}
+
+/// The audit log as a table: `/sys/audit`, and `sys.audit.list()`.
+pub fn audit_value(records: Vec<sys::Record>) -> Value {
+    let int = |n: u64| Value::Int(i64::try_from(n).unwrap_or(i64::MAX));
+    Value::list(
+        records
+            .into_iter()
+            .map(|r| {
+                Value::Record(vec![
+                    ("at".to_owned(), Value::Datetime(r.at)),
+                    ("session".to_owned(), int(r.session)),
+                    ("pid".to_owned(), int(r.pid)),
+                    ("app".to_owned(), Value::String(r.app)),
+                    ("call".to_owned(), Value::String(r.call)),
+                    ("subject".to_owned(), Value::String(r.subject)),
+                    ("result".to_owned(), Value::String(r.result)),
+                ])
+            })
+            .collect(),
+    )
+}
+
 /// `an int`, `a string`.
 fn a(kind: ParamType) -> String {
     let name = kind.name();
@@ -673,6 +932,19 @@ pub fn help(info: &AppInfo, path: &str) -> String {
         for (flag, what) in rows {
             let _ = writeln!(out, "  {flag:<wide$}  {what}");
         }
+    }
+    if info.abi != NO_ABI || !info.caps.is_empty() {
+        let caps: Vec<&str> = info.caps.iter().map(|c| c.name()).collect();
+        let caps = if caps.is_empty() {
+            "none".to_owned()
+        } else {
+            caps.join(", ")
+        };
+        let _ = write!(
+            out,
+            "\nSyscalls:\n  ABI {}, capabilities: {caps}\n",
+            info.abi
+        );
     }
     let _ = write!(out, "\nSource:\n  {path}\n");
     out
@@ -781,6 +1053,18 @@ fn app_error(error: AppError, source: &AppSource, at: Span, by_line: bool) -> Er
         )
         .label("stopped")
         .at(at),
+        AppError::Sys {
+            code,
+            message,
+            at: place,
+        } => in_file(
+            Error::new(
+                sys_error_name(&code),
+                format!("the app `{app}` failed: {message}"),
+            ),
+            place,
+            &message,
+        ),
     }
 }
 

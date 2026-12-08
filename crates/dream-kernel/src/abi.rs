@@ -10,10 +10,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::sys::{self, Record, Spawn, SysError};
 use crate::version::{Supported, Version};
 
 /// The version of the syscall ABI that this kernel defines.
-pub const VERSION: Version = Version::new(1, 0);
+pub const VERSION: Version = Version::new(1, 1);
 
 /// The versions of the syscall ABI that this kernel serves.
 pub const SUPPORTED: Supported = Supported(&[VERSION]);
@@ -333,6 +334,21 @@ pub trait Host {
     fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String>;
     /// The engine that runs apps, if the supervisor lent one.
     fn app_engine(&self) -> Option<&Self::Engine>;
+
+    /// The versions of the syscall ABI that the kernel serves: for each
+    /// major, the newest minor (`abi.versions`, since 1.1).
+    fn abi_versions(&mut self) -> Vec<Version>;
+    /// Start an app process for a call of the app `spawn.name` in this
+    /// session's update (`app.spawn`, since 1.1). It holds the
+    /// capabilities the app declares, and its syscalls go through the
+    /// kernel ([`crate::sys`]) until [`Host::app_exit`] ends it.
+    fn app_spawn(&mut self, spawn: &Spawn) -> Result<u64, SysError>;
+    /// End the app process `pid` of this session, and the apps it runs
+    /// (`app.exit`, since 1.1).
+    fn app_exit(&mut self, pid: u64);
+    /// The audit log of the apps' syscalls, oldest first (`audit.list`,
+    /// since 1.1).
+    fn audit_list(&mut self) -> Vec<Record>;
 }
 
 /// A capability: the right to make one group of syscalls. The kernel
@@ -353,11 +369,13 @@ pub enum Cap {
     Procs,
     /// Find, read and run apps.
     Apps,
+    /// Read the audit log of the apps' syscalls.
+    Audit,
 }
 
 impl Cap {
     /// Every capability.
-    pub const ALL: [Cap; 7] = [
+    pub const ALL: [Cap; 8] = [
         Cap::Clock,
         Cap::Terminal,
         Cap::Login,
@@ -365,6 +383,7 @@ impl Cap {
         Cap::FsWrite,
         Cap::Procs,
         Cap::Apps,
+        Cap::Audit,
     ];
 
     /// The capability's name, like `fs.write`.
@@ -377,7 +396,13 @@ impl Cap {
             Cap::FsWrite => "fs.write",
             Cap::Procs => "proc",
             Cap::Apps => "app",
+            Cap::Audit => "audit",
         }
+    }
+
+    /// The capability with this [`Cap::name`].
+    pub fn from_name(name: &str) -> Option<Cap> {
+        Cap::ALL.into_iter().find(|c| c.name() == name)
     }
 
     const fn bit(self) -> u8 {
@@ -389,6 +414,7 @@ impl Cap {
             Cap::FsWrite => 1 << 4,
             Cap::Procs => 1 << 5,
             Cap::Apps => 1 << 6,
+            Cap::Audit => 1 << 7,
         }
     }
 }
@@ -420,6 +446,16 @@ impl Caps {
     pub fn has(self, cap: Cap) -> bool {
         self.0 & cap.bit() != 0
     }
+
+    /// The capabilities in both sets.
+    pub fn and(self, other: Caps) -> Caps {
+        Caps(self.0 & other.0)
+    }
+
+    /// The capabilities in the set, in the order of [`Cap::ALL`].
+    pub fn list(self) -> Vec<Cap> {
+        Cap::ALL.into_iter().filter(|c| self.has(*c)).collect()
+    }
 }
 
 /// One syscall: the identity the kernel's dispatch and the schemas use.
@@ -450,11 +486,15 @@ pub enum Syscall {
     AppNames,
     AppSource,
     AppEngine,
+    AbiVersions,
+    AppSpawn,
+    AppExit,
+    AuditList,
 }
 
 impl Syscall {
     /// Every syscall, in the order of [`Host`].
-    pub const ALL: [Syscall; 25] = [
+    pub const ALL: [Syscall; 29] = [
         Syscall::Now,
         Syscall::TermSize,
         Syscall::ShellConfig,
@@ -480,11 +520,17 @@ impl Syscall {
         Syscall::AppNames,
         Syscall::AppSource,
         Syscall::AppEngine,
+        Syscall::AbiVersions,
+        Syscall::AppSpawn,
+        Syscall::AppExit,
+        Syscall::AuditList,
     ];
 
     /// Its schema in `version`, if that version has it.
     pub fn schema(self, version: Version) -> Option<&'static Schema> {
-        schemas(version)?.iter().find(|s| s.call == self)
+        schemas(version)?
+            .iter()
+            .find(|s| s.call == self && s.since.major == version.major && s.since <= version)
     }
 }
 
@@ -513,10 +559,11 @@ pub struct Schema {
     pub denied: &'static str,
 }
 
-/// The schemas of `version`, one per syscall in the order of
-/// [`Syscall::ALL`]; `None` for a version this kernel does not serve.
+/// The schemas of the major of `version`, one per syscall in the order of
+/// [`Syscall::ALL`], each with the version that added it
+/// ([`Schema::since`]); `None` for a version this kernel does not serve.
 pub fn schemas(version: Version) -> Option<&'static [Schema]> {
-    SUPPORTED.serves(version).then_some(V1_0.as_slice())
+    SUPPORTED.serves(version).then_some(V1.as_slice())
 }
 
 const fn field(name: &'static str, ty: &'static str) -> Field {
@@ -525,7 +572,7 @@ const fn field(name: &'static str, ty: &'static str) -> Field {
 
 const PATH: Field = field("path", "string: an absolute, normal path");
 const FS_DENIED: &str = "Err(FsError::Denied)";
-const V1: Version = Version::new(1, 0);
+const V1_0: Version = Version::new(1, 0);
 
 const fn schema(
     call: Syscall,
@@ -538,7 +585,7 @@ const fn schema(
     Schema {
         call,
         name,
-        since: V1,
+        since: V1_0,
         cap,
         params,
         returns,
@@ -546,7 +593,12 @@ const fn schema(
     }
 }
 
-const V1_0: [Schema; 25] = [
+const fn since(mut schema: Schema, version: Version) -> Schema {
+    schema.since = version;
+    schema
+}
+
+const V1: [Schema; 29] = [
     schema(
         Syscall::Now,
         "clock.now",
@@ -747,6 +799,50 @@ const V1_0: [Schema; 25] = [
         "Option<Engine>",
         "None",
     ),
+    since(
+        schema(
+            Syscall::AbiVersions,
+            "abi.versions",
+            None,
+            &[],
+            "list<Version {major, minor}>",
+            "the versions",
+        ),
+        sys::SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AppSpawn,
+            "app.spawn",
+            Some(Cap::Apps),
+            &[field("spawn", "Spawn {name, caps, abi, cwd}")],
+            "Result<u64, SysError>",
+            "Err(SysError {code: denied})",
+        ),
+        sys::SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AppExit,
+            "app.exit",
+            None,
+            &[field("pid", "u64")],
+            "()",
+            "()",
+        ),
+        sys::SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AuditList,
+            "audit.list",
+            Some(Cap::Audit),
+            &[],
+            "list<Record {at, session, pid, app, call, subject, result}>",
+            "[]",
+        ),
+        sys::SINCE,
+    ),
 ];
 
 const fn same(a: Syscall, b: Syscall) -> bool {
@@ -768,6 +864,6 @@ const fn complete(table: &[Schema]) -> bool {
 }
 
 const _: () = assert!(
-    complete(&V1_0),
-    "ABI 1.0 needs one schema per syscall, in the order of Syscall::ALL"
+    complete(&V1),
+    "ABI 1 needs one schema per syscall, in the order of Syscall::ALL"
 );

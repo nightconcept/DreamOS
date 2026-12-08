@@ -44,6 +44,7 @@ few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
 - [Agent rules](docs/repo/agent-rules.md): rules for every agent. Read this first.
 - [Threat model](docs/repo/threat-model.md): what blocks a review, and the hardening backlog.
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
+- [Syscalls](docs/repo/syscalls.md): the `sys` API for apps, versioned, with its error codes.
 - [drsh](docs/repo/drsh.md): the shell design, the builtins list and the app runtime.
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
 - [Terminal look](docs/repo/terminal-look.md): premium terminal design study and implementation checklist.

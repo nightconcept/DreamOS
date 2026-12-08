@@ -604,9 +604,14 @@ export default command({
 - Each call has time and memory limits, a recorded clock, and no ambient I/O.
   It runs on a dedicated thread with a large stack.
 - The app gets copies of its args and of the pipeline input as `Value`s, and
-  returns a `Value`. It cannot change anything outside that value.
-- Apps are pure transforms. An app cannot call builtins in the MVP (that comes
-  later). Pipelines compose them instead: `ls | exa`.
+  returns a `Value`. With no `caps`, it cannot change anything outside that
+  value: a pure transform.
+- An app that declares `abi: "1.1"` and `caps` reaches the system through
+  `sys`, the DreamKernel's syscalls (F9-03): files, processes, the terminal
+  (an interactive app), other apps and the clock, each call checked
+  against its capabilities, limited and audited in `/sys/audit`. See
+  [syscalls.md](syscalls.md). It cannot call builtins; pipelines compose
+  them instead: `ls | exa`.
 - Stateful apps, `app({ init, update, view })` (F6), are also TypeScript.
 
 ### Apps as built (F2-06, F5-01)
@@ -698,8 +703,10 @@ the boundary it still has no JSON form (`to json` fails).
 | Source | 64 KiB of `main.ts` | `drsh::app::syntax` |
 | Stack | 256 MiB per call thread; QuickJS throws `RangeError` past 1 MiB | `drsh::app::failed` |
 
-**The sandbox.** QuickJS's standard globals and nothing else: no host
-functions, no modules, no `performance`, and no `eval` or Function
+**The sandbox.** QuickJS's standard globals, and `sys` and `SysError`
+([syscalls.md](syscalls.md)): one host function, which the glue holds and
+the app cannot reach, makes the app's syscalls through the kernel. No
+modules, no `performance`, and no `eval` or Function
 constructors (PRD §5 safety profile): `eval`, `new Function(…)` and the
 generator, async and async generator function constructors throw an
 `EvalError` (``an app may not use `eval` ``), so an app cannot compile code
@@ -741,6 +748,14 @@ built-in returns, which can be days; only a killable app process can end
 it (after the MVP). Ctrl-C while an
 app call runs stops it the same way, with `drsh::app::interrupted`, and the
 line changes nothing.
+
+**The syscall ABI.** `abi` in `command({ … })` is the syscall ABI the app
+needs (`"1.0"` when not given). An app that needs one the kernel cannot
+serve does not load: `drsh::app::abi`, which names both versions, and
+`apps` shows it as ``does not load: …``. `caps` lists its capabilities,
+and `help <app>` shows both. Each call of an app is a process of the
+kernel, from its start to its end, so `ps` and `sys.proc.list()` show it
+while it runs.
 
 **An app may not take a builtin's name.** A folder `/apps/ls/` does not
 load. The session start shows a warning, `apps` gives the reason in the

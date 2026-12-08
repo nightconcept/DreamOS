@@ -61,7 +61,7 @@ fn a_fresh_computer_boots_with_dreams_layout() -> Result<(), Error> {
     ok(
         &mut term,
         "[(ls /sys).name] | to text",
-        "[\"/sys/apps.d.ts\", \"/sys/history\", \"/sys/info\", \"/sys/procs\", \"/sys/src\"]",
+        "[\"/sys/apps.d.ts\", \"/sys/audit\", \"/sys/history\", \"/sys/info\", \"/sys/procs\", \"/sys/src\"]",
     )?;
     Ok(())
 }
@@ -113,13 +113,13 @@ fn sys_views_are_made_from_live_state() -> Result<(), Error> {
     ok(
         &mut term,
         "[(ls).name (ls).type] | to text",
-        "[\"apps.d.ts\", \"history\", \"info\", \"procs\", \"src\"]\n[\"file\", \"file\", \"file\", \"file\", \"dir\"]",
+        "[\"apps.d.ts\", \"audit\", \"history\", \"info\", \"procs\", \"src\"]\n[\"file\", \"file\", \"file\", \"file\", \"file\", \"dir\"]",
     )?;
     ok(&mut term, "(ls info).0.size > 0b", "true")?;
     ok(
         &mut term,
-        "[(find | first 6).name] | to text",
-        "[\"apps.d.ts\", \"history\", \"info\", \"procs\", \"src\", \"src/drsh\"]",
+        "[(find | first 7).name] | to text",
+        "[\"apps.d.ts\", \"audit\", \"history\", \"info\", \"procs\", \"src\", \"src/drsh\"]",
     )?;
     fails(
         &mut term,
@@ -134,7 +134,7 @@ fn sys_views_are_made_from_live_state() -> Result<(), Error> {
     ok(
         &mut term,
         "[(ls ~/snapshot).name] | to text",
-        "[\"~/snapshot/apps.d.ts\", \"~/snapshot/history\", \"~/snapshot/info\", \"~/snapshot/procs\", \"~/snapshot/src\"]",
+        "[\"~/snapshot/apps.d.ts\", \"~/snapshot/audit\", \"~/snapshot/history\", \"~/snapshot/info\", \"~/snapshot/procs\", \"~/snapshot/src\"]",
     )?;
     ok(
         &mut term,
@@ -191,7 +191,7 @@ fn writes_to_sys_fail_with_a_clear_error() -> Result<(), Error> {
     ok(
         &mut term,
         "[(ls /sys).name] | to text",
-        "[\"/sys/apps.d.ts\", \"/sys/history\", \"/sys/info\", \"/sys/procs\", \"/sys/src\"]",
+        "[\"/sys/apps.d.ts\", \"/sys/audit\", \"/sys/history\", \"/sys/info\", \"/sys/procs\", \"/sys/src\"]",
     )?;
     Ok(())
 }

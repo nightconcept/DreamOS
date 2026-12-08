@@ -6,6 +6,7 @@ use crate::abi::{
 };
 use crate::host::{self, Accepted, Clock, HostCalls, Recent, Retention, Saved, no_probe};
 use crate::host::{SavedSession, Store, StoreError, Terminals, Transition};
+use crate::sys::Spawn;
 use crate::version::Version;
 use crate::wire::Remote;
 use crate::{BootError, Kernel, Left};
@@ -95,10 +96,19 @@ impl<const MAJOR: u16, const MINOR: u16> Shell for Everything<MAJOR, MINOR> {
         let _ = (sys.uptime_ms(), sys.monotonic_ms());
         let _ = (sys.app_names(), sys.app_source("a"));
         let _ = sys.app_engine();
+        let _ = (sys.abi_versions(), sys.audit_list());
+        let spawn = Spawn {
+            name: "a".to_owned(),
+            caps: Vec::new(),
+            abi: Version::new(1, 1),
+            cwd: "/home".to_owned(),
+        };
+        let _ = sys.app_spawn(&spawn);
+        sys.app_exit(9_999);
     }
 }
 
-type Current = Everything<1, 0>;
+type Current = Everything<1, 1>;
 
 fn calls(version: Version) -> HostCalls {
     HostCalls {
@@ -253,8 +263,9 @@ fn the_kernel_refuses_host_calls_of_another_major() {
 #[test]
 fn the_kernel_refuses_a_shell_built_for_an_abi_it_does_not_serve() {
     assert!(boot::<Everything<1, 0>>(host::VERSION).is_ok());
+    assert!(boot::<Everything<1, 1>>(host::VERSION).is_ok());
     assert!(matches!(
-        boot::<Everything<1, 1>>(host::VERSION),
+        boot::<Everything<1, 2>>(host::VERSION),
         Err(BootError::Version(_))
     ));
     assert!(matches!(

@@ -196,7 +196,7 @@ fn sys_apps_d_ts_has_the_dream_module_types_and_is_read_only() -> Result<(), Err
     ok(
         &mut term,
         "ls /sys | get name | to json --raw",
-        r#"["/sys/apps.d.ts","/sys/history","/sys/info","/sys/procs","/sys/src"]"#,
+        r#"["/sys/apps.d.ts","/sys/audit","/sys/history","/sys/info","/sys/procs","/sys/src"]"#,
     )?;
     ok(&mut term, "open /sys/apps.d.ts | describe", "string")?;
     ok(
