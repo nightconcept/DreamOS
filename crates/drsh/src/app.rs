@@ -245,6 +245,18 @@ mod names {
     pub const NO_ENGINE: &str = "drsh::app::no_engine";
 }
 
+pub(crate) fn is_fault_of_app(error: &Error, by_line: bool) -> bool {
+    match error.name() {
+        names::SYNTAX
+        | names::DEFINITION
+        | names::FAILED
+        | names::MEMORY_LIMIT
+        | names::BAD_VALUE => true,
+        names::TIME_LIMIT => !by_line,
+        _ => false,
+    }
+}
+
 /// The name of the error of an app call that Ctrl-C stopped.
 pub const INTERRUPTED_NAME: &str = names::INTERRUPTED;
 
@@ -414,6 +426,10 @@ impl Eval<'_> {
         } else {
             (call, false)
         })
+    }
+
+    pub(crate) fn line_time_is_tighter(&self) -> bool {
+        LINE_TIME.saturating_sub(self.app_time) < CALL_TIME
     }
 
     /// Add the time since `started` ([`crate::Host::monotonic_ms`]) to the line's

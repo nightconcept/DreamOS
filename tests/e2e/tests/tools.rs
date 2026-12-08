@@ -444,3 +444,106 @@ fn a_first_boot_moves_the_old_host_folder_too() -> Result<(), Error> {
     ok(&mut term, "apps | get name | to json --raw", r#"["greet"]"#)?;
     Ok(())
 }
+
+const WORKING: &str = r#"export default command({
+  name: "zz",
+  description: "Works",
+  run() { return 1; },
+});
+"#;
+
+fn top_level_spin(name: &str) -> String {
+    format!(
+        "for (;;) {{}}\nexport default command({{ name: \"{name}\", description: \"Spins\", run() {{ return 1; }} }});\n"
+    )
+}
+
+#[test]
+fn apps_fails_when_the_lines_time_runs_out_and_does_not_blame_a_working_tool() -> Result<(), Error>
+{
+    let dream = Dream::start()?;
+    for name in ["s1", "s2", "s3", "s4", "s5"] {
+        dream.install_app(name, &top_level_spin(name))?;
+    }
+    dream.install_app("zz", WORKING)?;
+    let mut term = session(&dream)?;
+    fails(
+        &mut term,
+        "apps",
+        "drsh::app::time_limit",
+        "the app `s5` was stopped: the apps of this line ran past their time limit of 10 s together",
+    )?;
+    ok(&mut term, "zz", "1")?;
+    Ok(())
+}
+
+const STUCK: &str = r#"export default command({
+  name: "stuck",
+  description: "Run one native built-in for days",
+  run() {
+    return "a".repeat(30000000).indexOf("a".repeat(1000000) + "b");
+  },
+});
+"#;
+
+#[test]
+fn apps_fails_when_the_engine_is_busy_and_does_not_blame_a_working_tool() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("stuck", STUCK)?;
+    dream.install_app("zz", WORKING)?;
+    let mut terms = Vec::new();
+    for _ in 0..4 {
+        terms.push(session(&dream)?);
+    }
+    for term in &mut terms {
+        term.send("stuck\r")?;
+    }
+    for term in &mut terms {
+        term.expect("drsh::app::time_limit", WAIT)?;
+        term.expect("\r\n\r\n", WAIT)?;
+    }
+    let term = &mut terms[0];
+    let got = out(term, "apps")?;
+    assert!(
+        got.starts_with("Error: drsh::app::busy\n"),
+        "the error of apps: {got}"
+    );
+    assert!(!got.contains("does not load"), "{got}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn the_boot_does_not_follow_symlinks_out_of_the_old_host_folder() -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let home = launch.temp_path().join("home");
+    let old = old_folder(&home);
+    put(&old, "greet", GREET.as_bytes())?;
+    let outside = launch.temp_path().join("outside");
+    put(&outside, "leak", b"SECRET-OUTSIDE-DREAM-HOME")?;
+    std::os::unix::fs::symlink(outside.join("leak"), old.join("leak"))?;
+    fs::create_dir_all(old.join("file-link"))?;
+    std::os::unix::fs::symlink(
+        outside.join("leak").join("main.ts"),
+        old.join("file-link").join("main.ts"),
+    )?;
+    let mut dream = launch.start()?;
+    dream.expect_stdout("Dream no longer reads it", WAIT)?;
+    let stdout = dream.stdout().to_owned();
+    assert!(
+        stdout.contains("moved 1 app into Dream's /apps: greet\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("did not move `leak`: it is a symbolic link")
+            && stdout.contains("did not move `file-link`: it is a symbolic link"),
+        "{stdout}"
+    );
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "ls /apps | get name | to json --raw",
+        r#"["/apps/greet"]"#,
+    )?;
+    Ok(())
+}

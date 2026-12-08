@@ -1103,10 +1103,13 @@ impl Eval<'_> {
                 crate::app::taken_name_reason(&source.name)
             ));
         }
+        let by_line = self.line_time_is_tighter();
         match self.load_app(source, at) {
             Ok(loaded) => Ok(loaded.info().description.clone()),
-            Err(e) if e.name() == crate::app::INTERRUPTED_NAME => Err(e),
-            Err(e) => Ok(format!("does not load: {}", e.message())),
+            Err(e) if crate::app::is_fault_of_app(&e, by_line) => {
+                Ok(format!("does not load: {}", e.message()))
+            }
+            Err(e) => Err(e),
         }
     }
 

@@ -242,8 +242,22 @@ pub fn old_apps(dir: &Path, max: u64) -> Option<Vec<OldApp>> {
         .filter_map(|e| e.file_name().into_string().ok())
         .filter(|name| drsh::is_app_name(name))
         .filter_map(|name| {
-            let path = dir.join(&name).join("main.ts");
-            path.is_file().then(|| OldApp {
+            let folder = dir.join(&name);
+            if fs::symlink_metadata(&folder).ok()?.is_symlink() {
+                return Some(OldApp {
+                    main: Err(LINK_REASON.to_owned()),
+                    name,
+                });
+            }
+            let path = folder.join("main.ts");
+            let kind = fs::symlink_metadata(&path).ok()?;
+            if kind.is_symlink() {
+                return Some(OldApp {
+                    main: Err(LINK_REASON.to_owned()),
+                    name,
+                });
+            }
+            kind.is_file().then(|| OldApp {
                 main: read_text(&path, max),
                 name,
             })
@@ -252,6 +266,8 @@ pub fn old_apps(dir: &Path, max: u64) -> Option<Vec<OldApp>> {
     apps.sort_by(|a, b| a.name.cmp(&b.name));
     Some(apps)
 }
+
+const LINK_REASON: &str = "it is a symbolic link, and Dream does not follow links out of its home";
 
 fn read_text(path: &Path, max: u64) -> Result<String, String> {
     let mut bytes = Vec::new();
