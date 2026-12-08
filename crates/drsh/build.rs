@@ -25,6 +25,48 @@ fn main() {
     let dest =
         PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("theme.rs");
     std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
+    write_own_source_for_sys_src();
+}
+
+fn write_own_source_for_sys_src() {
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let root = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets CARGO_MANIFEST_DIR"),
+    );
+    let mut files = vec!["Cargo.toml".to_owned(), "build.rs".to_owned()];
+    walk(&root, "src", &mut files);
+    files.sort();
+    let mut out = String::from(
+        "/// The source of drsh: each file's path in the crate and its text.\npub const SOURCES: &[(&str, &str)] = &[\n",
+    );
+    for file in files {
+        let full = root.join(&file);
+        let _ = writeln!(
+            out,
+            "    ({file:?}, include_str!({:?})),",
+            full.display().to_string()
+        );
+    }
+    out.push_str("];\n");
+    let dest =
+        PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR")).join("sources.rs");
+    std::fs::write(&dest, out).unwrap_or_else(|e| panic!("cannot write {}: {e}", dest.display()));
+}
+
+fn walk(root: &std::path::Path, dir: &str, files: &mut Vec<String>) {
+    let entries =
+        std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("cannot read {dir}: {e}"));
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("cannot read {dir}: {e}"));
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = format!("{dir}/{name}");
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            walk(root, &path, files);
+        } else {
+            files.push(path);
+        }
+    }
 }
 
 fn pascal(key: &str) -> String {

@@ -653,12 +653,18 @@ pub const ALL: &[Builtin] = &[
         ),
         "a list",
     ),
-    b(
-        "help",
-        System,
-        "List the commands, or show the help of one",
-        "help [command]",
-        ("help ls", "show the help of ls"),
+    flags(
+        b(
+            "help",
+            System,
+            "List the commands, or show the help of one",
+            "help [--source] [command]",
+            ("help ls", "show the help of ls"),
+        ),
+        &[(
+            "source",
+            "show the command's source, read-only: a builtin's Rust code, or an app's main.ts",
+        )],
     ),
     b(
         "history",

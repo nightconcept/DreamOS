@@ -672,7 +672,7 @@ compatibility), but the names are familiar:
 |---|---|
 | `/home` | Your files. The shell starts here. |
 | `/apps` | Userland TypeScript apps, one folder each, on the command path |
-| `/sys` | Live read-only views, made on demand and never stored: `procs`, `history`, `info`, and `apps.d.ts` (the `dream` module types, F5-02) |
+| `/sys` | Live read-only views, made on demand and never stored: `procs`, `history`, `info`, and `apps.d.ts` (the `dream` module types, F5-02); and `src/drsh`, the source of the running shell (F9-03, decision 0009) |
 | `/config` | Shell and system config: `/config/shell.toml` |
 | `/tmp` | Scratch space, empty at each boot |
 

@@ -98,7 +98,7 @@ const BUILTINS: [(&str, &str); 66] = [
     ("math avg", "<list> | math avg"),
     ("math min", "<list> | math min"),
     ("math max", "<list> | math max"),
-    ("help", "help [command]"),
+    ("help", "help [--source] [command]"),
     ("history", "history"),
     ("clear", "clear"),
     ("ps", "ps"),
