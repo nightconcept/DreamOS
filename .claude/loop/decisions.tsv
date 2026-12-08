@@ -31,3 +31,4 @@ time	item	decision	reason	evidence
 2026-12-08 01:22	F6-01	keep F6-01 held while the F9 chain runs	F9-03 (syscalls for apps) and F6-01 (app processes, app.send) both add app syscalls to the kernel, and F9-02 rewires how the kernel runs; parallel work would conflict; HANDOFF.md orders F9 before F6	docs/ROADMAP.md F9-02, F9-03, F6-01
 2026-12-08 01:22	F9-02	marked review: panel	it runs the kernel and shell on Wasmtime with rescue kernels: the kernel and its swap (orchestrate skill panel rule)	docs/ROADMAP.md F9-02
 2026-12-08 05:20	F9-02	let the r1 fixer push item/F9-02 and run Windows CI itself	the P0 was Windows-only and needed CI proof; reviewers run on Linux	the fixer prompt note; CI run 48055757726
+2026-12-08 05:22	F9-02	reset status to reviewing and reran the merge	the first merge was killed by the orchestrator command timeout (590 s) mid-suite, not by a failure; merges now run in the background with no timeout	target/loop/merge-F9-02-20261208-051051.log
