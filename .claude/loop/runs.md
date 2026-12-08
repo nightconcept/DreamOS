@@ -339,3 +339,8 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 06:38 | F9-03 | implementer | opus | item/F9-03 | done 1c6937b (just ready READY)
 - 2026-12-08 06:38 | F9-03 | reviewer | opus | item/F9-03 | started r1; pushed item/F9-03 and started CI on 1c6937b
 - 2026-12-08 06:38 | F9-03 | reviewer | opus | item/F9-03 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 06:54 | F9-03 | reviewer | opus | item/F9-03 | seat opus r1: CHANGES_REQUESTED (6 P1: interactive app freezes other sessions via fs lock; help --source fails 7 builtins; audit erasable; proc.kill own session; ...)
+- 2026-12-08 07:10 | F9-03 | reviewer | sonnet | item/F9-03 | seat sonnet r1: CHANGES_REQUESTED (help --source 7 builtins; call-limit test load-sensitive)
+- 2026-12-08 07:13 | F9-03 | reviewer | fable | item/F9-03 | seat fable r1: CHANGES_REQUESTED (term skips kernel; child limits; audit erase/hide; sys.fs /sys)
+- 2026-12-08 07:13 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r1 (panel merged; 11 P1; fs lock freeze is a redesign)
+- 2026-12-08 07:13 | F9-03 | fixer | opus | item/F9-03 | started r1
