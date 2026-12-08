@@ -314,3 +314,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 00:55 | F9-01 | fixer | sonnet | item/F9-01 | started r1
 - 2026-12-08 00:59 | F9-01 | fixer | sonnet | item/F9-01 | done cecdc3b (version check fixed; 9 kernel tests)
 - 2026-12-08 00:59 | F9-01 | reviewer | opus | item/F9-01 | started r2; pushed item/F9-01 and started CI on cecdc3b
+- 2026-12-08 01:03 | F9-01 | reviewer | opus | item/F9-01 | CHANGES_REQUESTED r2 (P1: kernel tests never check that a denied call is refused; record-then-Ok mutation survives)
+- 2026-12-08 01:03 | F9-01 | fixer | sonnet | item/F9-01 | started r2
