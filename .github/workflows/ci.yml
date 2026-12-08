@@ -44,6 +44,11 @@ jobs:
           shared-key: lint
           cache-on-failure: true
 
+      # The crate check runs `cargo metadata --offline`, which needs every
+      # target's crates. A branch with a cold cache has only the host's.
+      - name: Fetch crates (all targets)
+        run: cargo fetch --locked
+
       - name: Rust components
         run: rustup component add clippy rustfmt
 
@@ -85,6 +90,10 @@ jobs:
         with:
           shared-key: ci
           cache-on-failure: true
+
+      - name: Fetch crates (all targets)
+        if: steps.has.outputs.rust == 'true'
+        run: cargo fetch --locked
 
       - uses: taiki-e/install-action@v2
         if: steps.has.outputs.rust == 'true'
