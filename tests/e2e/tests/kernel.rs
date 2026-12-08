@@ -1,0 +1,187 @@
+//! F9-02: the DreamKernel and the shell run on Wasmtime under the
+//! supervisor. A trap or fuel that runs out fails only the line it stopped;
+//! sessions and state survive. The supervisor embeds a known-good kernel and
+//! shell: `dream rescue` boots with them when the stored active kernel cannot
+//! start, and a stored shell is refused, as the shell is sealed.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use dream_e2e::{Dream, Error, Launch, Terminal, dream_bin, plain};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn session(dream: &Dream) -> Result<Terminal, Error> {
+    let mut term = dream.terminal_sized(120, 40)?;
+    term.expect("❯", WAIT)?;
+    Ok(term)
+}
+
+fn out(term: &mut Terminal, line: &str) -> Result<String, Error> {
+    Ok(plain(&term.output_of(line, WAIT)?).replace("\r\n", "\n"))
+}
+
+fn ok(term: &mut Terminal, line: &str, expected: &str) -> Result<(), Error> {
+    assert_eq!(out(term, line)?, expected, "the output of {line:?}");
+    Ok(())
+}
+
+fn with_fault(fault: &str) -> Result<Dream, Error> {
+    Dream::launch()?.env("DREAM_FAULT", fault).start()
+}
+
+fn modules(launch: &Launch) -> PathBuf {
+    launch
+        .temp_path()
+        .join("home")
+        .join("computers")
+        .join("default")
+        .join("kernel")
+}
+
+fn built_kernel() -> PathBuf {
+    let target = dream_bin()
+        .parent()
+        .and_then(|debug| debug.parent())
+        .expect("dream is in <target>/debug")
+        .to_path_buf();
+    target
+        .join("wasm")
+        .join("wasm32-unknown-unknown")
+        .join("release")
+        .join("dream_kernel.wasm")
+}
+
+fn a_fault_fails_only_its_line(fault: &str, name: &str, message: &str) -> Result<(), Error> {
+    let dream = with_fault(&format!("{fault}:boom"))?;
+    let mut other = session(&dream)?;
+    ok(&mut other, "let y = 7", "")?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "let x = 5", "")?;
+    ok(&mut term, "\"kept\" | save kept.txt", "")?;
+    let got = out(&mut term, "mkdir half | \"x\" | save half/boom.txt")?;
+    assert!(
+        got.starts_with(&format!("Error: {name}\n  × {message}")),
+        "{fault}: {got}"
+    );
+    ok(&mut term, "$x", "5")?;
+    ok(&mut term, "[(ls).name] | to text", "[\"kept.txt\"]")?;
+    ok(&mut term, "\"after\" | save after.txt", "")?;
+    ok(&mut other, "$y", "7")?;
+    ok(
+        &mut other,
+        "[(ls).name] | to text",
+        "[\"after.txt\", \"kept.txt\"]",
+    )?;
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "[(ls).name] | to text",
+        "[\"after.txt\", \"kept.txt\"]",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn a_kernel_trap_fails_only_its_line_and_sessions_survive() -> Result<(), Error> {
+    a_fault_fails_only_its_line(
+        "kernel-trap",
+        "dream::kernel::trap",
+        "the DreamKernel stopped with an error in a system call of this line; Dream went back to the last saved state, and nothing of the line was saved",
+    )
+}
+
+#[test]
+fn a_kernel_out_of_fuel_fails_only_its_line_and_sessions_survive() -> Result<(), Error> {
+    a_fault_fails_only_its_line(
+        "kernel-fuel",
+        "dream::kernel::out_of_fuel",
+        "the DreamKernel ran out of fuel in a system call of this line; Dream went back to the last saved state, and nothing of the line was saved",
+    )
+}
+
+#[test]
+fn a_shell_out_of_fuel_fails_only_its_line_and_sessions_survive() -> Result<(), Error> {
+    a_fault_fails_only_its_line(
+        "shell-fuel",
+        "drsh::shell::out_of_fuel",
+        "the line ran out of fuel: the shell did more work than one line may; it was stopped, and nothing of it was saved",
+    )
+}
+
+#[test]
+fn a_kernel_trap_is_logged_with_why() -> Result<(), Error> {
+    let dream = with_fault("kernel-trap:boom")?;
+    let mut term = session(&dream)?;
+    out(&mut term, "\"x\" | save boom.txt")?;
+    dream.expect_stderr("the DreamKernel stopped", WAIT)?;
+    dream.expect_stderr("it restarts", WAIT)?;
+    Ok(())
+}
+
+#[test]
+fn dream_up_boots_with_the_stored_active_kernel() -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    fs::copy(built_kernel(), dir.join("kernel.wasm"))?;
+    let mut dream = launch.start()?;
+    dream.expect_stdout("Kernel:", WAIT)?;
+    dream.expect_stdout("active, ", WAIT)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "\"hi\" | save a.txt; open a.txt", "hi")?;
+    Ok(())
+}
+
+#[test]
+fn a_stored_kernel_that_cannot_start_fails_up_and_rescue_boots_the_built_in_one()
+-> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    let stored = dir.join("kernel.wasm");
+    fs::write(&stored, b"not a kernel")?;
+
+    let up = launch.start();
+    let Err(error) = up else {
+        panic!("dream up started with a broken active kernel");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("cannot start the active kernel")
+            && error.contains("`dream rescue` starts Dream with the kernel built into this dream"),
+        "{error}"
+    );
+
+    let launch = Dream::launch()?.args(["rescue", "--port", "0"]);
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("kernel.wasm"), b"not a kernel")?;
+    let mut dream = launch.start()?;
+    dream.expect_stdout("Kernel:", WAIT)?;
+    dream.expect_stdout("built-in (rescue); the active kernel", WAIT)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "\"saved\" | save a.txt", "")?;
+    ok(&mut term, "open a.txt", "saved")?;
+    assert_eq!(fs::read(dir.join("kernel.wasm"))?, b"not a kernel");
+    Ok(())
+}
+
+#[test]
+fn a_stored_shell_is_refused_as_the_shell_is_sealed() -> Result<(), Error> {
+    let launch = Dream::launch()?;
+    let dir = modules(&launch);
+    fs::create_dir_all(&dir)?;
+    fs::write(dir.join("shell.wasm"), b"an unsigned shell")?;
+    let dream = launch.start()?;
+    dream.expect_stderr("the shell is sealed: ", WAIT)?;
+    dream.expect_stderr(
+        "is not a shell signed for a Dream release, so the built-in shell runs",
+        WAIT,
+    )?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "1 + 1", "2")?;
+    Ok(())
+}
