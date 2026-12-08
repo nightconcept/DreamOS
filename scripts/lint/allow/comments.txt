@@ -64,22 +64,6 @@ crates/dream/build.rs	/// `2026-12-04 a1b2c3d`, empty for a release build, or `u
 crates/dream/build.rs	/// tags (a release tag turns the stamp off).
 crates/dream/src/banner.rs	// Labels pad to the width of `Network:`, like vite.
 crates/dream/src/banner.rs	/// Paint a URL in the URL role, with its port in the port role.
-crates/dream/src/boot.rs	//!
-crates/dream/src/boot.rs	//!
-crates/dream/src/boot.rs	//!
-crates/dream/src/boot.rs	//!   are never stored (see `fs.rs`), so the boot makes nothing there.
-crates/dream/src/boot.rs	//! - `/apps`: userland TypeScript apps, one folder each (`/apps/<name>/main.ts`).
-crates/dream/src/boot.rs	//! - `/config`: the shell and system config (`/config/shell.toml`).
-crates/dream/src/boot.rs	//! - `/home`: your files. The shell starts here.
-crates/dream/src/boot.rs	//! - `/sys`: live views that are read-only. drsh makes them on demand; they
-crates/dream/src/boot.rs	//! - `/tmp`: scratch space, empty at each boot.
-crates/dream/src/boot.rs	//! Dream's layout is its own, not POSIX:
-crates/dream/src/boot.rs	//! The boot of a computer: the layout of Dream's own filesystem.
-crates/dream/src/boot.rs	//! [`boot`] runs on the filesystem as the store gives it: empty for a new
-crates/dream/src/boot.rs	//! `/tmp`, and commits that as one unit. Everything else it keeps.
-crates/dream/src/boot.rs	//! computer, or as it was saved (from F3-02 on). It makes each missing top
-crates/dream/src/boot.rs	//! folder and a commented `/config/shell.toml` if there is none, empties
-crates/dream/src/boot.rs	/// The commented defaults of `/config/shell.toml`, made on the first boot.
 crates/dream/src/fault.rs	// Once: the panic path itself must not panic again.
 crates/dream/src/fault.rs	//!
 crates/dream/src/fault.rs	//!
@@ -120,147 +104,6 @@ crates/dream/src/fault.rs	//! wall clock is `<minutes>` later than the one befor
 crates/dream/src/fault.rs	//! when its timer fires. `wait-accept`, `wait-before-commit`,
 crates/dream/src/fault.rs	/// The point, the text, and whether it is in a waiting line's commit.
 crates/dream/src/fault.rs	/// The transition on this thread has the input the plan names.
-crates/dream/src/fs.rs	// A deep mark above it (or on it) already covers it.
-crates/dream/src/fs.rs	// A deep mark below another one is part of it.
-crates/dream/src/fs.rs	// A folder sorts before every path below it.
-crates/dream/src/fs.rs	// A line depends on what it changes, and all below it.
-crates/dream/src/fs.rs	// A new `modified` time on `c`: seen by a line that used `c`, or
-crates/dream/src/fs.rs	// An error here would have lost the node: the tree stays torn.
-crates/dream/src/fs.rs	// An undo does not mend a torn tree: it keeps the mark.
-crates/dream/src/fs.rs	// Nothing between the change and its undo record can panic.
-crates/dream/src/fs.rs	// Only the name changes size.
-crates/dream/src/fs.rs	// The node moves; nothing is copied. `to`'s folder is not inside
-crates/dream/src/fs.rs	// The parent's path, then `/name/…` below it.
-crates/dream/src/fs.rs	// `c` and all below it changed: so did each entry below it.
-crates/dream/src/fs.rs	// `from` (checked above), so it is still there.
-crates/dream/src/fs.rs	// drsh charged the bytes and entries below `from` as work first.
-crates/dream/src/fs.rs	// listed a folder above it.
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//!
-crates/dream/src/fs.rs	//! # A panic in a change
-crates/dream/src/fs.rs	//! # Concurrency
-crates/dream/src/fs.rs	//! ([`Fs::transition`]), then calls [`Fs::durable`]. If the store fails,
-crates/dream/src/fs.rs	//! (`/home /apps /config /tmp`) at each boot.
-crates/dream/src/fs.rs	//! A change of the tree and the record of its undo are two steps. While
-crates/dream/src/fs.rs	//! A line that commits is staged here ([`Fs::end`]); the session commits the
-crates/dream/src/fs.rs	//! A line that waits (`sleep`) is different: it ran against the tree at
-crates/dream/src/fs.rs	//! A line's changes are one unit, and units commit in one global order: the
-crates/dream/src/fs.rs	//! Dream's own filesystem: a tree in memory that all sessions of the
-crates/dream/src/fs.rs	//! Limits (see "Files" in `docs/repo/drsh.md`): [`MAX_FILE`] bytes for one
-crates/dream/src/fs.rs	//! [`Fs::resume`] checks them: if one of them changed a path the line used,
-crates/dream/src/fs.rs	//! [`Fs::revert`] undoes them, so the tree never holds what the store lost.
-crates/dream/src/fs.rs	//! [`FsError::ReadOnly`], and finds nothing there.
-crates/dream/src/fs.rs	//! [`MAX_PATH`] bytes for a path. Every change checks them, also when a
-crates/dream/src/fs.rs	//! `/sys` is never stored here. drsh makes its live views on demand, and
-crates/dream/src/fs.rs	//! `seq` ([`Store::changed_since`](crate::store::Store::changed_since)), and
-crates/dream/src/fs.rs	//! `session.rs`), so a torn tree is never committed.
-crates/dream/src/fs.rs	//! again, and every path the line read or changed. Each commit records the
-crates/dream/src/fs.rs	//! and folders, [`MAX_DEPTH`] folders deep, [`MAX_NAME`] bytes for a name and
-crates/dream/src/fs.rs	//! and kept in step with it. It is never the host's filesystem, and it has
-crates/dream/src/fs.rs	//! begins the store's transaction and reads the paths of the commits after
-crates/dream/src/fs.rs	//! commit `seq`, but it commits only when the wait ends. So [`Fs::end`]
-crates/dream/src/fs.rs	//! commit sequence `seq`. A session holds the lock for a whole update, so a
-crates/dream/src/fs.rs	//! computer share, loaded from the [`Store`](crate::store::Store) at boot
-crates/dream/src/fs.rs	//! drops the whole tree and loads it again from the store (see "Panics" in
-crates/dream/src/fs.rs	//! file, [`MAX_TOTAL`] bytes for all files and names, [`MAX_ENTRIES`] files
-crates/dream/src/fs.rs	//! it applies nothing and fails with [`FsError::Changed`]. Otherwise it does
-crates/dream/src/fs.rs	//! line that does not wait runs and commits with nothing in between.
-crates/dream/src/fs.rs	//! no mapping to host paths at all. `boot.rs` makes the layout
-crates/dream/src/fs.rs	//! one runs, the filesystem is *torn* ([`Fs::torn`]): a panic between the
-crates/dream/src/fs.rs	//! one unit. It never writes back a stale copy of a path.
-crates/dream/src/fs.rs	//! paths it changed in the store's journal. When the wait ends, the session
-crates/dream/src/fs.rs	//! staged lines to the store with the rest of its transition
-crates/dream/src/fs.rs	//! steps (a bug) leaves a change that no undo can find. The session then
-crates/dream/src/fs.rs	//! the operations again, each with all its limit checks, and stages them as
-crates/dream/src/fs.rs	//! this store refuses every change at or below `/sys` with
-crates/dream/src/fs.rs	//! undoes its changes and keeps a [`Parked`] line: the operations to do
-crates/dream/src/fs.rs	//! waiting line's changes are applied at its end.
-crates/dream/src/fs.rs	/// A change and its undo record are half done (see "A panic in a
-crates/dream/src/fs.rs	/// A clone is a deep copy. Only `copy` makes one, and drsh charges its
-crates/dream/src/fs.rs	/// A commit: only the entry's `modified` time changed, not what it is
-crates/dream/src/fs.rs	/// A line that committed in memory, staged until the store has it.
-crates/dream/src/fs.rs	/// A mark from the journal. A path that is not normal (it cannot be, as
-crates/dream/src/fs.rs	/// A path that a commit changed, or that a line used.
-crates/dream/src/fs.rs	/// Checks for a move or copy of `from` to `to`: `to` is new, its
-crates/dream/src/fs.rs	/// Does the commit change `self` touch what the line used, `used`?
-crates/dream/src/fs.rs	/// Facts about this node and all below it, named `name`: bytes (text and
-crates/dream/src/fs.rs	/// Fail if adding `bytes` and `entries` (and taking away `freed`) would
-crates/dream/src/fs.rs	/// Is this path `/sys` or below it?
-crates/dream/src/fs.rs	/// Lines that committed in memory and wait for the store, oldest first.
-crates/dream/src/fs.rs	/// Log the changes by their folders (see [`MAX_CHANGED`]): replace each
-crates/dream/src/fs.rs	/// One operation of a line, to do again when a waiting line commits.
-crates/dream/src/fs.rs	/// Paths the line changed, for the commit log: `true` is a deep mark,
-crates/dream/src/fs.rs	/// Paths the line read or changed. `true` is a deep mark (the path and
-crates/dream/src/fs.rs	/// Put `new` at `parts` (or remove what is there, for `None`), keep the
-crates/dream/src/fs.rs	/// Put this node back at the path (or remove what is there, for `None`).
-crates/dream/src/fs.rs	/// Stage the line's changes as the next commit, with the paths it
-crates/dream/src/fs.rs	/// The absolute path of `parts` (`/` for the root).
-crates/dream/src/fs.rs	/// The entries at `parts` and below it, as stored rows. None if there
-crates/dream/src/fs.rs	/// The entry at `.0` moved to `.1`: move it back.
-crates/dream/src/fs.rs	/// The entry at the path had this `modified` time.
-crates/dream/src/fs.rs	/// The folder's entries at `parts`.
-crates/dream/src/fs.rs	/// The last commit before the line ran.
-crates/dream/src/fs.rs	/// The last commit, staged ones included. Commits are numbered in the
-crates/dream/src/fs.rs	/// The line that runs now.
-crates/dream/src/fs.rs	/// The line used more than [`MAX_USED`] paths: it used all of `/`.
-crates/dream/src/fs.rs	/// The line used too many paths to list: any later commit fails it.
-crates/dream/src/fs.rs	/// The marks to check at the end of a wait.
-crates/dream/src/fs.rs	/// The most distinct paths a line records. A line that uses more is kept as
-crates/dream/src/fs.rs	/// The most paths one commit logs, a path counting once. A line that
-crates/dream/src/fs.rs	/// The names of the folders in this folder.
-crates/dream/src/fs.rs	/// The parent of `parts` must be a folder.
-crates/dream/src/fs.rs	/// The parts of a path to change: `/sys` and all below it are read-only.
-crates/dream/src/fs.rs	/// The parts of a path to read: nothing is stored at or below `/sys`.
-crates/dream/src/fs.rs	/// The parts of an absolute path. drsh sends normal paths; this checks
-crates/dream/src/fs.rs	/// The paths it changed, as the journal records them.
-crates/dream/src/fs.rs	/// The paths to record in the journal.
-crates/dream/src/fs.rs	/// The record of the line that runs now.
-crates/dream/src/fs.rs	/// The root and the top folders of the layout stay.
-crates/dream/src/fs.rs	/// The store has a row for the root.
-crates/dream/src/fs.rs	/// The top folder of the live views, which is never stored.
-crates/dream/src/fs.rs	/// This node alone (not what is below it) as a stored row at `path`.
-crates/dream/src/fs.rs	/// Undo changes, newest first, so each parent comes back before its
-crates/dream/src/fs.rs	/// Undo the line's changes, and forget the line.
-crates/dream/src/fs.rs	/// Undo the line's changes.
-crates/dream/src/fs.rs	/// What [`Fs::set`] replaced, to undo a change.
-crates/dream/src/fs.rs	/// [`Fs::put`], logged for an undo, and marked as changed.
-crates/dream/src/fs.rs	/// again, with the name, path and depth limits, so no other path can reach
-crates/dream/src/fs.rs	/// all below it); a deep mark covers a shallow one, so a path is one
-crates/dream/src/fs.rs	/// and the longest such path, in bytes (`/name/…`). A loop with a stack.
-crates/dream/src/fs.rs	/// as in `used`. At most [`MAX_CHANGED`] of them.
-crates/dream/src/fs.rs	/// at the deepest level becomes a mark of its folder and all below it,
-crates/dream/src/fs.rs	/// be too deep or too long. Gives the facts about `from`.
-crates/dream/src/fs.rs	/// bytes and entries as work first. Its recursion is bounded by [`MAX_DEPTH`].
-crates/dream/src/fs.rs	/// change" above).
-crates/dream/src/fs.rs	/// changed. A line that changed nothing is no commit.
-crates/dream/src/fs.rs	/// changes more is logged by the folders that hold its changes: each mark
-crates/dream/src/fs.rs	/// child.
-crates/dream/src/fs.rs	/// entry whichever marks it got.
-crates/dream/src/fs.rs	/// every mark below it, which is dropped.
-crates/dream/src/fs.rs	/// exist. Logs nothing and checks no limit.
-crates/dream/src/fs.rs	/// folder exists, it is not inside `from`, and no path below it would
-crates/dream/src/fs.rs	/// happened while it waited, and only then.
-crates/dream/src/fs.rs	/// is nothing there. A loop with a stack.
-crates/dream/src/fs.rs	/// it (for a folder, not its entries).
-crates/dream/src/fs.rs	/// level by level, until at most half of this many are left. So a line
-crates/dream/src/fs.rs	/// mark at the deepest level by a deep mark of its folder, until at
-crates/dream/src/fs.rs	/// most half of [`MAX_CHANGED`] marks are left. A deep mark covers
-crates/dream/src/fs.rs	/// names), entries, the most parts of a path below it (itself is 1),
-crates/dream/src/fs.rs	/// one deep mark on `/` (the whole filesystem): it fails if any commit
-crates/dream/src/fs.rs	/// one order they happen.
-crates/dream/src/fs.rs	/// only [`path_of`] writes them) counts as a change of every path.
-crates/dream/src/fs.rs	/// or what is in it. A line: it used the entry only, not what is in
-crates/dream/src/fs.rs	/// pass a limit.
-crates/dream/src/fs.rs	/// that changes 300 files in `/home/q` logs `/home/q`, and only lines that
-crates/dream/src/fs.rs	/// the tree.
-crates/dream/src/fs.rs	/// usage counts, and give back the old node. The parent folder must
-crates/dream/src/fs.rs	/// use `/home/q` conflict with it.
 crates/dream/src/home.rs	//! `DREAM_HOME`: where Dream keeps its settings and computers on the host.
 crates/dream/src/home.rs	/// Write `text` to a new file at `path`. An existing file is kept.
 crates/dream/src/home.rs	/// `%APPDATA%\dream` on Windows.
@@ -322,193 +165,45 @@ crates/dream/src/main.rs	/// exposes Dream's terminal on the network with no aut
 crates/dream/src/main.rs	/// nothing. `None` when there is no such route.
 crates/dream/src/main.rs	/// taken, the next free port is used (0 lets the OS pick)
 crates/dream/src/main.rs	/// this inside a container or on a trusted network
-crates/dream/src/session.rs	// (each commit logs at least one), so the line fails anyway: retention
 crates/dream/src/session.rs	// A Ctrl-C in the update's own keys is the editor's, not a stop.
 crates/dream/src/session.rs	// A Ctrl-C stopped an app call: the Ctrl-C key that did it is dropped,
-crates/dream/src/session.rs	// A dropped line's changes were set aside: dropping them is all.
-crates/dream/src/session.rs	// A failure keeps `broken`: every line fails until a reload works.
 crates/dream/src/session.rs	// A kill ends the session before any queued key runs. The wake-up is
-crates/dream/src/session.rs	// A line still waiting when the session ends (it was killed, or its
-crates/dream/src/session.rs	// A line that never took the filesystem changed nothing in it.
-crates/dream/src/session.rs	// A login changes the machine's last login. The store is held only
-crates/dream/src/session.rs	// A store that cannot read the session gives a new one: the saved
-crates/dream/src/session.rs	// A waiting line checks the paths of the commits after the one it ran at.
-crates/dream/src/session.rs	// Apps arrive with the app runtime (F5, F6). Until then none can run.
-crates/dream/src/session.rs	// Checked again: another socket may have opened meanwhile.
-crates/dream/src/session.rs	// If retention dropped some of them, more than `MAX_LOG` paths came after
-crates/dream/src/session.rs	// It commits with the rest of the session start's transition.
 crates/dream/src/session.rs	// Messages that came while an update ran, in order.
-crates/dream/src/session.rs	// The check reads the journal inside the store's transaction, which
-crates/dream/src/session.rs	// The newest lines since the last save (at most what is kept).
 crates/dream/src/session.rs	// The page keeps the key, to go on with this session when it reconnects.
-crates/dream/src/session.rs	// The transition is saved; only old records stay longer.
-crates/dream/src/session.rs	// `booted` is an `Instant`: a monotonic clock.
 crates/dream/src/session.rs	// kept until read, so one that came during an update is still here.
-crates/dream/src/session.rs	// never hides a conflict.
-crates/dream/src/session.rs	// none.
-crates/dream/src/session.rs	// one stays in the store. One that cannot read the history gives
-crates/dream/src/session.rs	// socket closed) is stopped: its changes, set aside, are dropped
-crates/dream/src/session.rs	// stays open to the end of the update: nothing commits in between.
-crates/dream/src/session.rs	// with `parked`, as Ctrl-C does.
 crates/dream/src/session.rs	// with the keys typed before it, as a running line drops them.
-crates/dream/src/session.rs	// with the machine, so taking the machine here keeps the order.
 crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!
-crates/dream/src/session.rs	//!   `fs.rs`), the update's end drops the filesystem and loads it again
-crates/dream/src/session.rs	//!   computer, right away, rolls back the store's transaction and loads the
-crates/dream/src/session.rs	//!   fails. If it cut a filesystem change in two (the tree is torn, see
-crates/dream/src/session.rs	//!   filesystem and the last login again from the store.
-crates/dream/src/session.rs	//!   from the store, and the session ends: nothing of the update is saved
-crates/dream/src/session.rs	//!   holds the computer (its mutex is poisoned). The next lock of the
-crates/dream/src/session.rs	//!   or sent.
-crates/dream/src/session.rs	//! # Locks
-crates/dream/src/session.rs	//! # Panics
 crates/dream/src/session.rs	//! # Saved sessions
-crates/dream/src/session.rs	//! (the filesystem and the last login), then the store. An update takes
-crates/dream/src/session.rs	//! - A panic inside a line is caught by drsh's per-line guard; the line
-crates/dream/src/session.rs	//! - A panic that nothing catches ends the session's update thread while it
-crates/dream/src/session.rs	//! A panic is a bug, and no input reaches one today. If one happens, the
-crates/dream/src/session.rs	//! All sessions share one [`Computer`]: its filesystem, its store and its
 crates/dream/src/session.rs	//! Each session has a key, which the server sends as the first message, a
-crates/dream/src/session.rs	//! Either way the computer goes on from its last commit, and the session
-crates/dream/src/session.rs	//! The computer has two locks, always taken in this order: the machine
-crates/dream/src/session.rs	//! The other messages wait and are handled in order when the update ends.
 crates/dream/src/session.rs	//! a new session and a new key.
-crates/dream/src/session.rs	//! an app from `/apps`, found in a snapshot of the committed `/apps`)
-crates/dream/src/session.rs	//! and `panic-in-commit:<text>` (debug builds, see `fault.rs`) test both.
 crates/dream/src/session.rs	//! back. Session variables (`let`) are not saved, as in Nushell. A key that
 crates/dream/src/session.rs	//! binary JSON `{"session":"<key>"}`. The page keeps it for its tab and
-crates/dream/src/session.rs	//! commits with nothing in between. A line that waits commits when its wait ends, and only if no
-crates/dream/src/session.rs	//! end of the update. It takes the store only for a moment to journal its
-crates/dream/src/session.rs	//! filesystem through a long app call. Each update runs on a blocking
-crates/dream/src/session.rs	//! holds it to the end of the update, so a line that does not wait runs and
-crates/dream/src/session.rs	//! input, and then at its end to commit (or from the begin of a waiting
 crates/dream/src/session.rs	//! is unknown, or that an open socket already uses (a duplicated tab), gets
-crates/dream/src/session.rs	//! line's check to that commit). So a line that uses no file (`echo`, or
-crates/dream/src/session.rs	//! list of processes. Once an update uses the filesystem, its session
-crates/dream/src/session.rs	//! never waits for another session's line, even one that holds the
 crates/dream/src/session.rs	//! opens its next socket with `/ws/terminal?session=<key>`, so a tab that
-crates/dream/src/session.rs	//! other commit changed a path it used (see "Concurrency" in `fs.rs`).
 crates/dream/src/session.rs	//! reconnects (after a restart, too) gets its history and current folder
-crates/dream/src/session.rs	//! state in memory may hold half of a line, so it is never committed:
-crates/dream/src/session.rs	//! that hit the bug ends with a message. `DREAM_FAULT=panic-in-change:<text>`
-crates/dream/src/session.rs	//! the machine only when it first uses the filesystem, and holds it to the
-crates/dream/src/session.rs	//! the session reads its socket meanwhile: Ctrl-C while a line runs raises
-crates/dream/src/session.rs	//! the session's [`Interrupt`], which stops the line's app call at once.
-crates/dream/src/session.rs	//! thread (`spawn_blocking`), so a long one holds up no tokio worker, and
-crates/dream/src/session.rs	/// "Transitions" above). The filesystem is locked from its first use to
 crates/dream/src/session.rs	/// (with the store's error), and nothing of the update was kept or sent.
-crates/dream/src/session.rs	/// 1,000 sessions used last. The files and the last login are the current
 crates/dream/src/session.rs	/// A new session key: 32 hex digits from the process's random hash keys.
-crates/dream/src/session.rs	/// A panic left the state in memory unknown: load it again before use.
 crates/dream/src/session.rs	/// A socket message, as `socket.recv()` gives it.
 crates/dream/src/session.rs	/// Ctrl-C for this session's app calls.
-crates/dream/src/session.rs	/// Drop the state in memory and load the committed computer again.
 crates/dream/src/session.rs	/// End the session because its update saved nothing, and say why.
-crates/dream/src/session.rs	/// End the update: commit its transition to the store before its
-crates/dream/src/session.rs	/// Held from the begin of a waiting line's check to the commit.
-crates/dream/src/session.rs	/// Held while this process runs the computer: one writer.
-crates/dream/src/session.rs	/// How an input is journaled, if it can run a line: its kind and data.
-crates/dream/src/session.rs	/// Is this a session key that [`new_key`] could make?
-crates/dream/src/session.rs	/// Lock a mutex whose data each change leaves whole (the open sessions):
-crates/dream/src/session.rs	/// Lock the machine. If a panic poisoned it, or a reload failed before,
-crates/dream/src/session.rs	/// Note input now, for the idle time in `ps`.
-crates/dream/src/session.rs	/// One open session, as `ps` lists it.
-crates/dream/src/session.rs	/// Run one drsh update as one transition, on this thread (see
 crates/dream/src/session.rs	/// Run one update on a blocking thread, and read the socket while it runs:
 crates/dream/src/session.rs	/// Runs the apps, and stops them on Ctrl-C.
 crates/dream/src/session.rs	/// Tell the page that another session ended this one, and close the socket.
-crates/dream/src/session.rs	/// The `main.ts` of the app `name` in Dream's own `/apps`.
-crates/dream/src/session.rs	/// The `main.ts` of the app `name` in `/apps`, seen as in
-crates/dream/src/session.rs	/// The apps in `fs`'s `/apps`: each folder with a `main.ts` file.
-crates/dream/src/session.rs	/// The apps of Dream's own `/apps` as last committed: each name and the
 crates/dream/src/session.rs	/// The close code of a refused socket: 1013, "try again later".
-crates/dream/src/session.rs	/// The committed apps of `/apps`, for lines that do not hold the
-crates/dream/src/session.rs	/// The filesystem changes of a line that waits.
-crates/dream/src/session.rs	/// The filesystem, locked until the update ends.
-crates/dream/src/session.rs	/// The first state of the session: the shared history, in the saved
-crates/dream/src/session.rs	/// The history count (`State::history_count`) the store has, and the
-crates/dream/src/session.rs	/// The host for one update: the session, and the machine and the store,
-crates/dream/src/session.rs	/// The key of its saved session.
-crates/dream/src/session.rs	/// The key of this session's saved state.
-crates/dream/src/session.rs	/// The keys of the line that waits, for `DREAM_FAULT` (see `fault.rs`).
-crates/dream/src/session.rs	/// The last committed session start.
-crates/dream/src/session.rs	/// The last login: with the machine the update holds, or else with
-crates/dream/src/session.rs	/// The machine, locked until the update ends.
 crates/dream/src/session.rs	/// The meaning of a socket message. After a Ctrl-C that stopped an app
-crates/dream/src/session.rs	/// The names of the apps in `/apps`: as this update sees them if it
-crates/dream/src/session.rs	/// The session start to record, with the transition.
-crates/dream/src/session.rs	/// The session that killed it.
-crates/dream/src/session.rs	/// The session that killed this one, if one did.
-crates/dream/src/session.rs	/// The shared history and the saved folder (if the session goes on
 crates/dream/src/session.rs	/// The size in a binary control message, if it is a resize.
-crates/dream/src/session.rs	/// The store failed during the update.
-crates/dream/src/session.rs	/// The store is pruned at boot, and after each transition that takes the
-crates/dream/src/session.rs	/// The store, locked. If a panic poisoned it, its open transaction (if
-crates/dream/src/session.rs	/// Wakes the session when another one kills it.
 crates/dream/src/session.rs	/// What a socket gets when [`MAX_SESSIONS`] are open.
 crates/dream/src/session.rs	/// What a socket message means to the session.
-crates/dream/src/session.rs	/// What the store keeps of its past (PRD D-05; "Retention" in
 crates/dream/src/session.rs	/// Why a line that hit a bug saved nothing.
-crates/dream/src/session.rs	/// [`Line::logical_apps`].
-crates/dream/src/session.rs	/// `/apps` may have changed in `fs`: take a new snapshot of it.
-crates/dream/src/session.rs	/// `docs/repo/architecture.md`): the newest 10,000 commit records and
 crates/dream/src/session.rs	/// a Ctrl-C (or the socket closing) raises the session's interrupt, and
-crates/dream/src/session.rs	/// a line that only runs an app takes no lock to find it.
-crates/dream/src/session.rs	/// a panic while it was held (a bug) cannot leave half a change, so the
-crates/dream/src/session.rs	/// any) is rolled back first: it held half of a transition.
 crates/dream/src/session.rs	/// call (`drop_ctrl_c`), the keys up to and including the next Ctrl-C are
-crates/dream/src/session.rs	/// completed inputs, the shared history that a session loads, and the
 crates/dream/src/session.rs	/// dropped.
-crates/dream/src/session.rs	/// each locked once the update needs it (the machine first).
-crates/dream/src/session.rs	/// each other.
 crates/dream/src/session.rs	/// every message is queued for after the update. `None` if the update
-crates/dream/src/session.rs	/// folder it goes on from, or at home.
-crates/dream/src/session.rs	/// folder it has (`None` before the session is saved).
-crates/dream/src/session.rs	/// from a saved one) to start with, until the session starts.
-crates/dream/src/session.rs	/// holds the machine (its own changes too), else as last committed. So
-crates/dream/src/session.rs	/// input id or the commit sequence past a multiple of this.
-crates/dream/src/session.rs	/// load it again from the store first (see "Panics" above). It may lock
-crates/dream/src/session.rs	/// lock is still used.
-crates/dream/src/session.rs	/// machine.
-crates/dream/src/session.rs	/// output is sent. On an error nothing of it is kept.
 crates/dream/src/session.rs	/// panicked (a bug), or if the store could not commit it: the session ends
-crates/dream/src/session.rs	/// state: always kept whole.
-crates/dream/src/session.rs	/// text of its `main.ts`.
-crates/dream/src/session.rs	/// the end of the update. An error means the store failed: nothing of
-crates/dream/src/session.rs	/// the lock for just this look.
-crates/dream/src/session.rs	/// the store too: the machine always comes first, so no two locks wait on
-crates/dream/src/session.rs	/// the update was kept, and its output must not be sent.
-crates/dream/src/store/mod.rs	//!
-crates/dream/src/store/mod.rs	//!
-crates/dream/src/store/mod.rs	//!
-crates/dream/src/store/mod.rs	//!
-crates/dream/src/store/mod.rs	//!   ([`Retention`], decision 0001 point 4, PRD D-05).
-crates/dream/src/store/mod.rs	//!   [`Store::prune`] drops what the retention policy no longer keeps
-crates/dream/src/store/mod.rs	//!   concurrency check: a waiting line commits only if no commit after the
-crates/dream/src/store/mod.rs	//!   durably, before it runs (decision 0001, PRD §5 step 1).
-crates/dream/src/store/mod.rs	//!   history and folder, and the last login (PRD §5 step 5).
-crates/dream/src/store/mod.rs	//!   inside the writer's transaction, so nothing can commit in between.
-crates/dream/src/store/mod.rs	//!   one it ran at changed a path it used. The check reads the journal
-crates/dream/src/store/mod.rs	//!   record for each line, the files the lines changed, the session's
-crates/dream/src/store/mod.rs	//! - [`Store::accept`] appends an accepted input to the ordered journal,
-crates/dream/src/store/mod.rs	//! - [`Store::begin`] and [`Store::changed_since`] are the F2-04
-crates/dream/src/store/mod.rs	//! - [`Store::commit`] commits one shell transition atomically: one commit
-crates/dream/src/store/mod.rs	//! - [`Store::history`] gives the shared history of all sessions, and
 crates/dream/src/store/mod.rs	//! 0005). SQLite ([`sqlite::Sqlite`]) is the only backend. The e2e
 crates/dream/src/store/mod.rs	//! All persistence of a computer goes through the [`Store`] trait (decision
-crates/dream/src/store/mod.rs	//! DreamKernel can call through host calls later (decision 0007).
-crates/dream/src/store/mod.rs	//! The rules (paths, limits, what counts as a conflict) stay in `fs.rs`:
-crates/dream/src/store/mod.rs	//! The trait speaks Dream's own operations, not a generic key-value API:
 crates/dream/src/store/mod.rs	//! backend that [`open`] knows.
 crates/dream/src/store/mod.rs	//! conformance suite (`tests/e2e/tests/store.rs`) runs against every
-crates/dream/src/store/mod.rs	//! the store keeps what it is given. That keeps it a narrow seam that the
 crates/dream/src/store/sqlite.rs	// A failed rollback leaves SQLite to roll the transaction back
 crates/dream/src/store/sqlite.rs	// An interrupted input is a crash reference: never dropped.
 crates/dream/src/store/sqlite.rs	// Inputs that were accepted but never completed by a commit: the

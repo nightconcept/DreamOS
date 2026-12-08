@@ -248,14 +248,7 @@ pub(crate) fn is_fault_of_app(error: &Error, by_line: bool) -> bool {
 /// The name of the error of an app call that Ctrl-C stopped.
 pub const INTERRUPTED_NAME: &str = names::INTERRUPTED;
 
-/// Can `name` be an app's name? A letter, then letters, digits, `-` and
-/// `_`, as a builtin's name is.
-pub fn is_app_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        && name.len() <= 64
-}
+pub use dream_kernel::abi::is_app_name;
 
 /// The words that the parser reads itself where a command could start, and
 /// that are app names: `let`, the literals `true`, `false` and `null`, and

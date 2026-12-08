@@ -1,9 +1,3 @@
-//! All sessions share one [`Computer`]: its filesystem, its store and its
-//! list of processes. Once an update uses the filesystem, its session
-//! holds it to the end of the update, so a line that does not wait runs and
-//! commits with nothing in between. A line that waits commits when its wait ends, and only if no
-//! other commit changed a path it used (see "Concurrency" in `fs.rs`).
-//!
 //! # Saved sessions
 //!
 //! Each session has a key, which the server sends as the first message, a
@@ -13,209 +7,66 @@
 //! back. Session variables (`let`) are not saved, as in Nushell. A key that
 //! is unknown, or that an open socket already uses (a duplicated tab), gets
 //! a new session and a new key.
-//!
-//! # Locks
-//!
-//! The computer has two locks, always taken in this order: the machine
-//! (the filesystem and the last login), then the store. An update takes
-//! the machine only when it first uses the filesystem, and holds it to the
-//! end of the update. It takes the store only for a moment to journal its
-//! input, and then at its end to commit (or from the begin of a waiting
-//! line's check to that commit). So a line that uses no file (`echo`, or
-//! an app from `/apps`, found in a snapshot of the committed `/apps`)
-//! never waits for another session's line, even one that holds the
-//! filesystem through a long app call. Each update runs on a blocking
-//! thread (`spawn_blocking`), so a long one holds up no tokio worker, and
-//! the session reads its socket meanwhile: Ctrl-C while a line runs raises
-//! the session's [`Interrupt`], which stops the line's app call at once.
-//! The other messages wait and are handled in order when the update ends.
-//!
-//! # Panics
-//!
-//! A panic is a bug, and no input reaches one today. If one happens, the
-//! state in memory may hold half of a line, so it is never committed:
-//!
-//! - A panic inside a line is caught by drsh's per-line guard; the line
-//!   fails. If it cut a filesystem change in two (the tree is torn, see
-//!   `fs.rs`), the update's end drops the filesystem and loads it again
-//!   from the store, and the session ends: nothing of the update is saved
-//!   or sent.
-//! - A panic that nothing catches ends the session's update thread while it
-//!   holds the computer (its mutex is poisoned). The next lock of the
-//!   computer, right away, rolls back the store's transaction and loads the
-//!   filesystem and the last login again from the store.
-//!
-//! Either way the computer goes on from its last commit, and the session
-//! that hit the bug ends with a message. `DREAM_FAULT=panic-in-change:<text>`
-//! and `panic-in-commit:<text>` (debug builds, see `fault.rs`) test both.
 
+use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;
-use std::collections::{BTreeMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
+use dream_kernel::boot::Outcome;
+use dream_kernel::host::{Boundary, Clock, HostCalls, Terminal};
+use dream_kernel::{BootError, Kernel, Session, Version};
 use drsh::theme::Role;
-use drsh::{
-    AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Input, LineEnd, Login, Proc, Reply,
-    Request, Size, State, Time,
-};
+use drsh::{Client, Drsh, Effect, Input, Reply, Request, Size, State, Time};
 use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
 use crate::clock;
 use crate::fault::{self, Point};
-use crate::fs::{Fs, MAX_LOG, Parked};
 use crate::home;
-use crate::store::{
-    self, Accepted, Retention, SavedSession, SessionWrite, Store, StoreError, Transition,
-};
+use crate::store::{self, StoreError};
 
-/// Lock a mutex whose data each change leaves whole (the open sessions):
-/// a panic while it was held (a bug) cannot leave half a change, so the
-/// lock is still used.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
+pub use dream_kernel::proc::{Full, MAX_SESSIONS};
 
-/// The store, locked. If a panic poisoned it, its open transaction (if
-/// any) is rolled back first: it held half of a transition.
-fn lock_store(mutex: &Mutex<Box<dyn Store>>) -> MutexGuard<'_, Box<dyn Store>> {
-    match mutex.lock() {
-        Ok(store) => store,
-        Err(poisoned) => {
-            mutex.clear_poison();
-            let mut store = poisoned.into_inner();
-            store.rollback();
-            store
-        }
-    }
-}
-
-/// Lock the machine. If a panic poisoned it, or a reload failed before,
-/// load it again from the store first (see "Panics" above). It may lock
-/// the store too: the machine always comes first, so no two locks wait on
-/// each other.
-fn lock_machine(computer: &Computer) -> MutexGuard<'_, Machine> {
-    let mutex = &computer.machine;
-    let mut machine = match mutex.lock() {
-        Ok(machine) => machine,
-        Err(poisoned) => {
-            mutex.clear_poison();
-            let mut machine = poisoned.into_inner();
-            machine.broken = true;
-            machine
-        }
-    };
-    if machine.broken {
-        // A failure keeps `broken`: every line fails until a reload works.
-        let mut store = lock_store(&computer.store);
-        if machine.reload(store.as_mut()).is_ok() {
-            computer.apps_changed(&machine.fs);
-        }
-    }
-    machine
-}
-
-/// What the store keeps of its past (PRD D-05; "Retention" in
-/// `docs/repo/architecture.md`): the newest 10,000 commit records and
-/// completed inputs, the shared history that a session loads, and the
-/// 1,000 sessions used last. The files and the last login are the current
-/// state: always kept whole.
-const RETENTION: Retention = Retention {
-    commits: 10_000,
-    inputs: 10_000,
-    lines: drsh::MAX_HISTORY,
-    line_bytes: drsh::MAX_HISTORY_BYTES,
-    sessions: 1_000,
-};
-
-// A waiting line checks the paths of the commits after the one it ran at.
-// If retention dropped some of them, more than `MAX_LOG` paths came after
-// (each commit logs at least one), so the line fails anyway: retention
-// never hides a conflict.
-const _: () = assert!(RETENTION.commits > MAX_LOG as u64);
-
-/// The store is pruned at boot, and after each transition that takes the
-/// input id or the commit sequence past a multiple of this.
-const PRUNE_EVERY: u64 = 1_000;
+/// The version of the host calls that this supervisor implements.
+pub const HOST_CALLS: Version = Version::new(1, 0);
 
 /// Why a line that hit a bug saved nothing.
-const BUG: &str = "a bug stopped it; Dream went back to the last saved state";
+const BUG: &str = dream_kernel::session::BUG;
 
-/// One open session, as `ps` lists it.
-struct Open {
-    /// The key of its saved session.
-    key: String,
-    kind: Client,
-    started: Time,
-    last_input: Instant,
-    /// Wakes the session when another one kills it.
-    kill: Arc<Notify>,
-    /// The session that killed it.
-    killed_by: Option<u64>,
-}
+struct SupervisorClock;
 
-#[derive(Default)]
-struct Sessions {
-    next: u64,
-    open: BTreeMap<u64, Open>,
-}
+impl Clock for SupervisorClock {
+    fn now(&self) -> Time {
+        clock::now()
+    }
 
-/// The filesystem and the last login: the state that lines change.
-pub struct Machine {
-    fs: Fs,
-    /// The last committed session start.
-    last_login: Option<Login>,
-    /// A panic left the state in memory unknown: load it again before use.
-    broken: bool,
-}
-
-impl Machine {
-    /// Drop the state in memory and load the committed computer again.
-    fn reload(&mut self, store: &mut dyn Store) -> Result<(), StoreError> {
-        store.rollback();
-        let saved = store.load()?;
-        self.fs = Fs::load(saved.entries, saved.seq, clock::now()).map_err(StoreError)?;
-        self.last_login = saved.last_login;
-        self.broken = false;
-        Ok(())
+    fn monotonic_ms(&self) -> u64 {
+        clock::monotonic_ms()
     }
 }
 
-/// The apps of Dream's own `/apps` as last committed: each name and the
-/// text of its `main.ts`.
-type Apps = BTreeMap<String, String>;
-
-/// The apps in `fs`'s `/apps`: each folder with a `main.ts` file.
-fn apps_in(fs: &Fs) -> Apps {
-    fs.peek_dirs("/apps")
-        .into_iter()
-        .filter_map(|name| fs.peek_read(&logical_main(&name)).map(|text| (name, text)))
-        .collect()
-}
-
-fn commit_boot(
-    store: &mut dyn Store,
-    fs: &mut Fs,
-    input: u64,
-    now: Time,
-) -> Result<(), StoreError> {
-    let (commits, files) = fs.transition();
-    store.commit(&Transition {
-        input: Some(input),
-        at: Some(now),
-        commits,
-        files,
-        ..Transition::default()
-    })?;
-    fs.durable();
-    Ok(())
+fn fault_at(boundary: Boundary<'_>) {
+    match boundary {
+        Boundary::Accepted { data, waiting } => {
+            fault::arm(data, waiting);
+            fault::hit(Point::Accept);
+        }
+        Boundary::Write => fault::hit(Point::PanicInLine),
+        Boundary::Change => fault::hit(Point::PanicInChange),
+        Boundary::BeforeCommit => {
+            fault::hit(Point::PanicInCommit);
+            fault::hit(Point::BeforeCommit);
+        }
+        Boundary::AfterCommit => fault::hit(Point::AfterCommit),
+        Boundary::End => fault::disarm(),
+    }
 }
 
 /// What the boot did with the old host folder of apps,
@@ -224,7 +75,7 @@ pub struct AppsMove {
     /// The old folder.
     pub old: PathBuf,
     /// Each app of it, sorted by name.
-    pub moved: Vec<crate::boot::Outcome>,
+    pub moved: Vec<Outcome>,
     /// Its new name, so nothing reads it again; or why it kept its name.
     pub renamed: Result<PathBuf, String>,
 }
@@ -233,7 +84,6 @@ impl AppsMove {
     /// The lines of the boot output: what moved, what did not and why, and
     /// the old folder's new name.
     pub fn lines(&self) -> Vec<String> {
-        use crate::boot::Outcome;
         let names: Vec<String> = self
             .moved
             .iter()
@@ -266,101 +116,50 @@ impl AppsMove {
     }
 }
 
-fn move_old_apps(
-    dir: &Path,
-    store: &mut dyn Store,
-    fs: &mut Fs,
-    now: Time,
-) -> Result<Option<AppsMove>, StoreError> {
-    let old = dir.join("apps");
-    let max = crate::fs::MAX_FILE;
-    let Some(apps) = home::old_apps(&old, max) else {
-        return Ok(None);
-    };
-    let names: Vec<&str> = apps.iter().map(|app| app.name.as_str()).collect();
-    let input = store.accept(&Accepted {
-        session: None,
-        kind: "move-apps",
-        data: &names.join(" "),
-        at: now,
-    })?;
-    let moved = crate::boot::move_apps(fs, apps, now);
-    commit_boot(store, fs, input, now)?;
-    Ok(Some(AppsMove {
-        renamed: home::retire_old_apps(&old),
-        old,
-        moved,
-    }))
-}
-
-/// The computer that all sessions share: `DREAM_HOME/computers/default`.
-///
-/// Its state is behind two locks, always taken in this order: the machine
-/// (the filesystem), then the store. A line that uses no file takes only
-/// the store, briefly, to journal its input and save its history, so it
-/// never waits for another session's line to end (see "Locks" above).
+/// The computer that all sessions share, `DREAM_HOME/computers/default`:
+/// the DreamKernel, which holds its rules and state, and the computer's
+/// lock, held while this process runs it (one writer).
 pub struct Computer {
-    booted: Instant,
-    machine: Mutex<Machine>,
-    store: Mutex<Box<dyn Store>>,
-    /// The committed apps of `/apps`, for lines that do not hold the
-    /// machine.
-    apps: Mutex<Arc<Apps>>,
-    sessions: Mutex<Sessions>,
-    /// Held while this process runs the computer: one writer.
+    kernel: Arc<Kernel>,
     _lock: home::Lock,
 }
 
 impl Computer {
-    /// Boot the computer: take its lock, load it from its store, give its
-    /// filesystem Dream's layout with an empty `/tmp` (see `boot.rs`), and
-    /// commit that as one transition. If the old host folder of apps is
-    /// there, move its apps into `/apps` as a second transition, then
-    /// rename the folder (see [`AppsMove`]).
+    /// Boot the computer: take its lock, open its store, and boot the
+    /// kernel on it with the supervisor's host calls. If the old host
+    /// folder of apps is there, the kernel moves its apps into `/apps`,
+    /// and then the folder is renamed (see [`AppsMove`]).
     pub fn new(dir: PathBuf) -> Result<(Arc<Computer>, Option<AppsMove>), String> {
         let lock = home::lock_computer(&dir)?;
-        let mut store = store::open(&dir)?;
-        let fail = |e: StoreError| format!("cannot boot the computer in {}: {e}", dir.display());
-        let saved = store.load().map_err(fail)?;
-        let now = clock::now();
-        let mut fs = Fs::load(saved.entries, saved.seq, now)
-            .map_err(|e| format!("cannot boot the computer in {}: {e}", dir.display()))?;
-        let input = store
-            .accept(&Accepted {
-                session: None,
-                kind: "boot",
-                data: "",
-                at: now,
-            })
-            .map_err(fail)?;
-        crate::boot::boot(&mut fs, now)?;
-        commit_boot(store.as_mut(), &mut fs, input, now).map_err(fail)?;
-        let moved = move_old_apps(&dir, store.as_mut(), &mut fs, now).map_err(fail)?;
-        store.prune(&RETENTION).map_err(fail)?;
-        let computer = Arc::new(Computer {
-            booted: clock::monotonic(),
-            apps: Mutex::new(Arc::new(apps_in(&fs))),
-            machine: Mutex::new(Machine {
-                fs,
-                last_login: saved.last_login,
-                broken: false,
-            }),
-            store: Mutex::new(store),
-            sessions: Mutex::new(Sessions::default()),
-            _lock: lock,
+        let store = store::open(&dir)?;
+        let old = dir.join("apps");
+        let old_apps = home::old_apps(&old, dream_kernel::fs::MAX_FILE);
+        let calls = HostCalls {
+            version: HOST_CALLS,
+            store,
+            clock: Arc::new(SupervisorClock),
+            probe: fault_at,
+        };
+        let (kernel, moved) = Kernel::boot::<Drsh>(calls, old_apps).map_err(|e| match e {
+            BootError::Store(e) | BootError::Version(e) => {
+                format!("cannot boot the computer in {}: {e}", dir.display())
+            }
+            BootError::Layout(e) => e,
+        })?;
+        let moved = moved.map(|moved| AppsMove {
+            renamed: home::retire_old_apps(&old),
+            old,
+            moved,
         });
-        Ok((computer, moved))
-    }
-
-    /// `/apps` may have changed in `fs`: take a new snapshot of it.
-    fn apps_changed(&self, fs: &Fs) {
-        *lock(&self.apps) = Arc::new(apps_in(fs));
+        Ok((
+            Arc::new(Computer {
+                kernel,
+                _lock: lock,
+            }),
+            moved,
+        ))
     }
 }
-
-/// The most sessions open at once. One more is refused with
-/// [`full_message`] (see "Sessions and their cost" in `docs/repo/drsh.md`).
-pub const MAX_SESSIONS: usize = 64;
 
 /// What a socket gets when [`MAX_SESSIONS`] are open.
 fn full_message() -> String {
@@ -372,9 +171,6 @@ fn full_message() -> String {
 
 /// The close code of a refused socket: 1013, "try again later".
 const CLOSE_FULL: u16 = 1013;
-
-/// [`MAX_SESSIONS`] are open: a new socket is refused.
-pub struct Full;
 
 /// A new session key: 32 hex digits from the process's random hash keys.
 fn new_key() -> String {
@@ -391,76 +187,34 @@ fn new_key() -> String {
     format!("{:016x}{:016x}", half(1), half(2))
 }
 
-/// Is this a session key that [`new_key`] could make?
-fn valid_key(key: &str) -> bool {
-    key.len() == 32 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+#[derive(Default)]
+struct PageTerminal {
+    size: Mutex<Size>,
+    kill: Notify,
 }
 
-/// How an input is journaled, if it can run a line: its kind and data.
-fn journal_form(input: &Input) -> Option<(&'static str, String)> {
-    match input {
-        Input::Start { client, .. } => Some(("start", client.name().to_owned())),
-        Input::Keys(keys) if keys.contains(['\r', '\n']) => Some(("keys", keys.clone())),
-        Input::Keys(_) => None,
-        Input::Timer(id) => Some(("timer", id.to_string())),
-        Input::Request(request) => Some(("rpc", request_journal(request))),
+impl Terminal for PageTerminal {
+    fn size(&self) -> Size {
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hang_up(&self) {
+        self.kill.notify_one();
     }
 }
 
-fn request_journal(request: &Request) -> String {
-    let (method, params) = match request {
-        Request::Run(line) => ("shell.run", serde_json::json!({ "line": line })),
-        Request::Read(path) => ("fs.read", serde_json::json!({ "path": path })),
-        Request::Write { path, text } => (
-            "fs.write",
-            serde_json::json!({ "path": path, "text": text }),
-        ),
-        Request::List(path) => ("fs.list", serde_json::json!({ "path": path })),
-        Request::Remove { path, recursive } => (
-            "fs.remove",
-            serde_json::json!({ "path": path, "recursive": recursive }),
-        ),
-        Request::Info => ("sys.info", serde_json::json!({})),
-    };
-    serde_json::json!({ "by": Client::Agent.name(), "method": method, "params": params })
-        .to_string()
+impl PageTerminal {
+    fn resize(&self, size: Size) {
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = size;
+    }
 }
 
-/// The `sys` primitives for one session: a terminal's (`/ws/terminal`, see
-/// [`run`]) or the agents' ([`Agent`], which runs the `/rpc` calls).
-///
-/// # Transitions
-///
-/// Each update that can change state is one transition (PRD §5):
-///
-/// 1. An input that can run a line (keys with Enter, a timer, a session
-///    start, an agent's call) is appended to the store's journal before it
-///    runs. An agent's call that the shell refuses before it runs
-///    ([`drsh::Request::refusal`]) is not.
-/// 2. drsh runs it. Lines that commit are staged in the filesystem.
-/// 3. One store commit holds the staged lines, the files they changed, the
-///    session's new history lines and folder, and the last login. Only
-///    then is the output (or the agent's reply) sent. If the commit fails,
-///    the staged lines are undone, nothing is sent, and the session ends
-///    with the error.
+/// One session for the supervisor: the kernel's [`Session`], its terminal,
+/// and the app engine it lends the kernel, which Ctrl-C stops.
 pub struct DreamHost {
-    computer: Arc<Computer>,
-    id: u64,
-    kill: Arc<Notify>,
-    size: Size,
-    /// The filesystem changes of a line that waits.
-    parked: Option<Parked>,
-    /// The keys of the line that waits, for `DREAM_FAULT` (see `fault.rs`).
-    waiting: Option<String>,
-    /// The key of this session's saved state.
-    key: String,
-    /// The shared history and the saved folder (if the session goes on
-    /// from a saved one) to start with, until the session starts.
-    first: Option<(Vec<String>, Option<String>)>,
-    /// The history count (`State::history_count`) the store has, and the
-    /// folder it has (`None` before the session is saved).
-    saved_count: u64,
-    saved_cwd: Option<String>,
+    session: Session,
+    kernel: Arc<Kernel>,
+    term: Arc<PageTerminal>,
     /// Ctrl-C for this session's app calls.
     interrupt: Interrupt,
     /// Runs the apps, and stops them on Ctrl-C.
@@ -477,482 +231,33 @@ impl DreamHost {
         key: Option<&str>,
         kind: Client,
     ) -> Result<Self, Full> {
-        if lock(&computer.sessions).open.len() >= MAX_SESSIONS {
-            return Err(Full);
-        }
-        let kill = Arc::new(Notify::new());
-        // A store that cannot read the session gives a new one: the saved
-        // one stays in the store. One that cannot read the history gives
-        // none.
-        let (saved, history) = {
-            let mut store = lock_store(&computer.store);
-            let saved = key.filter(|k| valid_key(k)).and_then(|k| {
-                let found = store.session(k).ok().flatten();
-                found.map(|s| (k.to_owned(), s))
-            });
-            let history = store
-                .history(drsh::MAX_HISTORY, drsh::MAX_HISTORY_BYTES)
-                .unwrap_or_default();
-            (saved, history)
-        };
-        let (id, key, resume) = {
-            let mut sessions = lock(&computer.sessions);
-            // Checked again: another socket may have opened meanwhile.
-            if sessions.open.len() >= MAX_SESSIONS {
-                return Err(Full);
-            }
-            let (key, resume) = match saved {
-                Some((k, s)) if !sessions.open.values().any(|o| o.key == k) => (k, Some(s)),
-                _ => (new_key(), None),
-            };
-            sessions.next += 1;
-            let id = sessions.next;
-            sessions.open.insert(
-                id,
-                Open {
-                    key: key.clone(),
-                    kind,
-                    started: clock::now(),
-                    last_input: clock::monotonic(),
-                    kill: kill.clone(),
-                    killed_by: None,
-                },
-            );
-            (id, key, resume)
-        };
+        let term = Arc::new(PageTerminal {
+            size: Mutex::new(size),
+            kill: Notify::new(),
+        });
+        let terminal: Arc<dyn Terminal> = term.clone();
+        let session = Session::open(&computer.kernel, key, new_key(), kind, terminal)?;
         let interrupt = Interrupt::default();
-        let saved_cwd = resume.map(|s: SavedSession| s.cwd);
-        let saved_count = history.len() as u64;
         Ok(DreamHost {
-            computer,
-            id,
-            kill,
-            size,
-            parked: None,
-            waiting: None,
-            key,
-            first: Some((history, saved_cwd.clone())),
-            saved_count,
-            saved_cwd,
+            session,
+            kernel: computer.kernel.clone(),
+            term,
             engine: QuickJs::new(interrupt.clone()),
             interrupt,
         })
     }
 
-    /// The first state of the session: the shared history, in the saved
-    /// folder it goes on from, or at home.
     fn first_state(&mut self) -> State {
-        match self.first.take() {
-            Some((history, Some(cwd))) => Drsh::resume(history, cwd),
-            Some((history, None)) => Drsh::with_history(history),
-            None => Drsh::init(),
-        }
+        self.session.first_state::<Drsh>()
     }
 
-    /// Run one drsh update as one transition, on this thread (see
-    /// "Transitions" above). The filesystem is locked from its first use to
-    /// the end of the update. An error means the store failed: nothing of
-    /// the update was kept, and its output must not be sent.
     fn update(&mut self, state: State, input: Input) -> Result<(State, Vec<Effect>), StoreError> {
-        let computer = self.computer.clone();
-        let mut keys = None;
-        let accepted = match journal_form(&input) {
-            Some((kind, data)) => {
-                let id = lock_store(&computer.store).accept(&Accepted {
-                    session: Some(&self.key),
-                    kind,
-                    data: &data,
-                    at: clock::now(),
-                })?;
-                match &input {
-                    Input::Timer(_) => fault::arm(self.waiting.as_deref().unwrap_or(""), true),
-                    _ => fault::arm(&data, false),
-                }
-                fault::hit(Point::Accept);
-                keys = Some(data);
-                Some(id)
-            }
-            None => None,
-        };
-        let parked = self.parked.is_some();
-        let mut line = Line {
-            host: self,
-            machine: None,
-            store: None,
-            computer: &computer,
-            login: None,
-            failed: None,
-        };
-        let (state, effects) = Drsh::update(state, input, &mut line);
-        let done = line.finish(&state, accepted);
-        fault::disarm();
-        if !parked && self.parked.is_some() {
-            self.waiting = keys;
-        }
-        done.map(|()| (state, effects))
+        let engine: &dyn drsh::Engine = &self.engine;
+        self.session.update::<Drsh>(state, input, Some(engine))
     }
 
-    /// Note input now, for the idle time in `ps`.
-    fn touched(&self) {
-        if let Some(open) = lock(&self.computer.sessions).open.get_mut(&self.id) {
-            open.last_input = clock::monotonic();
-        }
-    }
-
-    /// The session that killed this one, if one did.
     fn killed_by(&self) -> Option<u64> {
-        lock(&self.computer.sessions)
-            .open
-            .get(&self.id)
-            .and_then(|o| o.killed_by)
-    }
-}
-
-impl Drop for DreamHost {
-    fn drop(&mut self) {
-        // A line still waiting when the session ends (it was killed, or its
-        // socket closed) is stopped: its changes, set aside, are dropped
-        // with `parked`, as Ctrl-C does.
-        lock(&self.computer.sessions).open.remove(&self.id);
-    }
-}
-
-/// The host for one update: the session, and the machine and the store,
-/// each locked once the update needs it (the machine first).
-struct Line<'a> {
-    host: &'a mut DreamHost,
-    computer: &'a Computer,
-    machine: Option<MutexGuard<'a, Machine>>,
-    /// Held from the begin of a waiting line's check to the commit.
-    store: Option<MutexGuard<'a, Box<dyn Store>>>,
-    /// The session start to record, with the transition.
-    login: Option<Login>,
-    /// The store failed during the update.
-    failed: Option<StoreError>,
-}
-
-impl Line<'_> {
-    /// The machine, locked until the update ends.
-    fn machine(&mut self) -> &mut Machine {
-        let computer = self.computer;
-        self.machine.get_or_insert_with(|| lock_machine(computer))
-    }
-
-    /// The filesystem, locked until the update ends.
-    fn fs(&mut self) -> &mut Fs {
-        &mut self.machine().fs
-    }
-
-    /// The last login: with the machine the update holds, or else with
-    /// the lock for just this look.
-    fn peek_login(&self) -> Option<Login> {
-        match &self.machine {
-            Some(m) => m.last_login,
-            None => lock_machine(self.computer).last_login,
-        }
-    }
-
-    /// The names of the apps in `/apps`: as this update sees them if it
-    /// holds the machine (its own changes too), else as last committed. So
-    /// a line that only runs an app takes no lock to find it.
-    fn logical_apps(&self) -> Vec<String> {
-        match &self.machine {
-            Some(m) => {
-                m.fs.peek_dirs("/apps")
-                    .into_iter()
-                    .filter(|name| m.fs.peek_is_file(&logical_main(name)))
-                    .collect()
-            }
-            None => lock(&self.computer.apps).keys().cloned().collect(),
-        }
-    }
-
-    /// The `main.ts` of the app `name` in `/apps`, seen as in
-    /// [`Line::logical_apps`].
-    fn logical_source(&self, name: &str) -> Option<String> {
-        match &self.machine {
-            Some(m) => m.fs.peek_read(&logical_main(name)),
-            None => lock(&self.computer.apps).get(name).cloned(),
-        }
-    }
-
-    /// End the update: commit its transition to the store before its
-    /// output is sent. On an error nothing of it is kept.
-    fn finish(self, state: &State, input: Option<u64>) -> Result<(), StoreError> {
-        let Line {
-            host,
-            computer,
-            machine,
-            store,
-            login,
-            failed,
-        } = self;
-        let history = state.history();
-        let cwd = state.cwd();
-        // The newest lines since the last save (at most what is kept).
-        let count = state.history_count();
-        let new = usize::try_from(count.saturating_sub(host.saved_count))
-            .unwrap_or(usize::MAX)
-            .min(history.len());
-        let session_changed = host.saved_cwd.as_deref() != Some(cwd) || new > 0;
-        // A login changes the machine's last login. The store is held only
-        // with the machine, so taking the machine here keeps the order.
-        let mut m = match machine {
-            Some(m) => Some(m),
-            None if login.is_some() => Some(lock_machine(computer)),
-            None if input.is_none() && !session_changed => return Ok(()),
-            None => None,
-        };
-        let mut st = store.unwrap_or_else(|| lock_store(&computer.store));
-        if let Some(m) = m.as_mut()
-            && (m.fs.torn() || m.broken)
-        {
-            let reload = m.reload(st.as_mut());
-            if reload.is_ok() {
-                computer.apps_changed(&m.fs);
-            }
-            return Err(StoreError(match reload {
-                Ok(()) => BUG.to_owned(),
-                Err(e) => {
-                    format!("a bug stopped it, and Dream cannot load the last saved state: {e}")
-                }
-            }));
-        }
-        if let Some(m) = m.as_mut() {
-            m.fs.settle();
-        }
-        if let Some(e) = failed {
-            st.rollback();
-            if let Some(m) = m.as_mut() {
-                m.fs.revert();
-            }
-            return Err(e);
-        }
-        let (commits, files) = m.as_ref().map(|m| m.fs.transition()).unwrap_or_default();
-        let apps = commits
-            .iter()
-            .flat_map(|c| &c.changed)
-            .any(|c| c.path == "/" || c.path == "/apps" || c.path.starts_with("/apps/"));
-        let transition = Transition {
-            input,
-            at: Some(clock::now()),
-            commits,
-            files,
-            session: session_changed.then(|| SessionWrite {
-                key: host.key.clone(),
-                cwd: cwd.to_owned(),
-                lines: history[history.len() - new..].to_vec(),
-            }),
-            login,
-        };
-        if transition.is_empty() {
-            st.rollback();
-            return Ok(());
-        }
-        fault::hit(Point::PanicInCommit);
-        fault::hit(Point::BeforeCommit);
-        if let Err(e) = st.commit(&transition) {
-            if let Some(m) = m.as_mut() {
-                m.fs.revert();
-            }
-            return Err(e);
-        }
-        let passed = |from: u64, to: u64| from / PRUNE_EVERY < to / PRUNE_EVERY;
-        let seqs = transition.commits.first().zip(transition.commits.last());
-        let due = input.is_some_and(|id| passed(id.saturating_sub(1), id))
-            || seqs.is_some_and(|(first, last)| passed(first.seq.saturating_sub(1), last.seq));
-        if due && let Err(e) = st.prune(&RETENTION) {
-            // The transition is saved; only old records stay longer.
-            eprintln!("dream: cannot prune the store: {e}");
-        }
-        drop(st);
-        if let Some(mut m) = m {
-            m.fs.durable();
-            if login.is_some() {
-                m.last_login = login;
-            }
-            if apps {
-                computer.apps_changed(&m.fs);
-            }
-        }
-        host.saved_count = count;
-        host.saved_cwd = Some(cwd.to_owned());
-        fault::hit(Point::AfterCommit);
-        Ok(())
-    }
-}
-
-/// The `main.ts` of the app `name` in Dream's own `/apps`.
-fn logical_main(name: &str) -> String {
-    format!("/apps/{name}/main.ts")
-}
-
-impl dream_kernel::Host for Line<'_> {
-    type Engine = dyn Engine;
-
-    fn now(&mut self) -> Time {
-        clock::now()
-    }
-
-    fn term_size(&mut self) -> Size {
-        self.host.size
-    }
-
-    fn shell_config(&mut self) -> Result<Option<String>, String> {
-        match self.fs().read("/config/shell.toml") {
-            Ok(text) => Ok(Some(text)),
-            Err(FsError::NotFound) => Ok(None),
-            Err(FsError::IsADir) => Err("it is a folder".to_owned()),
-            Err(e) => Err(crate::fs::describe(&e)),
-        }
-    }
-
-    fn last_login(&mut self) -> Result<Option<Login>, String> {
-        Ok(self.peek_login())
-    }
-
-    fn record_login(&mut self, login: &Login) -> Result<(), String> {
-        // It commits with the rest of the session start's transition.
-        self.login = Some(*login);
-        Ok(())
-    }
-
-    fn running_apps(&mut self) -> usize {
-        // Apps arrive with the app runtime (F5, F6). Until then none can run.
-        0
-    }
-
-    fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
-        self.fs().stat(path)
-    }
-
-    fn fs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
-        self.fs().list(path)
-    }
-
-    fn fs_read(&mut self, path: &str) -> Result<String, FsError> {
-        self.fs().read(path)
-    }
-
-    fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError> {
-        fault::hit(Point::PanicInLine);
-        self.fs().write(path, text, clock::now())
-    }
-
-    fn fs_touch(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs().touch(path, clock::now())
-    }
-
-    fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs().mkdir(path, clock::now())
-    }
-
-    fn fs_remove(&mut self, path: &str) -> Result<(), FsError> {
-        self.fs().remove(path)
-    }
-
-    fn fs_move(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        self.fs().rename(from, to)
-    }
-
-    fn fs_copy(&mut self, from: &str, to: &str) -> Result<(), FsError> {
-        self.fs().copy(from, to)
-    }
-
-    fn fs_end(&mut self, end: LineEnd) {
-        // A line that never took the filesystem changed nothing in it.
-        if self.machine.is_none() {
-            return;
-        }
-        if let Some(parked) = self.fs().end(end) {
-            self.host.parked = Some(parked);
-        }
-    }
-
-    fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
-        // A dropped line's changes were set aside: dropping them is all.
-        let Some(parked) = self.host.parked.take().filter(|_| keep) else {
-            return Ok(());
-        };
-        // The check reads the journal inside the store's transaction, which
-        // stays open to the end of the update: nothing commits in between.
-        self.machine();
-        let computer = self.computer;
-        let store = self
-            .store
-            .get_or_insert_with(|| lock_store(&computer.store));
-        let recent = store
-            .begin()
-            .and_then(|()| store.changed_since(parked.seq(), MAX_LOG));
-        match recent {
-            Ok(recent) => self.fs().resume(parked, &recent),
-            Err(e) => {
-                self.failed = Some(e);
-                Err(FsError::Changed)
-            }
-        }
-    }
-
-    fn procs(&mut self) -> Vec<Proc> {
-        let now = clock::monotonic();
-        lock(&self.host.computer.sessions)
-            .open
-            .iter()
-            .map(|(&id, open)| Proc {
-                id,
-                kind: open.kind,
-                started: open.started,
-                idle_ms: u64::try_from(now.duration_since(open.last_input).as_millis())
-                    .unwrap_or(u64::MAX),
-            })
-            .collect()
-    }
-
-    fn session_id(&mut self) -> u64 {
-        self.host.id
-    }
-
-    fn kill(&mut self, id: u64) -> bool {
-        let mut sessions = lock(&self.host.computer.sessions);
-        match sessions.open.get_mut(&id) {
-            Some(open) => {
-                open.killed_by = Some(self.host.id);
-                open.kill.notify_one();
-                true
-            }
-            None => false,
-        }
-    }
-
-    fn uptime_ms(&mut self) -> u64 {
-        u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
-    }
-
-    fn monotonic_ms(&mut self) -> u64 {
-        // `booted` is an `Instant`: a monotonic clock.
-        u64::try_from(self.host.computer.booted.elapsed().as_millis()).unwrap_or(u64::MAX)
-    }
-
-    fn app_names(&mut self) -> Vec<String> {
-        let mut names = self.logical_apps();
-        names.retain(|name| drsh::is_app_name(name));
-        names.sort();
-        names
-    }
-
-    fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String> {
-        if !drsh::is_app_name(name) {
-            return Ok(None);
-        }
-        Ok(self.logical_source(name).map(|text| AppSource {
-            name: name.to_owned(),
-            path: logical_main(name),
-            text,
-        }))
-    }
-
-    fn app_engine(&self) -> Option<&Self::Engine> {
-        Some(&self.host.engine)
+        self.session.killed_by()
     }
 }
 
@@ -1046,7 +351,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     // with the keys typed before it, as a running line drops them.
     let mut drop_ctrl_c = false;
     // The page keeps the key, to go on with this session when it reconnects.
-    let key = serde_json::json!({ "session": host.key }).to_string();
+    let key = serde_json::json!({ "session": host.session.key() }).to_string();
     if socket
         .send(Message::Binary(key.into_bytes().into()))
         .await
@@ -1064,11 +369,11 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     if apply(&mut socket, &mut timer, effects).await.is_err() {
         return;
     }
-    let kill = host.kill.clone();
+    let term = host.term.clone();
     loop {
         // A kill ends the session before any queued key runs. The wake-up is
         // kept until read, so one that came during an update is still here.
-        if tokio::time::timeout(Duration::ZERO, kill.notified())
+        if tokio::time::timeout(Duration::ZERO, term.kill.notified())
             .await
             .is_ok()
         {
@@ -1083,7 +388,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
             }
         } else {
             tokio::select! {
-                () = kill.notified() => {
+                () = term.kill.notified() => {
                     end_killed(&mut socket, &host).await;
                     return;
                 }
@@ -1107,7 +412,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
             }
         };
         if matches!(input, Input::Keys(_)) {
-            host.touched();
+            host.session.touched();
         }
         // A Ctrl-C in the update's own keys is the editor's, not a stop.
         let own_ctrl_c = matches!(&input, Input::Keys(keys) if keys.contains('\x03'));
@@ -1162,7 +467,7 @@ fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next
         }
         Some(Ok(Message::Binary(bytes))) => {
             if let Some(size) = resize(&bytes) {
-                host.size = size;
+                host.term.resize(size);
             }
             Next::Skip
         }
@@ -1188,7 +493,7 @@ async fn update(
     queue: &mut VecDeque<Received>,
 ) -> Option<(DreamHost, State, Vec<Effect>)> {
     let interrupt = host.interrupt.clone();
-    let computer = host.computer.clone();
+    let kernel = host.kernel.clone();
     let mut task = tokio::task::spawn_blocking(move || {
         let done = host.update(state, input);
         (host, done)
@@ -1200,7 +505,7 @@ async fn update(
                 return match done {
                     Ok((host, Ok((state, effects)))) => Some((host, state, effects)),
                     Err(_) => {
-                        let why = after_panic(computer).await;
+                        let why = after_panic(kernel).await;
                         end_session(socket, &why).await;
                         None
                     }
@@ -1229,8 +534,8 @@ async fn update(
     clippy::disallowed_methods,
     reason = "the session's update: the reload after a panic in it"
 )]
-async fn after_panic(computer: Arc<Computer>) -> String {
-    let reload = tokio::task::spawn_blocking(move || !lock_machine(&computer).broken);
+async fn after_panic(kernel: Arc<Kernel>) -> String {
+    let reload = tokio::task::spawn_blocking(move || kernel.recover());
     if matches!(reload.await, Ok(true)) {
         BUG.to_owned()
     } else {
@@ -1329,7 +634,7 @@ pub async fn call(
         mut host,
         mut state,
     } = agent;
-    host.touched();
+    host.session.touched();
     let mut input = Input::Request(request);
     loop {
         let effects;
@@ -1350,10 +655,10 @@ pub async fn call(
         let Some((id, after_ms)) = timer else {
             return Err(AgentError::Ended(format!("{BUG}: the shell gave no reply")));
         };
-        let kill = host.kill.clone();
+        let term = host.term.clone();
         tokio::select! {
             () = tokio::time::sleep(Duration::from_millis(after_ms)) => {}
-            () = kill.notified() => {
+            () = term.kill.notified() => {
                 let by = host.killed_by().map_or_else(String::new, |id| format!(" by session {id}"));
                 return Err(AgentError::Ended(format!(
                     "the agents' session was killed{by}; its waiting line saved nothing"
@@ -1373,7 +678,7 @@ async fn step(
     state: State,
     input: Input,
 ) -> Result<(DreamHost, State, Vec<Effect>), AgentError> {
-    let computer = host.computer.clone();
+    let kernel = host.kernel.clone();
     let task = tokio::task::spawn_blocking(move || {
         let done = host.update(state, input);
         (host, done)
@@ -1383,7 +688,7 @@ async fn step(
         Ok((_, Err(e))) => Err(AgentError::store(&e)),
         Err(_) => Err(AgentError::Ended(format!(
             "Dream could not save this call ({}). Nothing of it was saved.",
-            after_panic(computer).await
+            after_panic(kernel).await
         ))),
     }
 }

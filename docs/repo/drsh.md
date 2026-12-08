@@ -336,7 +336,7 @@ lines.
 | `/config` | The shell and system config: `/config/shell.toml` |
 | `/tmp` | Scratch space, empty at each boot |
 
-- **Boot.** `crates/dream/src/boot.rs` runs on the filesystem as the store
+- **Boot.** `crates/dream-kernel/src/boot.rs` runs on the filesystem as the store
   gives it (empty for a new computer, else as saved). It makes
   each missing top folder and a commented `/config/shell.toml` if there is
   none, empties `/tmp`, and commits that as one unit before dream says it
@@ -756,8 +756,9 @@ and it reads as the builtin. The message says
 
 ## Host primitives
 
-drsh does no host I/O. The `dream` crate implements the `Host` trait, which
-gives the `sys` primitives. The builtins use them in Rust. Apps get no host
+drsh does no host I/O. The DreamKernel (`crates/dream-kernel`) implements
+the `Host` trait, the versioned syscall ABI, which gives the `sys`
+primitives; the `dream` supervisor lends the kernel its host I/O. The builtins use them in Rust. Apps get no host
 access in the MVP. A later design offers them to apps through the sandbox.
 
 | Primitive | Does |

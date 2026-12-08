@@ -1,7 +1,7 @@
 //! Dream's own filesystem: a tree in memory that all sessions of the
-//! computer share, loaded from the [`Store`](crate::store::Store) at boot
+//! computer share, loaded from the [`Store`](crate::host::Store) at boot
 //! and kept in step with it. It is never the host's filesystem, and it has
-//! no mapping to host paths at all. `boot.rs` makes the layout
+//! no mapping to host paths at all. [`crate::boot`] makes the layout
 //! (`/home /apps /config /tmp`) at each boot.
 //!
 //! A line that commits is staged here ([`Fs::end`]); the session commits the
@@ -9,8 +9,8 @@
 //! ([`Fs::transition`]), then calls [`Fs::durable`]. If the store fails,
 //! [`Fs::revert`] undoes them, so the tree never holds what the store lost.
 //!
-//! `/sys` is never stored here. drsh makes its live views on demand, and
-//! this store refuses every change at or below `/sys` with
+//! `/sys` is never stored here. The shell makes its live views on demand,
+//! and this filesystem refuses every change at or below `/sys` with
 //! [`FsError::ReadOnly`], and finds nothing there.
 //!
 //! Limits (see "Files" in `docs/repo/drsh.md`): [`MAX_FILE`] bytes for one
@@ -22,8 +22,8 @@
 //! # Concurrency
 //!
 //! A line's changes are one unit, and units commit in one global order: the
-//! commit sequence `seq`. A session holds the lock for a whole update, so a
-//! line that does not wait runs and commits with nothing in between.
+//! commit sequence `seq`. A session holds the filesystem for a whole update,
+//! so a line that does not wait runs and commits with nothing in between.
 //!
 //! A line that waits (`sleep`) is different: it ran against the tree at
 //! commit `seq`, but it commits only when the wait ends. So [`Fs::end`]
@@ -31,26 +31,34 @@
 //! again, and every path the line read or changed. Each commit records the
 //! paths it changed in the store's journal. When the wait ends, the session
 //! begins the store's transaction and reads the paths of the commits after
-//! `seq` ([`Store::changed_since`](crate::store::Store::changed_since)), and
+//! `seq` ([`Store::changed_since`](crate::host::Store::changed_since)), and
 //! [`Fs::resume`] checks them: if one of them changed a path the line used,
 //! it applies nothing and fails with [`FsError::Changed`]. Otherwise it does
 //! the operations again, each with all its limit checks, and stages them as
 //! one unit. It never writes back a stale copy of a path.
+//!
+//! A line that uses more than [`MAX_USED`] distinct paths is kept as one
+//! deep mark on `/`: it fails if any commit happened while it waited. A line
+//! that changes more than [`MAX_CHANGED`] paths is logged by the folders
+//! that hold its changes, level by level, until at most half as many marks
+//! are left: a line that changes 300 files in `/home/q` logs `/home/q`. A
+//! waiting line checks at most [`MAX_LOG`] changed paths; if more were
+//! committed while it waited, it fails.
 //!
 //! # A panic in a change
 //!
 //! A change of the tree and the record of its undo are two steps. While
 //! one runs, the filesystem is *torn* ([`Fs::torn`]): a panic between the
 //! steps (a bug) leaves a change that no undo can find. The session then
-//! drops the whole tree and loads it again from the store (see "Panics" in
-//! `session.rs`), so a torn tree is never committed.
+//! drops the whole tree and loads it again from the store, so a torn tree
+//! is never committed.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use drsh::{FsEntry, FsError, FsKind, LineEnd, Time};
-
-use crate::fault::{self, Point};
-use crate::store::{Changed, Commit, Entry, FileChange, Recent};
+use crate::abi::{FsEntry, FsError, FsKind, LineEnd, Time};
+use crate::host::{Boundary, Changed, Commit, Entry, FileChange, Probe, Recent};
+use crate::path::{self, parts};
+pub use crate::path::{MAX_DEPTH, MAX_NAME, MAX_PATH};
 
 /// The largest file, in bytes.
 pub const MAX_FILE: u64 = 1024 * 1024;
@@ -58,35 +66,18 @@ pub const MAX_FILE: u64 = 1024 * 1024;
 pub const MAX_TOTAL: u64 = 16 * 1024 * 1024;
 /// The most files and folders.
 pub const MAX_ENTRIES: usize = 10_000;
-/// The most folders a path nests (the same limit as drsh's paths).
-pub const MAX_DEPTH: usize = 64;
-/// The longest name of one entry, in bytes (as in drsh).
-pub const MAX_NAME: usize = 255;
-/// The longest absolute path, in bytes (as in drsh).
-pub const MAX_PATH: usize = 4096;
 
 /// The top folders of the layout. They cannot be removed or moved.
 pub const TOP: [&str; 4] = ["apps", "config", "home", "tmp"];
-/// The top folder of the live views, which is never stored.
 const SYS: &str = "sys";
 
-/// The most distinct paths a line records. A line that uses more is kept as
-/// one deep mark on `/` (the whole filesystem): it fails if any commit
-/// happened while it waited, and only then.
-const MAX_USED: usize = 256;
-/// The most paths one commit logs, a path counting once. A line that
-/// changes more is logged by the folders that hold its changes: each mark
-/// at the deepest level becomes a mark of its folder and all below it,
-/// level by level, until at most half of this many are left. So a line
-/// that changes 300 files in `/home/q` logs `/home/q`, and only lines that
-/// use `/home/q` conflict with it.
-const MAX_CHANGED: usize = 256;
-/// The most changed paths a waiting line checks. If more were committed
-/// while it waited, it fails, as if they changed its paths.
+/// The most distinct paths a line records.
+pub const MAX_USED: usize = 256;
+/// The most paths one commit logs, a path counting once.
+pub const MAX_CHANGED: usize = 256;
+/// The most changed paths a waiting line checks.
 pub const MAX_LOG: usize = 4096;
 
-/// A clone is a deep copy. Only `copy` makes one, and drsh charges its
-/// bytes and entries as work first. Its recursion is bounded by [`MAX_DEPTH`].
 #[derive(Clone, Debug)]
 enum Node {
     File {
@@ -97,6 +88,10 @@ enum Node {
         entries: BTreeMap<String, Node>,
         modified: Time,
     },
+}
+
+fn bytes_of(len: usize) -> u64 {
+    u64::try_from(len).unwrap_or(u64::MAX)
 }
 
 impl Node {
@@ -111,22 +106,20 @@ impl Node {
         Some(node)
     }
 
-    /// Facts about this node and all below it, named `name`: bytes (text and
-    /// names), entries, the most parts of a path below it (itself is 1),
-    /// and the longest such path, in bytes (`/name/…`). A loop with a stack.
     fn measure(&self, name: &str) -> Measure {
         let mut m = Measure::default();
-        let mut stack = vec![(self, name.len(), 0usize, name.len() + 1)];
+        let mut stack = vec![(self, name.len(), 0usize, name.len().saturating_add(1))];
         while let Some((node, name_len, depth, path_len)) = stack.pop() {
-            m.bytes += name_len as u64;
-            m.entries += 1;
+            m.bytes = m.bytes.saturating_add(bytes_of(name_len));
+            m.entries = m.entries.saturating_add(1);
             m.longest = m.longest.max(path_len);
-            m.height = m.height.max(depth + 1);
+            m.height = m.height.max(depth.saturating_add(1));
             match node {
-                Node::File { text, .. } => m.bytes += text.len() as u64,
+                Node::File { text, .. } => m.bytes = m.bytes.saturating_add(bytes_of(text.len())),
                 Node::Dir { entries, .. } => {
                     for (k, v) in entries {
-                        stack.push((v, k.len(), depth + 1, path_len + 1 + k.len()));
+                        let below = path_len.saturating_add(1).saturating_add(k.len());
+                        stack.push((v, k.len(), depth.saturating_add(1), below));
                     }
                 }
             }
@@ -139,7 +132,7 @@ impl Node {
             Node::File { text, modified } => FsEntry {
                 name: name.to_owned(),
                 kind: FsKind::File,
-                size: text.len() as u64,
+                size: bytes_of(text.len()),
                 modified: *modified,
             },
             Node::Dir { modified, .. } => FsEntry {
@@ -151,7 +144,6 @@ impl Node {
         }
     }
 
-    /// The names of the folders in this folder.
     fn dir_names(&self) -> Vec<String> {
         match self {
             Node::Dir { entries, .. } => entries
@@ -169,7 +161,6 @@ impl Node {
         }
     }
 
-    /// This node alone (not what is below it) as a stored row at `path`.
     fn entry_row(&self, path: &str) -> Entry {
         match self {
             Node::File { text, modified } => Entry {
@@ -202,35 +193,8 @@ struct Measure {
     longest: usize,
 }
 
-/// The parts of an absolute path. drsh sends normal paths; this checks
-/// again, with the name, path and depth limits, so no other path can reach
-/// the tree.
-fn parts(path: &str) -> Result<Vec<String>, FsError> {
-    let rest = path.strip_prefix('/').ok_or(FsError::NotFound)?;
-    if path.len() > MAX_PATH {
-        return Err(FsError::PathTooLong(MAX_PATH));
-    }
-    if rest.is_empty() {
-        return Ok(Vec::new());
-    }
-    let parts: Vec<String> = rest.split('/').map(str::to_owned).collect();
-    let bad = |p: &String| {
-        p.is_empty() || p == "." || p == ".." || p.contains('\\') || p.chars().any(char::is_control)
-    };
-    if parts.iter().any(bad) {
-        return Err(FsError::NotFound);
-    }
-    if parts.iter().any(|p| p.len() > MAX_NAME) {
-        return Err(FsError::NameTooLong(MAX_NAME));
-    }
-    if parts.len() > MAX_DEPTH {
-        return Err(FsError::TooDeep(MAX_DEPTH));
-    }
-    Ok(parts)
-}
-
-/// A filesystem error in plain words, for a message of the `dream` crate
-/// (drsh words the errors of builtins itself).
+/// A filesystem error in plain words, for a message outside the shell
+/// (the shell words the errors of builtins itself).
 pub fn describe(e: &FsError) -> String {
     match e {
         FsError::NotFound => "it does not exist".to_owned(),
@@ -255,12 +219,10 @@ pub fn describe(e: &FsError) -> String {
     }
 }
 
-/// Is this path `/sys` or below it?
 fn in_sys(parts: &[String]) -> bool {
     parts.first().is_some_and(|top| top == SYS)
 }
 
-/// The parts of a path to read: nothing is stored at or below `/sys`.
 fn stored(path: &str) -> Result<Vec<String>, FsError> {
     let parts = parts(path)?;
     if in_sys(&parts) {
@@ -269,7 +231,6 @@ fn stored(path: &str) -> Result<Vec<String>, FsError> {
     Ok(parts)
 }
 
-/// The parts of a path to change: `/sys` and all below it are read-only.
 fn writable(path: &str) -> Result<Vec<String>, FsError> {
     let parts = parts(path)?;
     if in_sys(&parts) {
@@ -278,17 +239,16 @@ fn writable(path: &str) -> Result<Vec<String>, FsError> {
     Ok(parts)
 }
 
-/// What [`Fs::set`] replaced, to undo a change.
+fn parent_of(parts: &[String]) -> &[String] {
+    parts.split_last().map_or(parts, |(_, parent)| parent)
+}
+
 enum Undo {
-    /// Put this node back at the path (or remove what is there, for `None`).
     Node(Vec<String>, Option<Node>),
-    /// The entry at the path had this `modified` time.
     Modified(Vec<String>, Time),
-    /// The entry at `.0` moved to `.1`: move it back.
     Moved(Vec<String>, Vec<String>),
 }
 
-/// One operation of a line, to do again when a waiting line commits.
 #[derive(Debug)]
 enum Op {
     Write(String, String, Time),
@@ -299,45 +259,30 @@ enum Op {
     Copy(String, String),
 }
 
-/// A path that a commit changed, or that a line used.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Mark {
     parts: Vec<String>,
-    /// A commit: only the entry's `modified` time changed, not what it is
-    /// or what is in it. A line: it used the entry only, not what is in
-    /// it (for a folder, not its entries).
     shallow: bool,
 }
 
 impl Mark {
-    /// Does the commit change `self` touch what the line used, `used`?
     fn hits(&self, used: &Mark) -> bool {
         let (c, u) = (&self.parts, &used.parts);
         match (self.shallow, used.shallow) {
-            // A new `modified` time on `c`: seen by a line that used `c`, or
-            // listed a folder above it.
             (true, true) => c == u,
             (true, false) => c.starts_with(u),
-            // `c` and all below it changed: so did each entry below it.
             (false, true) => u.starts_with(c),
             (false, false) => u.starts_with(c) || c.starts_with(u),
         }
     }
 }
 
-/// The record of the line that runs now.
 #[derive(Default)]
 struct LineLog {
     undo: Vec<Undo>,
     ops: Vec<Op>,
-    /// Paths the line read or changed. `true` is a deep mark (the path and
-    /// all below it); a deep mark covers a shallow one, so a path is one
-    /// entry whichever marks it got.
     used: BTreeMap<Vec<String>, bool>,
-    /// The line used more than [`MAX_USED`] paths: it used all of `/`.
     used_all: bool,
-    /// Paths the line changed, for the commit log: `true` is a deep mark,
-    /// as in `used`. At most [`MAX_CHANGED`] of them.
     changed: BTreeMap<Vec<String>, bool>,
 }
 
@@ -356,7 +301,6 @@ impl LineLog {
         }
     }
 
-    /// The marks to check at the end of a wait.
     fn marks(&self) -> BTreeSet<Mark> {
         if self.used_all {
             return BTreeSet::from([Mark {
@@ -374,12 +318,14 @@ impl LineLog {
     }
 
     fn changed(&mut self, parts: &[String], shallow: bool) {
-        // A line depends on what it changes, and all below it.
         self.used(parts, shallow);
-        // A deep mark above it (or on it) already covers it.
-        let covered =
-            (0..=parts.len()).any(|n| self.changed.get(&parts[..n]).is_some_and(|deep| *deep));
-        if covered {
+        let covered_by_deep_mark = (0..=parts.len()).any(|n| {
+            parts
+                .get(..n)
+                .and_then(|above| self.changed.get(above))
+                .is_some_and(|deep| *deep)
+        });
+        if covered_by_deep_mark {
             return;
         }
         *self.changed.entry(parts.to_vec()).or_insert(false) |= !shallow;
@@ -388,10 +334,6 @@ impl LineLog {
         }
     }
 
-    /// Log the changes by their folders (see [`MAX_CHANGED`]): replace each
-    /// mark at the deepest level by a deep mark of its folder, until at
-    /// most half of [`MAX_CHANGED`] marks are left. A deep mark covers
-    /// every mark below it, which is dropped.
     fn coarsen(&mut self) {
         while self.changed.len() > MAX_CHANGED / 2 {
             let depth = self.changed.keys().map(Vec::len).max().unwrap_or(0);
@@ -421,36 +363,18 @@ impl LineLog {
     }
 }
 
-/// A line that committed in memory, staged until the store has it.
 struct Pending {
     seq: u64,
     undo: Vec<Undo>,
-    /// The paths it changed, as the journal records them.
     changed: BTreeSet<Mark>,
 }
 
 impl Pending {
-    /// The paths to record in the journal.
     fn recorded(&self) -> Vec<Mark> {
         self.changed.iter().cloned().collect()
     }
 }
 
-/// The absolute path of `parts` (`/` for the root).
-fn path_of(parts: &[String]) -> String {
-    if parts.is_empty() {
-        "/".to_owned()
-    } else {
-        parts.iter().fold(String::new(), |mut p, part| {
-            p.push('/');
-            p.push_str(part);
-            p
-        })
-    }
-}
-
-/// A mark from the journal. A path that is not normal (it cannot be, as
-/// only [`path_of`] writes them) counts as a change of every path.
 fn mark_of(changed: &Changed) -> Mark {
     match parts(&changed.path) {
         Ok(parts) => Mark {
@@ -466,11 +390,9 @@ fn mark_of(changed: &Changed) -> Mark {
 
 /// A waiting line's changes, set aside until its wait ends.
 pub struct Parked {
-    /// The last commit before the line ran.
     seq: u64,
     ops: Vec<Op>,
     used: BTreeSet<Mark>,
-    /// The line used too many paths to list: any later commit fails it.
     all: bool,
 }
 
@@ -486,27 +408,20 @@ pub struct Fs {
     root: Node,
     bytes: u64,
     entries: usize,
-    /// The line that runs now.
     line: LineLog,
-    /// The last commit, staged ones included. Commits are numbered in the
-    /// one order they happen.
     seq: u64,
-    /// Lines that committed in memory and wait for the store, oldest first.
     pending: Vec<Pending>,
-    /// The store has a row for the root.
     root_saved: bool,
-    /// A change and its undo record are half done (see "A panic in a
-    /// change" above).
     torn: bool,
+    probe: Probe,
 }
 
 impl Fs {
     /// The filesystem as the store saved it, at commit `seq`. A new
-    /// computer has no entries: only `/`, made `now`. `boot.rs` makes the
-    /// layout. An entry whose folder is missing, or whose path is not
-    /// normal, is an error that names it.
-    pub fn load(mut saved: Vec<Entry>, seq: u64, now: Time) -> Result<Fs, String> {
-        // A folder sorts before every path below it.
+    /// computer has no entries: only `/`, made `now`. [`crate::boot`] makes
+    /// the layout. An entry whose folder is missing, or whose path is not
+    /// normal, is an error that names it. `probe` hears each change.
+    pub fn load(mut saved: Vec<Entry>, seq: u64, now: Time, probe: Probe) -> Result<Fs, String> {
         saved.sort_by(|a, b| a.path.cmp(&b.path));
         let mut root = Node::Dir {
             entries: BTreeMap::new(),
@@ -551,6 +466,7 @@ impl Fs {
             pending: Vec::new(),
             root_saved,
             torn: false,
+            probe,
         })
     }
 
@@ -565,7 +481,6 @@ impl Fs {
         Ok(node)
     }
 
-    /// The folder's entries at `parts`.
     fn dir_mut(&mut self, parts: &[String]) -> Result<&mut BTreeMap<String, Node>, FsError> {
         match self.root.at_mut(parts) {
             Some(Node::Dir { entries, .. }) => Ok(entries),
@@ -574,9 +489,6 @@ impl Fs {
         }
     }
 
-    /// Put `new` at `parts` (or remove what is there, for `None`), keep the
-    /// usage counts, and give back the old node. The parent folder must
-    /// exist. Logs nothing and checks no limit.
     fn put(&mut self, parts: &[String], new: Option<Node>) -> Result<Option<Node>, FsError> {
         let (name, parent) = parts.split_last().ok_or(FsError::Protected)?;
         let added = new.as_ref().map(|n| n.measure(name));
@@ -591,17 +503,16 @@ impl Fs {
             self.entries = self.entries.saturating_sub(m.entries);
         }
         if let Some(m) = added {
-            self.bytes += m.bytes;
-            self.entries += m.entries;
+            self.bytes = self.bytes.saturating_add(m.bytes);
+            self.entries = self.entries.saturating_add(m.entries);
         }
         Ok(old)
     }
 
-    /// [`Fs::put`], logged for an undo, and marked as changed.
     fn set(&mut self, parts: &[String], new: Option<Node>) -> Result<(), FsError> {
         self.torn = true;
         let done = self.put(parts, new).map(|old| {
-            fault::hit(Point::PanicInChange);
+            (self.probe)(Boundary::Change);
             self.line.undo.push(Undo::Node(parts.to_vec(), old));
             self.line.changed(parts, false);
         });
@@ -615,8 +526,6 @@ impl Fs {
         self.torn
     }
 
-    /// Fail if adding `bytes` and `entries` (and taking away `freed`) would
-    /// pass a limit.
     fn room(&self, bytes: u64, entries: usize, freed: (u64, usize)) -> Result<(), FsError> {
         if self.bytes.saturating_sub(freed.0).saturating_add(bytes) > MAX_TOTAL {
             return Err(FsError::Full(MAX_TOTAL));
@@ -627,10 +536,8 @@ impl Fs {
         Ok(())
     }
 
-    /// The parent of `parts` must be a folder.
     fn parent_dir(&self, parts: &[String]) -> Result<(), FsError> {
-        let parent = &parts[..parts.len().saturating_sub(1)];
-        match self.get(parent)? {
+        match self.get(parent_of(parts))? {
             Node::Dir { .. } => Ok(()),
             Node::File { .. } => Err(FsError::NotADir),
         }
@@ -660,6 +567,7 @@ impl Fs {
         }
     }
 
+    /// The entry at `path`.
     pub fn stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
         let parts = stored(path)?;
         self.line.used(&parts, true);
@@ -667,6 +575,7 @@ impl Fs {
         Ok(self.get(&parts)?.entry(name))
     }
 
+    /// The entries of the folder at `path`, by name.
     pub fn list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
         let parts = stored(path)?;
         self.line.used(&parts, false);
@@ -676,6 +585,7 @@ impl Fs {
         }
     }
 
+    /// The text of the file at `path`.
     pub fn read(&mut self, path: &str) -> Result<String, FsError> {
         let parts = stored(path)?;
         self.line.used(&parts, true);
@@ -685,6 +595,7 @@ impl Fs {
         }
     }
 
+    /// Make or replace the file at `path`.
     pub fn write(&mut self, path: &str, text: String, now: Time) -> Result<(), FsError> {
         let parts = writable(path)?;
         self.line.used(&parts, false);
@@ -698,10 +609,11 @@ impl Fs {
             }
             Err(_) => (0, 0),
         };
-        if text.len() as u64 > MAX_FILE {
+        let size = bytes_of(text.len());
+        if size > MAX_FILE {
             return Err(FsError::FileTooBig(MAX_FILE));
         }
-        self.room(name.len() as u64 + text.len() as u64, 1, freed)?;
+        self.room(bytes_of(name.len()).saturating_add(size), 1, freed)?;
         self.line
             .ops
             .push(Op::Write(path.to_owned(), text.clone(), now));
@@ -722,7 +634,6 @@ impl Fs {
         if let Some(node) = self.root.at_mut(&parts) {
             let modified = node.modified_mut();
             let old = std::mem::replace(modified, now);
-            // Nothing between the change and its undo record can panic.
             self.line.undo.push(Undo::Modified(parts.clone(), old));
             self.line.changed(&parts, true);
             self.line.ops.push(Op::Touch(path.to_owned(), now));
@@ -730,7 +641,7 @@ impl Fs {
         }
         self.parent_dir(&parts)?;
         let name = parts.last().ok_or(FsError::Exists)?;
-        self.room(name.len() as u64, 1, (0, 0))?;
+        self.room(bytes_of(name.len()), 1, (0, 0))?;
         self.line.ops.push(Op::Touch(path.to_owned(), now));
         self.set(
             &parts,
@@ -741,6 +652,7 @@ impl Fs {
         )
     }
 
+    /// Make one folder at `path`.
     pub fn mkdir(&mut self, path: &str, now: Time) -> Result<(), FsError> {
         let parts = writable(path)?;
         self.line.used(&parts, false);
@@ -749,7 +661,7 @@ impl Fs {
         if self.get(&parts).is_ok() {
             return Err(FsError::Exists);
         }
-        self.room(name.len() as u64, 1, (0, 0))?;
+        self.room(bytes_of(name.len()), 1, (0, 0))?;
         self.line.ops.push(Op::Mkdir(path.to_owned(), now));
         self.set(
             &parts,
@@ -760,7 +672,6 @@ impl Fs {
         )
     }
 
-    /// The root and the top folders of the layout stay.
     fn protected(parts: &[String]) -> bool {
         match parts {
             [] => true,
@@ -769,6 +680,7 @@ impl Fs {
         }
     }
 
+    /// Remove the file or the folder (and all in it) at `path`.
     pub fn remove(&mut self, path: &str) -> Result<(), FsError> {
         let parts = writable(path)?;
         self.line.used(&parts, false);
@@ -780,9 +692,6 @@ impl Fs {
         self.set(&parts, None)
     }
 
-    /// Checks for a move or copy of `from` to `to`: `to` is new, its
-    /// folder exists, it is not inside `from`, and no path below it would
-    /// be too deep or too long. Gives the facts about `from`.
     fn check_target(&mut self, from: &[String], to: &[String]) -> Result<Measure, FsError> {
         self.line.used(from, false);
         self.line.used(to, false);
@@ -795,35 +704,31 @@ impl Fs {
         if self.get(to).is_ok() {
             return Err(FsError::Exists);
         }
-        if to.len().saturating_sub(1) + m.height > MAX_DEPTH {
+        if parent_of(to).len().saturating_add(m.height) > MAX_DEPTH {
             return Err(FsError::TooDeep(MAX_DEPTH));
         }
-        // The parent's path, then `/name/…` below it.
-        let parent_len: usize = to[..to.len().saturating_sub(1)]
-            .iter()
-            .map(|p| p.len() + 1)
-            .sum();
-        if parent_len + m.longest > MAX_PATH {
+        let parent_len = parent_of(to).iter().fold(0usize, |len, p| {
+            len.saturating_add(p.len()).saturating_add(1)
+        });
+        if parent_len.saturating_add(m.longest) > MAX_PATH {
             return Err(FsError::PathTooLong(MAX_PATH));
         }
         Ok(m)
     }
 
+    /// Move the entry at `from_path` to `to_path`. The node moves; nothing
+    /// is copied.
     pub fn rename(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
         let (from, to) = (writable(from_path)?, writable(to_path)?);
         if Self::protected(&from) {
             return Err(FsError::Protected);
         }
         self.check_target(&from, &to)?;
-        // Only the name changes size.
-        let grow = to.last().map_or(0, String::len) as u64;
-        let shrink = from.last().map_or(0, String::len) as u64;
+        let grow = bytes_of(to.last().map_or(0, String::len));
+        let shrink = bytes_of(from.last().map_or(0, String::len));
         self.room(grow, 0, (shrink, 0))?;
-        // The node moves; nothing is copied. `to`'s folder is not inside
-        // `from` (checked above), so it is still there.
         self.torn = true;
         let node = self.put(&from, None).inspect_err(|_| self.torn = false)?;
-        // An error here would have lost the node: the tree stays torn.
         self.put(&to, node)?;
         self.line.undo.push(Undo::Moved(from.clone(), to.clone()));
         self.torn = false;
@@ -835,17 +740,19 @@ impl Fs {
         Ok(())
     }
 
+    /// Copy the entry at `from_path` (a folder with all in it) to
+    /// `to_path`. The shell charges the bytes and entries below `from_path`
+    /// as work first.
     pub fn copy(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
         let (from, to) = (writable(from_path)?, writable(to_path)?);
         let m = self.check_target(&from, &to)?;
         let node = self.get(&from)?;
         if let Node::File { text, .. } = node
-            && text.len() as u64 > MAX_FILE
+            && bytes_of(text.len()) > MAX_FILE
         {
             return Err(FsError::FileTooBig(MAX_FILE));
         }
         self.room(m.bytes, m.entries, (0, 0))?;
-        // drsh charged the bytes and entries below `from` as work first.
         let node = node.clone();
         self.line
             .ops
@@ -918,12 +825,10 @@ impl Fs {
         Ok(())
     }
 
-    /// Stage the line's changes as the next commit, with the paths it
-    /// changed. A line that changed nothing is no commit.
     fn stage(&mut self) {
         let line = std::mem::take(&mut self.line);
         if !line.undo.is_empty() {
-            self.seq += 1;
+            self.seq = self.seq.saturating_add(1);
             self.pending.push(Pending {
                 seq: self.seq,
                 undo: line.undo,
@@ -951,7 +856,7 @@ impl Fs {
                     .recorded()
                     .iter()
                     .map(|m| Changed {
-                        path: path_of(&m.parts),
+                        path: path::of(&m.parts),
                         shallow: m.shallow,
                     })
                     .collect(),
@@ -967,7 +872,6 @@ impl Fs {
             .filter(|m| !m.shallow)
             .map(|m| &m.parts)
             .collect();
-        // A deep mark below another one is part of it.
         let covered = |parts: &[String], strict: bool| {
             deep.iter()
                 .any(|d| parts.starts_with(d) && (!strict || d.len() < parts.len()))
@@ -976,7 +880,7 @@ impl Fs {
             if covered(parts, true) {
                 continue;
             }
-            files.push(FileChange::Remove(path_of(parts)));
+            files.push(FileChange::Remove(path::of(parts)));
             files.extend(self.rows(parts).into_iter().map(FileChange::Put));
         }
         for m in marks.iter().filter(|m| m.shallow) {
@@ -985,7 +889,7 @@ impl Fs {
             }
             if let Ok(node) = self.get(&m.parts) {
                 files.push(FileChange::Touch {
-                    path: path_of(&m.parts),
+                    path: path::of(&m.parts),
                     modified: node.modified(),
                 });
             }
@@ -1003,27 +907,20 @@ impl Fs {
     pub fn revert(&mut self) {
         while let Some(p) = self.pending.pop() {
             self.undo(p.undo);
-            self.seq = p.seq - 1;
+            self.seq = p.seq.saturating_sub(1);
         }
     }
 
-    /// The entries at `parts` and below it, as stored rows. None if there
-    /// is nothing there. A loop with a stack.
     fn rows(&self, parts: &[String]) -> Vec<Entry> {
         let Ok(node) = self.get(parts) else {
             return Vec::new();
         };
         let mut rows = Vec::new();
-        let mut stack = vec![(path_of(parts), node)];
+        let mut stack = vec![(path::of(parts), node)];
         while let Some((path, node)) = stack.pop() {
             if let Node::Dir { entries, .. } = node {
                 for (name, child) in entries {
-                    let child_path = if path == "/" {
-                        format!("/{name}")
-                    } else {
-                        format!("{path}/{name}")
-                    };
-                    stack.push((child_path, child));
+                    stack.push((path::join(&path, name), child));
                 }
             }
             rows.push(node.entry_row(&path));
@@ -1031,23 +928,18 @@ impl Fs {
         rows
     }
 
-    /// Undo the line's changes, and forget the line.
     fn rollback(&mut self) {
         self.rollback_changes();
         self.line = LineLog::default();
     }
 
-    /// Undo the line's changes.
     fn rollback_changes(&mut self) {
         let undo = std::mem::take(&mut self.line.undo);
         self.undo(undo);
     }
 
-    /// Undo changes, newest first, so each parent comes back before its
-    /// child.
     fn undo(&mut self, undo: Vec<Undo>) {
-        // An undo does not mend a torn tree: it keeps the mark.
-        let torn = self.torn;
+        let torn_before = self.torn;
         self.torn = true;
         for undo in undo.into_iter().rev() {
             match undo {
@@ -1066,7 +958,7 @@ impl Fs {
                 }
             }
         }
-        self.torn = torn;
+        self.torn = torn_before;
     }
 
     /// Stage what an update left, if it left anything (every line ends

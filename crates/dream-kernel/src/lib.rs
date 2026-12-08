@@ -2,19 +2,36 @@
 //! `docs/decisions/0007-mvp-is-self-hosting.md`).
 //!
 //! - [`abi`]: the versioned syscall ABI, the [`abi::Host`] trait that the
-//!   shell and its builtins call, with a schema for each call.
-//! - [`path`]: how Dream paths resolve, and their limits.
+//!   shell and its builtins call, with a schema for each call, and the
+//!   capability each one needs.
+//! - [`session`]: the [`Kernel`] that all sessions share, each [`Session`],
+//!   and the syscall dispatch, which checks the caller's capability on every
+//!   call.
+//! - [`proc`]: the process and session table.
+//! - [`fs`]: Dream's own filesystem: its limits and the F2-04 optimistic
+//!   concurrency, over the storage host calls; [`path`]: how Dream paths
+//!   resolve; [`boot`]: the layout.
 //! - [`budget`]: the work and time budgets of lines, app calls and
 //!   sessions.
+//! - [`audit`]: who asked the system to do what.
+//! - [`host`]: the versioned host calls, the only way the kernel reaches
+//!   the supervisor: storage, the clock, terminal I/O and the app engine.
 //! - [`version`]: `MAJOR.MINOR` versions (decision 0011,
 //!   `docs/decisions/0011-versioned-syscall-abi.md`).
 //!
 //! It builds for `wasm32-unknown-unknown` (`just wasm-check`).
 
 pub mod abi;
+pub mod audit;
+pub mod boot;
 pub mod budget;
+pub mod fs;
+pub mod host;
 pub mod path;
+pub mod proc;
+pub mod session;
 pub mod version;
 
 pub use abi::Host;
+pub use session::{BootError, Kernel, Session, Shell};
 pub use version::{Supported, Version};

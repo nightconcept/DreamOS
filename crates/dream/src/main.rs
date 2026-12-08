@@ -1,7 +1,6 @@
 //! The `dream` binary: the Dream server entry point.
 
 mod banner;
-mod boot;
 mod chat;
 mod claude;
 mod client;
@@ -11,7 +10,6 @@ mod client;
 )]
 mod clock;
 mod fault;
-mod fs;
 mod guard;
 mod hello;
 #[allow(

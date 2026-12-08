@@ -31,3 +31,11 @@ pub fn unix_nanos() -> u128 {
 pub fn monotonic() -> Instant {
     Instant::now()
 }
+
+/// Milliseconds on the monotonic clock since its first reading in this
+/// process.
+pub fn monotonic_ms() -> u64 {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let origin = *ORIGIN.get_or_init(Instant::now);
+    u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
