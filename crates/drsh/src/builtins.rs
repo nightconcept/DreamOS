@@ -695,23 +695,6 @@ pub const ALL: &[Builtin] = &[
         ("kill 2", "end session 2"),
     ),
     b(
-        "kernel status",
-        System,
-        "Show the kernel and the shell that run, and the newest changes to them",
-        "kernel status",
-        ("kernel status | get kernel", "show the kernel that runs"),
-    ),
-    flags(
-        b(
-            "kernel rollback",
-            System,
-            "Go back to the last known good kernel, or shell",
-            "kernel rollback [--shell]",
-            ("kernel rollback", "run the last known good kernel again"),
-        ),
-        &[("shell", "roll back the shell instead of the kernel")],
-    ),
-    b(
         "which",
         System,
         "Tell where each command comes from",
@@ -748,6 +731,23 @@ pub const ALL: &[Builtin] = &[
             ("[1, 2] | describe", "give list"),
         ),
         "any value",
+    ),
+    b(
+        "kernel status",
+        System,
+        "Show the kernel and shell that run, and recent changes",
+        "kernel status",
+        ("kernel status | get kernel", "show the kernel that runs"),
+    ),
+    flags(
+        b(
+            "kernel rollback",
+            System,
+            "Go back to the last known good kernel, or shell",
+            "kernel rollback [--shell]",
+            ("kernel rollback", "run the last known good kernel again"),
+        ),
+        &[("shell", "roll back the shell instead of the kernel")],
     ),
     b(
         "apps",
