@@ -16,6 +16,7 @@ use crate::commands::TEXT_CAP;
 use crate::convert;
 use crate::eval::Eval;
 use crate::path;
+use crate::source;
 use crate::value::Value;
 use crate::{FsEntry, FsError, FsKind};
 
@@ -24,10 +25,41 @@ const SYS: &str = "/sys";
 /// The views, by name.
 const VIEWS: [&str; 4] = ["apps.d.ts", "history", "info", "procs"];
 const TYPES_VIEW: &str = "/sys/apps.d.ts";
+const SOURCE_TREES_FOLDER: &str = "src";
 
 /// Is `path` (absolute and normal) `/sys` or below it?
 pub(crate) fn in_sys(path: &str) -> bool {
     path == SYS || path.starts_with("/sys/")
+}
+
+enum Node {
+    Dir,
+    View,
+    Source(&'static str),
+}
+
+fn node(path: &str) -> Option<Node> {
+    if path == SYS || source::is_dir(path) {
+        return Some(Node::Dir);
+    }
+    if let Some(text) = source::file(path) {
+        return Some(Node::Source(text));
+    }
+    let name = path.strip_prefix("/sys/")?;
+    VIEWS.contains(&name).then_some(Node::View)
+}
+
+fn names_in_sys_folder(path: &str) -> Vec<String> {
+    if path == SYS {
+        let mut names: Vec<String> = VIEWS.iter().map(|v| (*v).to_owned()).collect();
+        names.push(SOURCE_TREES_FOLDER.to_owned());
+        return names;
+    }
+    source::children(path)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
 }
 
 impl Eval<'_> {
@@ -60,34 +92,30 @@ impl Eval<'_> {
             return self.host.fs_stat(path);
         }
         let modified = self.host.now();
-        if path == SYS {
-            return Ok(FsEntry {
-                name: "sys".to_owned(),
-                kind: FsKind::Dir,
-                size: 0,
-                modified,
-            });
-        }
-        let size = self.view_text(path)?.len() as u64;
+        let (kind, size) = match node(path).ok_or(FsError::NotFound)? {
+            Node::Dir => (FsKind::Dir, 0),
+            Node::View => (FsKind::File, self.view_text(path)?.len() as u64),
+            Node::Source(text) => (FsKind::File, text.len() as u64),
+        };
+        let name = if path == SYS { "sys" } else { path::name(path) };
         Ok(FsEntry {
-            name: path::name(path).to_owned(),
-            kind: FsKind::File,
+            name: name.to_owned(),
+            kind,
             size,
             modified,
         })
     }
 
     pub(crate) fn vfs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError> {
-        if path == SYS {
+        if in_sys(path) {
+            if !matches!(self.vfs_stat(path)?.kind, FsKind::Dir) {
+                return Err(FsError::NotADir);
+            }
             let mut entries = Vec::new();
-            for name in VIEWS {
-                entries.push(self.vfs_stat(&path::join(SYS, name))?);
+            for name in names_in_sys_folder(path) {
+                entries.push(self.vfs_stat(&path::join(path, &name))?);
             }
             return Ok(entries);
-        }
-        if in_sys(path) {
-            self.vfs_stat(path)?;
-            return Err(FsError::NotADir);
         }
         let mut entries = self.host.fs_list(path)?;
         if path == "/" {
@@ -99,10 +127,14 @@ impl Eval<'_> {
     }
 
     pub(crate) fn vfs_read(&mut self, path: &str) -> Result<String, FsError> {
-        match path {
-            SYS => Err(FsError::IsADir),
-            _ if in_sys(path) => self.view_text(path),
-            _ => self.host.fs_read(path),
+        if !in_sys(path) {
+            return self.host.fs_read(path);
+        }
+        match node(path) {
+            Some(Node::Dir) => Err(FsError::IsADir),
+            Some(Node::View) => self.view_text(path),
+            Some(Node::Source(text)) => Ok(text.to_owned()),
+            None => Err(FsError::NotFound),
         }
     }
 
@@ -150,14 +182,13 @@ impl Eval<'_> {
         if !in_sys(from) {
             return self.host.fs_copy(from, to);
         }
-        if from != SYS {
-            let text = self.view_text(from)?;
+        if !matches!(node(from).ok_or(FsError::NotFound)?, Node::Dir) {
+            let text = self.vfs_read(from)?;
             return self.host.fs_write(to, text);
         }
         self.host.fs_mkdir(to)?;
-        for name in VIEWS {
-            let text = self.view_text(&path::join(SYS, name))?;
-            self.host.fs_write(&path::join(to, name), text)?;
+        for name in names_in_sys_folder(from) {
+            self.vfs_copy(&path::join(from, &name), &path::join(to, &name))?;
         }
         Ok(())
     }

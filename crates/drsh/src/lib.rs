@@ -32,6 +32,7 @@ mod parser;
 mod path;
 mod prompt;
 mod render;
+mod source;
 mod sysfs;
 mod text;
 pub mod theme;

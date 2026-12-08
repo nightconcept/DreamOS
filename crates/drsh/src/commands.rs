@@ -848,6 +848,9 @@ impl Eval<'_> {
         reason = "ratchet: checked arithmetic and indexing still to do"
     )]
     fn help(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        if c.has("source") {
+            return self.help_source(c);
+        }
         if c.args.is_empty() {
             let mut all: Vec<&builtins::Builtin> = builtins::ALL.iter().collect();
             all.sort_by_key(|b| b.family);
@@ -924,6 +927,36 @@ impl Eval<'_> {
         }
         let span = c.args[0].span.to(c.args[c.args.len() - 1].span);
         Err(not_a_command(&wanted).at(span))
+    }
+
+    fn help_source(&mut self, c: &Args<'_>) -> Result<Value, Error> {
+        c.arity(1, None)?;
+        let mut words = Vec::new();
+        for arg in c.args {
+            words.push(self.text_arg(arg, "a command name")?);
+        }
+        let wanted = words.join(" ");
+        let span = match (c.args.first(), c.args.last()) {
+            (Some(first), Some(last)) => first.span.to(last.span),
+            _ => c.at,
+        };
+        let text = if builtins::get(&wanted).is_some() {
+            let found = crate::source::of_builtin(&wanted).ok_or_else(|| {
+                Error::new(
+                    name::INTERNAL,
+                    format!("the source of the builtin `{wanted}` is not in /sys/src"),
+                )
+                .at(span)
+            })?;
+            format!("{}:{}\n\n{}", found.path, found.line, found.text)
+        } else if !crate::app::is_taken_name(&wanted) && self.host.app_names().contains(&wanted) {
+            let source = self.load_source(&wanted, span)?;
+            format!("{}:1\n\n{}", source.path, source.text)
+        } else {
+            return Err(not_a_command(&wanted).at(span));
+        };
+        self.charge_bytes(text.len() as u64)?;
+        Ok(Value::String(text))
     }
 
     /// `history`: this session's lines, this one last.
