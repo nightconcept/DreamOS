@@ -293,7 +293,6 @@ fn when_claude_code_exits_the_box_says_so_and_dream_chat_fails() -> Result<(), E
     Ok(())
 }
 
-#[cfg(windows)]
 #[test]
 fn when_dream_chat_is_killed_claude_code_and_its_dream_mcp_end_with_it() -> Result<(), Error> {
     let dream = Dream::start()?;
