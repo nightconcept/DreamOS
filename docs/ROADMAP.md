@@ -455,7 +455,7 @@ F2-06, so tools need no separate runtime.
   - e2e tests cover a tool in a pipeline, args and flags, hot reload, an error report, and a rejected `/apps/ls` while `ls | exa` works with `/apps/exa`.
 
 ### F5-02 · Build tools from inside Dream
-- status: implementing
+- status: reviewing
 - deps: F5-01
 - model: opus
 - done when:
