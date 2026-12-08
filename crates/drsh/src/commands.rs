@@ -144,6 +144,14 @@ pub(crate) fn fs_error(error: FsError, text: &str) -> Error {
             format!("`{p}` is in /sys, which is read-only: its files are live views of the system"),
             Some("to keep a copy, save it elsewhere, like `cp /sys/info ~/info.json`"),
         ),
+        FsError::Denied(cap) => (
+            name::DENIED,
+            format!(
+                "cannot reach `{p}`: this process does not hold the `{}` capability",
+                cap.name()
+            ),
+            None,
+        ),
     };
     let error = Error::new(kind, message).label(match error {
         FsError::NotFound => "not found",
@@ -151,6 +159,7 @@ pub(crate) fn fs_error(error: FsError, text: &str) -> Error {
         FsError::IsADir => "a folder",
         FsError::Exists => "already exists",
         FsError::ReadOnly => "read-only",
+        FsError::Denied(_) => "denied",
         _ => "here",
     });
     match help {

@@ -435,6 +435,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "dream-kernel",
  "drsh",
  "drsh-quickjs",
  "futures-util",
@@ -470,9 +471,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dream-kernel"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "drsh"
 version = "0.1.0"
 dependencies = [
+ "dream-kernel",
  "serde_json",
  "toml",
  "unicode-width",

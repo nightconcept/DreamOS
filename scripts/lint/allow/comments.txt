@@ -1197,7 +1197,6 @@ crates/drsh/src/lib.rs	// A Ctrl-C after this Enter in the same message (a paste
 crates/drsh/src/lib.rs	// A line that moved to another folder sets the title first (it
 crates/drsh/src/lib.rs	// A timer for a line that Ctrl-C already ended does nothing.
 crates/drsh/src/lib.rs	// An app may not take a builtin's name or a keyword: such an app
-crates/drsh/src/lib.rs	// Apps (see `app.rs`).
 crates/drsh/src/lib.rs	// Dropping changes cannot fail.
 crates/drsh/src/lib.rs	// The cursor is on the last row of the line; the break goes one lower.
 crates/drsh/src/lib.rs	// The cursor is one row below the line's last row. A resize while the
@@ -1205,15 +1204,12 @@ crates/drsh/src/lib.rs	// The line commits now. If it cannot, it fails: its outp
 crates/drsh/src/lib.rs	// The line's filesystem changes: kept, undone, or (while the line
 crates/drsh/src/lib.rs	// The line's output and binding are dropped: it changes nothing.
 crates/drsh/src/lib.rs	// When it did, it is used up, with the keys before it, as
-crates/drsh/src/lib.rs	// `sys.fs`: Dream's own filesystem, never the host's. Every path is
-crates/drsh/src/lib.rs	// absolute and normal (`/home/notes`): drsh resolves `.`, `..`, `~` and
 crates/drsh/src/lib.rs	// binding are dropped, and it changes nothing.
 crates/drsh/src/lib.rs	// came while the line ran: it stops the line's app calls.
 crates/drsh/src/lib.rs	// does not load.
 crates/drsh/src/lib.rs	// last column when it was entered has one more row, an empty one
 crates/drsh/src/lib.rs	// line waited reflowed the wrapped line, so count its rows at the
 crates/drsh/src/lib.rs	// moves no cursor), so the line's output and its gap stay together.
-crates/drsh/src/lib.rs	// relative paths first (see `path.rs`).
 crates/drsh/src/lib.rs	// that does not reflow. If the `❯` row has scrolled off the screen,
 crates/drsh/src/lib.rs	// there is nothing to repaint.
 crates/drsh/src/lib.rs	// waits) set aside until it ends.
@@ -1363,8 +1359,6 @@ crates/drsh/src/parser.rs	/// record (`{}`, `{a: 1}`): `{ $in + 1 }` is a block,
 crates/drsh/src/parser.rs	/// the height of the highest. With nothing at all before the end, the
 crates/drsh/src/parser.rs	/// word here. A bare word that is an operator (`/`, `*`) is a string
 crates/drsh/src/path.rs	// The last `*` seen, and the name position it is trying.
-crates/drsh/src/path.rs	// The limits hold for the absolute path, also below a deep current
-crates/drsh/src/path.rs	// folder.
 crates/drsh/src/path.rs	//!
 crates/drsh/src/path.rs	//! (`file://`) is refused, so it can never look like a host path.
 crates/drsh/src/path.rs	//! (`notes/a.txt`). `.` is the folder itself, `..` its parent (the parent of
@@ -1373,7 +1367,6 @@ crates/drsh/src/path.rs	//! Paths in Dream's own filesystem. They are not host p
 crates/drsh/src/path.rs	//! `/` is `/`), and `~` is `/home`. Parts are separated by `/` only. A path
 crates/drsh/src/path.rs	//! path is ever reached: Dream has no mapping to the host's files at all.
 crates/drsh/src/path.rs	//! with a `\`, a control character, a drive (`C:`) or a URL scheme
-crates/drsh/src/path.rs	/// `C:` or `c:/…`: a drive letter, as on Windows.
 crates/drsh/src/prompt.rs	// (plain text for the width, role)
 crates/drsh/src/prompt.rs	// A Nerd Font glyph is drawn a little wider than its cell, so two spaces
 crates/drsh/src/prompt.rs	// Glyphs from the bundled Symbols Nerd Font (Nerd Fonts cheat sheet names).

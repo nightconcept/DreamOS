@@ -41,289 +41,42 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub use app::{
-    AppError, AppInfo, AppSource, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, Param,
-    ParamType, Place, check_default, is_app_name,
+    AppError, AppInfo, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, Param, ParamType, Place,
+    check_default, is_app_name,
 };
 use config::ShellConfig;
+pub use dream_kernel::abi::{
+    Answer, AppSource, Client, Effect, Failure, FsEntry, FsError, FsKind, Input, LineEnd, Login,
+    Proc, Reply, Request, Size, Time,
+};
+pub use dream_kernel::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
 use editor::{Editor, History};
-pub use editor::{MAX_HISTORY, MAX_HISTORY_BYTES};
 use keys::Key;
 use theme::Role;
 pub use value::Value;
 
-/// The terminal size in cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Size {
-    pub cols: u16,
-    pub rows: u16,
-}
+/// The syscall ABI as the shell calls it: the kernel's [`dream_kernel::Host`],
+/// with the app engine that runs drsh's apps.
+pub trait Host: dream_kernel::Host<Engine = dyn Engine> {}
 
-impl Default for Size {
-    fn default() -> Self {
-        Size { cols: 80, rows: 24 }
-    }
-}
+impl<T: dream_kernel::Host<Engine = dyn Engine> + ?Sized> Host for T {}
 
-/// A moment, as the host clock records it: Unix time in milliseconds, and
-/// the local offset from UTC in minutes at that moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Time {
-    pub unix_ms: i64,
-    pub offset_min: i32,
-}
-
-/// The kind of client a session runs in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Client {
-    /// The web terminal (`/ws/terminal`).
-    Browser,
-    /// A command line client.
-    Cli,
-    /// An AI agent (MCP).
-    Agent,
-}
-
-impl Client {
-    const ALL: [Client; 3] = [Client::Browser, Client::Cli, Client::Agent];
-
-    /// The name the greeting shows: `browser`, `cli` or `agent`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Client::Browser => "browser",
-            Client::Cli => "cli",
-            Client::Agent => "agent",
-        }
-    }
-
-    /// The client with this [`Client::name`].
-    pub fn from_name(name: &str) -> Option<Client> {
-        Client::ALL.into_iter().find(|c| c.name() == name)
-    }
-}
-
-/// One session start: when, and from which client.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Login {
-    pub at: Time,
-    pub client: Client,
-}
-
-/// The `sys` primitives that the `dream` crate gives the shell. Every call is
-/// synchronous.
-pub trait Host {
-    /// The current time (`sys.clock.now()`).
-    fn now(&mut self) -> Time;
-    /// The terminal size (`sys.term.size()`).
-    fn term_size(&mut self) -> Size;
-    /// The text of the shell config, `/config/shell.toml`, or `None` if there
-    /// is no such file.
-    fn shell_config(&mut self) -> Result<Option<String>, String>;
-    /// The previous session start, or `None` on a fresh computer.
-    fn last_login(&mut self) -> Result<Option<Login>, String>;
-    /// Record this session start, for the next greeting.
-    fn record_login(&mut self, login: &Login) -> Result<(), String>;
-    /// How many apps are running.
-    fn running_apps(&mut self) -> usize;
-
-    // `sys.fs`: Dream's own filesystem, never the host's. Every path is
-    // absolute and normal (`/home/notes`): drsh resolves `.`, `..`, `~` and
-    // relative paths first (see `path.rs`).
-
-    /// The entry at `path` (`sys.fs.stat`).
-    fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError>;
-    /// The entries of the folder at `path`, by name (`sys.fs.list`).
-    fn fs_list(&mut self, path: &str) -> Result<Vec<FsEntry>, FsError>;
-    /// The text of the file at `path` (`sys.fs.read`).
-    fn fs_read(&mut self, path: &str) -> Result<String, FsError>;
-    /// Make or replace the file at `path` (`sys.fs.write`). Its folder must
-    /// exist.
-    fn fs_write(&mut self, path: &str, text: String) -> Result<(), FsError>;
-    /// Make an empty file at `path`, or mark the entry there as changed now.
-    fn fs_touch(&mut self, path: &str) -> Result<(), FsError>;
-    /// Make one folder at `path` (`sys.fs.mkdir`). Its parent must exist.
-    fn fs_mkdir(&mut self, path: &str) -> Result<(), FsError>;
-    /// Remove the file or the folder (and all in it) at `path`
-    /// (`sys.fs.remove`).
-    fn fs_remove(&mut self, path: &str) -> Result<(), FsError>;
-    /// Move the entry at `from` to `to`, which must not exist
-    /// (`sys.fs.move`).
-    fn fs_move(&mut self, from: &str, to: &str) -> Result<(), FsError>;
-    /// Copy the entry at `from` (a folder with all in it) to `to`, which must
-    /// not exist (`sys.fs.copy`).
-    fn fs_copy(&mut self, from: &str, to: &str) -> Result<(), FsError>;
-    /// The line that made the filesystem changes since the last call ended.
-    /// See [`LineEnd`].
-    fn fs_end(&mut self, end: LineEnd);
-    /// A parked line ([`LineEnd::Park`]) ended: `keep` commits its changes,
-    /// else they are dropped. The commit is all or nothing: it fails, and
-    /// changes nothing, if another session changed a path the line used
-    /// while it waited ([`FsError::Changed`]), or if a limit fails now.
-    fn fs_resume(&mut self, keep: bool) -> Result<(), FsError>;
-
-    /// The Dream processes (`sys.proc.list`). For now these are the open
-    /// sessions.
-    fn procs(&mut self) -> Vec<Proc>;
-    /// The process id of this session.
-    fn session_id(&mut self) -> u64;
-    /// End the process `id` (`sys.proc.kill`). `false` if there is none.
-    fn kill(&mut self, id: u64) -> bool;
-    /// How long this computer has run, in milliseconds.
-    fn uptime_ms(&mut self) -> u64;
-    /// Milliseconds since some fixed moment, on a monotonic clock: it never
-    /// goes back, and a change of the wall clock (NTP, a time zone, the
-    /// user) does not move it. drsh measures app time with it.
-    fn monotonic_ms(&mut self) -> u64;
-
-    // Apps (see `app.rs`).
-
-    /// The names of the installed apps, sorted: each folder of the apps
-    /// folder that holds a `main.ts` and whose name is an app name
-    /// ([`is_app_name`]). drsh leaves out a name that a builtin or a
-    /// keyword has.
-    fn app_names(&mut self) -> Vec<String>;
-    /// The `main.ts` of the app `name`, or `None` if there is no such app.
-    fn app_source(&mut self, name: &str) -> Result<Option<AppSource>, String>;
-    /// The engine that runs apps, if this host has one.
-    fn app_engine(&self) -> Option<&dyn Engine>;
-}
-
-/// What a filesystem entry is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FsKind {
-    File,
-    Dir,
-}
-
-/// One entry of Dream's filesystem.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FsEntry {
-    /// The last part of the path (`/` for the root).
-    pub name: String,
-    pub kind: FsKind,
-    /// The bytes of a file's text. A folder is 0.
-    pub size: u64,
-    pub modified: Time,
-}
-
-/// Why a filesystem primitive failed. drsh turns it into a message that
-/// names the path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FsError {
-    /// The path, or its folder, does not exist.
-    NotFound,
-    /// A part of the path is a file, not a folder.
-    NotADir,
-    /// The path is a folder, and the primitive needs a file.
-    IsADir,
-    /// The target already exists.
-    Exists,
-    /// A file would pass the size limit for one file, in bytes.
-    FileTooBig(u64),
-    /// The filesystem would pass its total size limit, in bytes.
-    Full(u64),
-    /// The filesystem would pass its limit on entries.
-    TooManyEntries(usize),
-    /// A path would nest deeper than this many folders.
-    TooDeep(usize),
-    /// A name would be longer than this many bytes.
-    NameTooLong(usize),
-    /// A path would be longer than this many bytes.
-    PathTooLong(usize),
-    /// Another session changed a path that a waiting line used, before the
-    /// line could commit.
-    Changed,
-    /// The root and the top folders of the layout (`/home`, `/apps`,
-    /// `/config`, `/tmp`) cannot be removed or moved.
-    Protected,
-    /// `/sys` and all below it are live views: nothing there can change.
-    ReadOnly,
-    /// A folder cannot move into itself.
-    IntoItself,
-}
-
-/// How a line that may have changed the filesystem ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineEnd {
-    /// It ran: keep its changes.
-    Commit,
-    /// It failed: undo its changes, so it changes nothing.
-    Rollback,
-    /// It waits (`sleep`): undo its changes now, and keep them aside until
-    /// [`Host::fs_resume`] says whether the line ended or was stopped. It
-    /// commits when it ends, if nothing it used changed meanwhile.
-    Park,
-}
-
-/// One Dream process.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Proc {
-    pub id: u64,
-    /// The kind of process. A session is its client: `browser`.
-    pub kind: Client,
-    pub started: Time,
-    /// Time since its last input, in milliseconds.
-    pub idle_ms: u64,
-}
-
-/// What the shell reacts to.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Input {
-    /// A new session: print the greeting and the first prompt. `version` is
-    /// the version, like `0.1.0`. `stamp` is the dev build's commit date and
-    /// short hash, like `2026-12-04 a1b2c3d`, and `None` for a release build.
-    Start {
-        client: Client,
-        version: String,
-        stamp: Option<String>,
-    },
-    /// Keystrokes from the terminal, as the terminal sends them.
-    Keys(String),
-    /// The timer with this id, from [`Effect::Timer`], has fired.
-    Timer(u64),
-    /// A call from an agent (RPC). It runs like a line, with no echo and no
-    /// prompt, and ends with one [`Effect::Reply`].
-    Request(Request),
-}
-
-/// A call from an agent over Dream's port. Each one runs as a line of the
-/// session, through the same builtins and rules as a typed line: `shell.run`
-/// is the line itself, and the others are `cat`, `save --force`, `ls`,
-/// `rm` and `sys` on the path they name. A relative path starts at the
-/// session's folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Request {
-    /// `shell.run`: a line, as if typed and entered. It goes in the history.
-    Run(String),
-    /// `fs.read`: the text of a file.
-    Read(String),
-    /// `fs.write`: write the text to a file, and replace it if it exists.
-    Write { path: String, text: String },
-    /// `fs.list`: the entries of a folder, or of the session's folder.
-    List(Option<String>),
-    /// `fs.remove`: remove a file, or a folder and all in it if `recursive`.
-    Remove { path: String, recursive: bool },
-    /// `sys.info`: facts about the computer, as `sys` gives them.
-    Info,
-}
-
-impl Request {
-    /// Why the shell refuses this call before it runs: a `shell.run` line
-    /// that typed keys could not make. Such a line is longer than the line
-    /// limit, or holds a control character (typed keys never put one in a
-    /// line: an escape sequence is a key, and other control characters are
-    /// dropped). A refused call changes nothing: the host does not journal
-    /// it, and its line does not enter the history.
-    pub fn refusal(&self) -> Option<Failure> {
-        let Request::Run(line) = self else {
-            return None;
-        };
-        let error = untypable(line)?;
-        Some(Failure {
-            name: error.name().to_owned(),
-            message: error.message().to_owned(),
-            text: render::plain(&error.render("", Size::default().cols)),
-        })
-    }
+/// Why the shell refuses `request` before it runs: a `shell.run` line
+/// that typed keys could not make. Such a line is longer than the line
+/// limit, or holds a control character (typed keys never put one in a
+/// line: an escape sequence is a key, and other control characters are
+/// dropped). A refused call changes nothing: the kernel does not journal
+/// it, and its line does not enter the history.
+pub fn refusal(request: &Request) -> Option<Failure> {
+    let Request::Run(line) = request else {
+        return None;
+    };
+    let error = untypable(line)?;
+    Some(Failure {
+        name: error.name().to_owned(),
+        message: error.message().to_owned(),
+        text: render::plain(&error.render("", Size::default().cols)),
+    })
 }
 
 fn untypable(line: &str) -> Option<error::Error> {
@@ -338,44 +91,6 @@ fn untypable(line: &str) -> Option<error::Error> {
             u32::from(c)
         ),
     ))
-}
-
-/// The answer to a [`Request`].
-pub type Reply = Result<Answer, Failure>;
-
-/// What a request gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Answer {
-    /// The value as plain JSON (as `to json` writes it): `null` for
-    /// nothing, and for a value that JSON has no form for (a float that is
-    /// not finite).
-    pub value: serde_json::Value,
-    /// The output as the terminal shows it, without colors, with `\n`
-    /// line breaks.
-    pub text: String,
-}
-
-/// Why a request failed: a shell error.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
-    /// The error's name, like `drsh::fs::not_found`.
-    pub name: String,
-    /// The error's message, in one line.
-    pub message: String,
-    /// The error as the terminal shows it, without colors.
-    pub text: String,
-}
-
-/// What the shell asks the host to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Effect {
-    /// Write this text (with ANSI escapes) to the terminal.
-    Output(String),
-    /// Send [`Input::Timer`] with `id` after `after_ms` milliseconds. A newer
-    /// timer replaces an older one.
-    Timer { id: u64, after_ms: u64 },
-    /// The answer to the [`Input::Request`] that ran.
-    Reply(Reply),
 }
 
 /// The state of one shell session.

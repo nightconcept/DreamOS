@@ -74,6 +74,7 @@ pub mod name {
     pub const FS_LIMIT: &str = "drsh::shell::filesystem_limit";
     pub const PROTECTED: &str = "drsh::shell::protected";
     pub const READ_ONLY: &str = "drsh::shell::read_only";
+    pub const DENIED: &str = "drsh::shell::denied";
     pub const BAD_PATH: &str = "drsh::shell::bad_path";
     pub const CANNOT_PARSE: &str = "drsh::shell::cannot_parse";
     pub const CANNOT_SAVE: &str = "drsh::shell::cannot_save";

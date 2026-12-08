@@ -27,6 +27,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use dream_kernel::budget;
+
 use crate::Time;
 use crate::builtins;
 use crate::error::{Error, Span, name};
@@ -34,12 +36,7 @@ use crate::eval::{Eval, shown};
 use crate::parser::AppArg;
 use crate::value::Value;
 
-/// The most time one call may run: its load and its run together.
-pub const CALL_TIME: Duration = Duration::from_secs(2);
-/// The most time all the app calls of one line may run together.
-pub const LINE_TIME: Duration = Duration::from_secs(10);
-/// The most memory one sandbox may allocate: 64 MiB.
-pub const MEMORY: usize = 64 * 1024 * 1024;
+pub use dream_kernel::budget::{CALL_TIME, LINE_TIME, MEMORY};
 /// The largest input (the args and the pipeline input together) of one
 /// call, in bytes of their JSON form (see `value.rs`): 4 MiB.
 pub const MAX_INPUT: usize = 4 * 1024 * 1024;
@@ -48,16 +45,7 @@ pub const MAX_INPUT: usize = 4 * 1024 * 1024;
 /// an app's source can nest, inside the stack of the engine's thread.
 pub const MAX_SOURCE: usize = 64 * 1024;
 
-/// An app's `main.ts`, as the host read it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppSource {
-    /// The app's name: its folder's name.
-    pub name: String,
-    /// Where `main.ts` is, as errors, `which` and `help` show it.
-    pub path: String,
-    /// The TypeScript text.
-    pub text: String,
-}
+pub use dream_kernel::abi::AppSource;
 
 /// The limits of one sandbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -401,7 +389,7 @@ impl Eval<'_> {
         self.charge_copy(&args)?;
         self.charge_copy(&input)?;
         // The load and the call share the call's time.
-        let left = CALL_TIME.saturating_sub(Duration::from_millis(loaded_ms));
+        let left = budget::call_left(loaded_ms);
         let (env, by_line) = self.env(app, left, at)?;
         let started = self.host.monotonic_ms();
         let result = loaded.call(&args, &input, env);
@@ -414,22 +402,12 @@ impl Eval<'_> {
     /// [`LINE_TIME`]. `true` if the line's time is the tighter one. An
     /// error if the line has no time left.
     fn app_time(&mut self, app: &str, call: Duration, at: Span) -> Result<(Duration, bool), Error> {
-        let line = LINE_TIME.saturating_sub(self.app_time);
-        if line.is_zero() {
-            return Err(time_limit(app, true, at));
-        }
-        if call.is_zero() {
-            return Err(time_limit(app, false, at));
-        }
-        Ok(if line < call {
-            (line, true)
-        } else {
-            (call, false)
-        })
+        budget::app_time(self.app_time, call)
+            .map_err(|out| time_limit(app, out == budget::OutOfTime::Line, at))
     }
 
     pub(crate) fn line_time_is_tighter(&self) -> bool {
-        LINE_TIME.saturating_sub(self.app_time) < CALL_TIME
+        budget::line_time_is_tighter(self.app_time)
     }
 
     /// Add the time since `started` ([`crate::Host::monotonic_ms`]) to the line's

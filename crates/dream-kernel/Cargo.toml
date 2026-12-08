@@ -1,0 +1,17 @@
+[package]
+name = "dream-kernel"
+description = "The DreamKernel: the system's rules, behind the versioned syscall ABI, with no host I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+arithmetic_side_effects = "deny"
+cast_precision_loss = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

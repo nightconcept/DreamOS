@@ -33,6 +33,8 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use dream_kernel::budget;
+
 use crate::Host;
 use crate::error::{Error, Span, name};
 use crate::lexer::{self, Member};
@@ -42,15 +44,11 @@ use crate::value::{Value, widen};
 
 /// The longest line, in bytes.
 pub const MAX_INPUT: usize = 64 * 1024;
-/// The work one line may do.
-pub const MAX_STEPS: u64 = 1_000_000;
 /// The deepest value a line may give, or `let` may keep.
 pub const MAX_VALUE_DEPTH: usize = 128;
 /// The longest output of one line, in bytes.
 pub const MAX_OUTPUT: usize = 1024 * 1024;
-/// The most steps all the session variables may take together (see
-/// [`charge_copy`]): 16 MiB of text at one step per 16 bytes.
-pub const MAX_VARS: u64 = 1024 * 1024;
+pub use dream_kernel::budget::MAX_STEPS;
 /// The longest total wait of one line: a day.
 const MAX_WAIT_MS: u64 = 86_400_000;
 
@@ -156,7 +154,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
                     .filter(|(n, _)| *n != name)
                     .map(|(_, s)| *s)
                     .sum();
-                if others.saturating_add(steps) > MAX_VARS {
+                if !budget::vars_fit(others, steps) {
                     return Err(Error::whole(
                         crate::error::name::VARIABLES_FULL,
                         "the session variables would take more than 16 MiB together (the limit); \
@@ -214,17 +212,7 @@ fn terminal_text(text: &str) -> String {
 
 /// User text inside an error message: at most 40 characters, with control
 /// characters shown as `?`, so the error stays one short line.
-pub fn shown(text: &str) -> String {
-    let mut out: String = text
-        .chars()
-        .take(40)
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect();
-    if text.chars().nth(40).is_some() {
-        out.push('…');
-    }
-    out
-}
+pub use dream_kernel::path::shown;
 
 pub(crate) struct Eval<'v> {
     vars: &'v Vars,
@@ -699,14 +687,12 @@ impl Eval<'_> {
 
 /// Charge for `steps` of work.
 pub(crate) fn charge(total: &mut u64, steps: u64) -> Result<(), Error> {
-    *total = total.saturating_add(steps);
-    if *total > MAX_STEPS {
-        return Err(Error::whole(
+    budget::charge(total, steps).map_err(|budget::TooMuchWork| {
+        Error::whole(
             name::TOO_MUCH_WORK,
             format!("the line does too much work (the limit is {MAX_STEPS} steps)"),
-        ));
-    }
-    Ok(())
+        )
+    })
 }
 
 pub(crate) fn line_too_long() -> Error {
