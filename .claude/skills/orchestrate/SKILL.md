@@ -122,9 +122,15 @@ Never pass the implementer's summary to the reviewer. Agents do not wait on
 CI: the merge checks it.
 
 **Review panel.** An item marked `review: panel` gets three reviewers in
-round 1, in parallel: Opus (correctness and the threat model), Fable
+round 1, in parallel: Opus (correctness and the threat model), a second Opus
 (adversarial: try to break it), and Sonnet (the contract, bullet by bullet).
-Each writes `<id>-r<N>-<seat>.md`. Give each seat its own scratch folder (`target/review/<id>-r<N>-<seat>/`), tell it to take the main checkout's loop lock (`just locked …` run from the main checkout, not a clone), and forbid killing processes by pattern: a seat stops only the processes it started, by pid. Rerun each P0 and P1 finding's command
+The seats are named `opus`, `adversarial` and `sonnet`; each writes
+`<id>-r<N>-<seat>.md`. When an item needs an outside adversarial read on top
+(a security boundary the Opus seats keep missing, or a later round that keeps
+failing), add a Codex seat named `codex`, run from the main checkout:
+`codex exec -m gpt-6.2-sol -c model_reasoning_effort=medium -s workspace-write -C ~/git/DreamOS "<the seat prompt>"`
+in the background. Use it only now and then, and record each use in the
+decision trail. Give each seat its own scratch folder (`target/review/<id>-r<N>-<seat>/`), tell it to take the main checkout's loop lock (`just locked …` run from the main checkout, not a clone), and forbid killing processes by pattern: a seat stops only the processes it started, by pid. Rerun each P0 and P1 finding's command
 yourself, or with one verifier agent. Drop the findings that do not
 reproduce. Write the merged verdict to `<id>-r<N>.md`. Later rounds use one
 Opus reviewer. Mark an item `review: panel` when it touches the store,
