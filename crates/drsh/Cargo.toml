@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+dream-kernel = { path = "../dream-kernel" }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 toml = { version = "1.2.3", features = ["preserve_order"] }
 unicode-width = "0.2.3"

@@ -5,6 +5,7 @@ use std::fmt::Write as _;
 use unicode_width::UnicodeWidthChar;
 
 use crate::theme::Role;
+use dream_kernel::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
 
 /// `❯` and one space: the cells before the input.
 pub const SYMBOL: &str = "❯";
@@ -203,11 +204,6 @@ impl Editor {
         s
     }
 }
-
-/// The most lines a history keeps: the newest ones.
-pub const MAX_HISTORY: usize = 10_000;
-/// The most bytes of text a history keeps: the newest lines.
-pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
 
 /// The history of a session, for Up and Down: the shared history it
 /// started with, then its own lines. It keeps the newest [`MAX_HISTORY`]

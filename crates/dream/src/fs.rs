@@ -249,6 +249,9 @@ pub fn describe(e: &FsError) -> String {
         FsError::Protected => "it is a top folder of the layout".to_owned(),
         FsError::ReadOnly => "it is in /sys, which is read-only".to_owned(),
         FsError::IntoItself => "a folder cannot move into itself".to_owned(),
+        FsError::Denied(cap) => {
+            format!("the process does not hold the `{}` capability", cap.name())
+        }
     }
 }
 

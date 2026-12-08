@@ -22,7 +22,7 @@ check:
 # check that drsh builds for wasm32-unknown-unknown (it must stay free of host I/O)
 wasm-check:
     rustup target add wasm32-unknown-unknown
-    cargo check -p drsh --target wasm32-unknown-unknown --locked
+    cargo check -p dream-kernel -p drsh --target wasm32-unknown-unknown --locked
 
 # e2e suite against the real binary (the only gate; CI runs this)
 test:

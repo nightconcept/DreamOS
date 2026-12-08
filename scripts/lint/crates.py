@@ -7,7 +7,10 @@ Reads `cargo metadata` and fails when a product crate takes a dependency
 that its place in the architecture forbids (docs/repo/architecture.md):
 
   - only `dream` may use SQLite, a network server or the disk;
-  - `drsh` takes no I/O crate, no async runtime and no clock: it is pure;
+  - `dream-kernel` takes no I/O crate, no async runtime, no clock and no
+    workspace crate: it is pure, and reaches the supervisor only through
+    its host calls;
+  - `drsh` takes the same, and no workspace crate but `dream-kernel`;
   - `drsh-quickjs` reaches the world only through drsh's `Host`, so it takes
     the same as drsh, and no workspace crate but drsh.
 
@@ -34,13 +37,20 @@ CATEGORIES = {
     "a clock": {"chrono", "time", "instant", "web-time", "coarsetime", "jiff"},
 }
 OS_DIRECT = {"libc", "windows-sys", "windows", "nix", "rustix", "winapi"}
-HOST = "crates/drsh/src/lib.rs (`Host`)"
+HOST = "crates/dream-kernel/src/abi.rs (`Host`)"
+HOST_CALLS = "crates/dream-kernel/src/host.rs"
 RULES = {
+    "dream-kernel": {
+        "forbid": set(CATEGORIES),
+        "rule": "dream-kernel is pure: it takes no I/O crate, no async runtime, no clock and no workspace crate",
+        "path": f"add a host call in {HOST_CALLS} and do the I/O in crates/dream",
+        "workspace": set(),
+    },
     "drsh": {
         "forbid": set(CATEGORIES),
         "rule": "drsh is pure: it takes no I/O crate, no async runtime and no clock",
-        "path": f"add a method to drsh's Host in {HOST} and do the I/O in crates/dream",
-        "workspace": set(),
+        "path": f"add a method to drsh's Host, the kernel's syscall ABI in {HOST}, and do the I/O in crates/dream",
+        "workspace": {"dream-kernel"},
     },
     "drsh-quickjs": {
         "forbid": set(CATEGORIES),

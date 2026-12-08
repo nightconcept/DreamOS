@@ -322,6 +322,7 @@ fn workspace_copy(at: &Path) {
         "Cargo.toml",
         "Cargo.lock",
         "crates/dream/Cargo.toml",
+        "crates/dream-kernel/Cargo.toml",
         "crates/drsh/Cargo.toml",
         "crates/drsh-quickjs/Cargo.toml",
         "tests/e2e/Cargo.toml",
@@ -330,6 +331,7 @@ fn workspace_copy(at: &Path) {
         write(at, rel, &text.replace("\r\n", "\n"));
     }
     write(at, "crates/dream/src/main.rs", "fn main() {}\n");
+    write(at, "crates/dream-kernel/src/lib.rs", "");
     write(at, "crates/drsh/src/lib.rs", "");
     write(at, "crates/drsh-quickjs/src/lib.rs", "");
     write(at, "tests/e2e/src/lib.rs", "");

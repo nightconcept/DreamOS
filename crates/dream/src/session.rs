@@ -61,8 +61,8 @@ use std::time::{Duration, Instant};
 use axum::extract::ws::{Message, WebSocket};
 use drsh::theme::Role;
 use drsh::{
-    AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Host, Input, LineEnd, Login, Proc,
-    Reply, Request, Size, State, Time,
+    AppSource, Client, Drsh, Effect, Engine, FsEntry, FsError, Input, LineEnd, Login, Proc, Reply,
+    Request, Size, State, Time,
 };
 use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
@@ -787,7 +787,9 @@ fn logical_main(name: &str) -> String {
     format!("/apps/{name}/main.ts")
 }
 
-impl Host for Line<'_> {
+impl dream_kernel::Host for Line<'_> {
+    type Engine = dyn Engine;
+
     fn now(&mut self) -> Time {
         clock::now()
     }
@@ -949,7 +951,7 @@ impl Host for Line<'_> {
         }))
     }
 
-    fn app_engine(&self) -> Option<&dyn Engine> {
+    fn app_engine(&self) -> Option<&Self::Engine> {
         Some(&self.host.engine)
     }
 }
@@ -1315,7 +1317,7 @@ pub async fn call(
     slot: &AgentSlot,
     request: Request,
 ) -> Result<Reply, AgentError> {
-    if let Some(refused) = request.refusal() {
+    if let Some(refused) = drsh::refusal(&request) {
         return Ok(Err(refused));
     }
     let mut slot = slot.lock().await;
