@@ -463,9 +463,10 @@ target/              every build and test output (gitignored)
     session's `console.rs` (keys to the app, its text to the socket at
     once, without terminal queries: `inert.rs`) and `app.run` on the same engine. Each update
     gets 200 billion units of fuel. The shell is sealed (decision 0009):
-    the supervisor runs only the built-in `shell.wasm`. A stored
-    `computers/default/kernel/shell.wasm` is refused with a warning, as
-    only an artifact signed for a Dream release may replace the shell.
+    a stored `computers/default/kernel/shell.wasm` runs only if
+    `shell.wasm.sig` next to it is its Dream release signature (see
+    "Kernel and shell swaps"); otherwise it is refused with a warning and
+    the built-in shell runs.
   - A line runs as `begin` (the input into the journal), the shell's
     update, and `finish` (the commit). If the shell traps or runs out of
     fuel, or the kernel traps or runs out of fuel in one of the line's
@@ -502,6 +503,60 @@ target/              every build and test output (gitignored)
     build could not make it (`build.rs` then warns and leaves the files
     empty). Wasmtime and its compiler are optimized in dev builds and for
     the build script in release builds (`Cargo.toml`).
+- **Kernel and shell swaps** (F9-04, PRD §10, decision 0011). `swap.rs`
+  is the supervisor's swap manager; the kernel never mediates its own
+  swap, so `kernel status` and `kernel rollback` are calls to the
+  supervisor (`dream_kernel::swap::Supervise`, over the shell's `app`
+  import as `AppCall::Supervise`), not syscalls.
+  - Staging: `kernel.stage` on `/rpc` (and the MCP tool
+    `dream_kernel_stage`) takes `wasm` (base64), `receipt` (JSON),
+    `module` (`kernel` or `shell`), `signature` (base64, a shell's) and
+    `override` (app names). It needs the administrator capability: the
+    key in `DREAM_HOME/admin` (made at first boot like the token, mode
+    0600) as the header `Dream-Admin`, besides the bearer token (PRD
+    S-05). Without it the call fails with `-32004`; a refused module
+    fails with `-32005`. `kernel.status` and `kernel.rollback` (`module`)
+    are the other port operations (rollback needs the capability too).
+  - The receipt (`dream-receipt/1`, written by `just kernel-release`,
+    `scripts/kernel_release.py`) names the module and its SHA-256, the
+    host-call version, the outcome of the ABI golden tests of each
+    version (`tests/e2e/tests/abi.rs`) and of the full e2e suite.
+  - Checks before activation: the receipt is bound to the bytes, its
+    suite passed, and its golden tests pass for every version the
+    candidate serves (`swap::covered`); the candidate's host calls
+    (`KernelCall::Info`) match the supervisor's; it serves the ABI of
+    `shell.wasm` and of each installed app (an administrator override
+    must name the apps that would stop working; the shell's ABI cannot be
+    overridden). Then a shadow replay: the newest 64 lines of the history
+    run, on a copy of the committed snapshot in memory (`MemStore`), a
+    still clock and no terminals, on the running kernel and on the
+    candidate; each line's output and the final files must be the same.
+    Nothing real changes.
+  - Activation: `Shared::reserve` makes new lines wait (no input is lost:
+    it queues), `Shared::swap` waits for the event boundary (no line,
+    holder or app open: `KernelCall::Export`), takes the old instance's
+    host side (the old kernel is fenced), and runs the candidate's
+    `KernelCall::Migrate` with the `Handover` (sessions, audit log); if
+    it fails, the old kernel migrates back. A shell swaps lazily: each
+    session takes the new module at its next update, its state
+    (`drsh::Handover`: variables, history, folder, the edit line) moving
+    by `ShellCall::Export` and `ShellCall::Adopt`.
+  - Watch and roll back: for 30 s after activation the module is
+    watched. A health check (`KernelCall::Health`) runs at once and every
+    second; a failed check or a trap in the window rolls back to the last
+    known good module, as `kernel rollback` does.
+  - Files in `computers/default/kernel/`: the active `kernel.wasm` with
+    `kernel.receipt.json`, `shell.wasm` with `shell.wasm.sig` and
+    `shell.receipt.json`, and the known good copies in `good/` (none
+    there means the built-in one). Every attempt is audited as a journal
+    input of kind `kernel`; `kernel status` shows the newest 20.
+  - A shell is accepted only with an ed25519 signature by a Dream release
+    key: the key the build was given (`DREAM_RELEASE_PUBLIC_KEY`, hex) and,
+    in a debug build only, the test suite's key. `scripts/ed25519.py`
+    signs on the host toolchain (`DREAM_RELEASE_KEY=<seed file> just
+    kernel-release`).
+  - `DREAM_TEST_KERNEL=<path>` (debug builds only) replaces the built-in
+    kernel, so `just kernel-release` runs the suite against the candidate.
 - `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
   Dependencies: serde (derive) and serde_json (`unbounded_depth`: the
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
@@ -746,6 +801,9 @@ compatibility), but the names are familiar:
   the access rules of `DREAM_HOME` (`%APPDATA%` is the user's own). An
   empty file gets a new token; a token of fewer than 32 characters stops
   the boot. Delete the file to make a new one.
+- `admin`: the administrator key (F9-04, PRD S-05), made and kept like
+  `token`: staging a kernel or shell and rolling one back through the port
+  need it as the header `Dream-Admin`, besides the token.
 - `run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}`, written
   (temp file and rename) once `dream up` listens, and removed on a clean
   exit: Ctrl-C or SIGTERM on Unix; Ctrl-C, Ctrl-Break, closing the console,

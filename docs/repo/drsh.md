@@ -508,6 +508,8 @@ that.
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
 | `version` | The build info string, as the greeting shows it |
 | `describe` | The type name of its input, like `table` |
+| `kernel status` | A record from the supervisor (not a syscall, F9-04): `kernel` and `shell` (each with `sha256`, `source`: `built-in`, `stored` or `staged`, `abi`, `activated`, `watched_until`, `known_good`) and `log`, the newest audited staging and rollback attempts |
+| `kernel rollback [--shell]` | What happens, in one line: the supervisor goes back to the last known good kernel (or shell) at the end of the line. Refused in an agent's session (the port's `kernel.rollback` needs the administrator capability) |
 
 ## Session variables
 

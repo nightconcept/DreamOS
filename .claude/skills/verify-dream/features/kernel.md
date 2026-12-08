@@ -10,9 +10,13 @@ line, only that line fails, with one error; session variables, other
 sessions and saved files survive. `dream up` runs the stored active kernel
 `DREAM_HOME/computers/default/kernel/kernel.wasm` if there is one, and
 fails if it cannot start; `dream rescue` (same flags as `up`) boots with
-the built-in kernel and shell instead. A stored `shell.wasm` is refused:
-the shell is sealed (decision 0009). Details: "WASM modules" in
-`docs/repo/architecture.md`.
+the built-in kernel and shell instead. A stored `shell.wasm` runs only
+with its Dream release signature (`shell.wasm.sig`): the shell is sealed
+(decision 0009). An administrator swaps the kernel or the shell live
+through the port (F9-04): `kernel.stage` with the module and its test
+receipt from `just kernel-release`; `kernel status` and `kernel
+rollback` show and undo it. Details: "WASM modules" and "Kernel and
+shell swaps" in `docs/repo/architecture.md`.
 
 ## How to drive it
 
@@ -56,12 +60,35 @@ done.
   fails; the first two keep their variables and files.
 - A line waiting in `sleep` in one session while another session's line
   traps the kernel still saves its files when its wait ends.
-- A stored `shell.wasm` gives `dream: the shell is sealed: <path> is not a
-  shell signed for a Dream release, so the built-in shell runs` on stderr.
+- A stored `shell.wasm` without its signature gives `dream: the shell is
+  sealed: <path> is not a shell signed for a Dream release, so the
+  built-in shell runs` on stderr.
+
+### Swaps
+
+Build the candidate and its receipt with `just kernel-release` (the full
+suite runs; `DREAM_RELEASE_KEY=<seed file>` also signs the shell), then,
+with the token and the key in `$DREAM_HOME/admin`:
+
+```sh
+curl -s localhost:<port>/rpc -H "Authorization: Bearer $(cat $DREAM_HOME/token)" \
+  -H "Dream-Admin: $(cat $DREAM_HOME/admin)" -H 'Content-Type: application/json' \
+  -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"kernel.stage\",\"params\":{\"wasm\":\"$(base64 -w0 target/kernel/kernel.wasm)\",\"receipt\":$(cat target/kernel/kernel.receipt.json)}}"
+```
+
+What proves it: the reply's `text` is `activated the kernel <sha>…`, and
+in a session that was open before, its variables still hold and `kernel
+status | get kernel.source` is `staged`. Without `Dream-Admin` the error
+is `-32004` (`it needs the administrator capability`); a missing or
+mismatched receipt, a wrong ABI or a shadow-replay difference is `-32005`
+with the reason, and `kernel status | get log` shows each attempt. `kernel
+rollback` gives `rolls back to the last known good one`, and `kernel
+status | get kernel.source` is then `built-in`. Tests:
+`tests/e2e/tests/swap.rs`, `tests/e2e/tests/abi.rs`.
 
 ## Known limits
 
-- No signed shell or kernel swap yet: a stored shell is always refused,
-  and a stored kernel is run as it is (signed swaps come later).
+- The test suite's release key is trusted by debug builds only; a release
+  build trusts only `DREAM_RELEASE_PUBLIC_KEY`, given when it is built.
 - A panic in the supervisor's own host calls (`panic-in-change`,
   `panic-in-commit`) still ends the session, as before.

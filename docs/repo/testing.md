@@ -78,6 +78,21 @@ the line too little fuel (`tests/e2e/tests/kernel.rs`).
 that much later than the one before (the app time test). A new backend joins
 `BACKENDS` and must pass all of it.
 
+## Kernel swaps and the ABI golden tests (F9-04)
+
+`tests/e2e/tests/swap.rs` stages modules through the port. Its harness
+(`tests/e2e/src/swap.rs`) builds the fixture kernels, each a cargo
+feature of dream-kernel, into `target/fixtures/<name>/`:
+`fixture-small-files` (a 1 KiB file limit), `fixture-old-abi` (serves
+ABI 1.0 only), `fixture-diverge` (`open` gives upper case, so the shadow
+replay differs) and `fixture-unhealthy` (its health check fails). It
+writes passing receipts and signs shells with the test release key, which
+only a debug `dream` trusts. `tests/e2e/tests/abi.rs` holds the ABI
+golden tests, named `abi_<major>_<minor>_*`: `just kernel-release` runs
+them per version against the candidate (`DREAM_TEST_KERNEL`, debug
+builds only) and writes the outcome into its receipt. A new ABI version
+adds its own `abi_<major>_<minor>_` tests.
+
 ## Flake check for start-error tests
 
 A test where dream must fail at startup gets dream's full stderr in the
