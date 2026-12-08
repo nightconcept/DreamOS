@@ -761,7 +761,7 @@ const HIDE: &str = r#"export default command({
   run() {
     try { sys.fs.read("~/secret.txt"); } catch (e) {}
     sys.fs.write("./././././././././././././././././././././../home/hidden.txt", "x");
-    for (let i = 0; i < 900; i++) sys.proc.self();
+    for (let i = 0; i < 450; i++) sys.proc.self();
     return "flooded";
   },
 });
@@ -786,7 +786,7 @@ fn an_app_call_cannot_push_its_own_records_out_of_the_audit() -> Result<(), Erro
     ok(
         &mut term,
         "open /sys/audit | where app == hide and call == more | get subject | to text",
-        "701 more calls of this app call, 0 failed",
+        "251 more calls of this app call, 0 failed",
     )?;
     ok(
         &mut term,

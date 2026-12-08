@@ -226,7 +226,7 @@ the log as a table, and `sys.audit.list()` gives it to an app that declares
 
 One app call, with the apps it runs, adds at most 200 records of calls that
 succeeded and 200 of calls that failed. It counts the rest in one record
-whose call is `more`: its subject is ``701 more calls of this app call, 0 failed``,
+whose call is `more`: its subject is ``251 more calls of this app call, 0 failed``,
 and its result is the code of the first of them that failed, or `ok`. So
 an app call cannot push its own records, denials or changes, out of the
 log.
