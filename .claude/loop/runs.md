@@ -312,3 +312,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 00:54 | F9-01 | reviewer | fable | item/F9-01 | seat fable r1: CHANGES_REQUESTED (P1: host-call version check backwards; no test covers caps or versions)
 - 2026-12-08 00:55 | F9-01 | reviewer | opus | item/F9-01 | CHANGES_REQUESTED r1 (panel: host-call version check backwards; no test of caps or version refusal)
 - 2026-12-08 00:55 | F9-01 | fixer | sonnet | item/F9-01 | started r1
+- 2026-12-08 00:59 | F9-01 | fixer | sonnet | item/F9-01 | done cecdc3b (version check fixed; 9 kernel tests)
+- 2026-12-08 00:59 | F9-01 | reviewer | opus | item/F9-01 | started r2; pushed item/F9-01 and started CI on cecdc3b
