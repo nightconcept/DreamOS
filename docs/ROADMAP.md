@@ -476,7 +476,7 @@ tested outside Dream. Only the artifact and its test receipt pass in through
 the port (decision 0008).
 
 ### F9-01 · Extract the DreamKernel and the syscall ABI
-- status: reviewing
+- status: fixing
 - deps: F5-02
 - model: opus
 - review: panel

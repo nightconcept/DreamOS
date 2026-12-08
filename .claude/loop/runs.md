@@ -307,3 +307,8 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 00:22 | F9-01 | implementer | opus | item/F9-01 | done d9e1820 (just ready READY; 2 commits)
 - 2026-12-08 00:22 | F9-01 | reviewer | opus | item/F9-01 | started r1; pushed item/F9-01 and started CI on d9e1820
 - 2026-12-08 00:23 | F9-01 | reviewer | opus | item/F9-01 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 00:46 | F9-01 | reviewer | sonnet | item/F9-01 | seat sonnet r1: CHANGES_REQUESTED (P1: no test covers the capability check or the version refusal)
+- 2026-12-08 00:49 | F9-01 | reviewer | opus | item/F9-01 | seat opus r1: CHANGES_REQUESTED (P1: host-call version check runs backwards)
+- 2026-12-08 00:54 | F9-01 | reviewer | fable | item/F9-01 | seat fable r1: CHANGES_REQUESTED (P1: host-call version check backwards; no test covers caps or versions)
+- 2026-12-08 00:55 | F9-01 | reviewer | opus | item/F9-01 | CHANGES_REQUESTED r1 (panel: host-call version check backwards; no test of caps or version refusal)
+- 2026-12-08 00:55 | F9-01 | fixer | sonnet | item/F9-01 | started r1
