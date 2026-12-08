@@ -442,7 +442,7 @@ A tool is a TypeScript app in `/apps`. drsh runs it with the app runtime from
 F2-06, so tools need no separate runtime.
 
 ### F5-01 · Tools in /apps
-- status: reviewing
+- status: fixing
 - deps: F4-02
 - model: opus
 - done when:

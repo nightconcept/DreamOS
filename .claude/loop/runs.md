@@ -290,3 +290,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-07 21:52 | F5-01 | reviewer | opus | item/F5-01 | PASS r2
 - 2026-12-07 21:54 | F4-03 | reviewer | opus | item/F4-03 | PASS r2
 - 2026-12-07 22:00 | F4-03 | merge | - | item/F4-03 | PASS r2, merged 461081d; 14 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F4-03-20261207-215730.log
+- 2026-12-07 22:21 | F5-01 | orchestrator | - | item/F5-01 | merge refused: Windows CI red on 611ef89 (rebased on F4-03): chat.spec EPERM removing temp home in 3 tests, twice; each item alone was green; status set to fixing by hand
+- 2026-12-07 22:21 | F5-01 | fixer | opus | item/F5-01 | started r2
