@@ -493,9 +493,10 @@ the port (decision 0008).
   - Every existing e2e test passes, with no behavior change.
 
 ### F9-02 · Run the DreamKernel and the shell on Wasmtime under the supervisor
-- status: todo
+- status: implementing
 - deps: F9-01
 - model: opus
+- review: panel
 - done when:
   - `just kernel` builds `kernel.wasm`. The supervisor runs it on Wasmtime with fuel metering, and every syscall and host call crosses the WASM boundary. The native in-process kernel path is gone.
   - Every existing e2e test passes with the kernel in WASM. Fuel replaces the wall-clock work budget where the backlog calls for it.
