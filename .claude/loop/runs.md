@@ -274,3 +274,12 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-06 15:30 | loop | orchestrator | - | - | paused by Danny for a move to another computer; cron 5d263ae6 deleted; F4-03 and F5-01 panel seats stopped; HANDOFF.md written
 - 2026-12-07 21:13 | F4-03 | reviewer | opus | item/F4-03 | r1 panel restarted on tidus: opus, fable, sonnet seats
 - 2026-12-07 21:13 | F5-01 | reviewer | opus | item/F5-01 | r1 panel restarted on tidus: opus, sonnet seats (fable done)
+- 2026-12-07 21:19 | F4-03 | reviewer | opus | item/F4-03 | seat opus r1: PASS (6 P2)
+- 2026-12-07 21:22 | F4-03 | reviewer | fable | item/F4-03 | seat fable r1: CHANGES_REQUESTED (2 P1: phone cannot close box; relative DREAM_HOME gives no tools)
+- 2026-12-07 21:25 | F4-03 | reviewer | sonnet | item/F4-03 | seat sonnet r1: PASS (1 P2)
+- 2026-12-07 21:29 | F5-01 | reviewer | opus | item/F5-01 | seat opus r1: CHANGES_REQUESTED (P1 apps hides busy/time errors)
+- 2026-12-07 21:29 | F5-01 | reviewer | sonnet | item/F5-01 | seat sonnet r1: CHANGES_REQUESTED (P1 confirmed)
+- 2026-12-07 21:29 | F4-03 | reviewer | opus | item/F4-03 | CHANGES_REQUESTED r1 (panel: phone cannot close box; relative DREAM_HOME gives no tools)
+- 2026-12-07 21:29 | F5-01 | reviewer | opus | item/F5-01 | CHANGES_REQUESTED r1 (panel: apps reports working tools as broken; symlink move folded in)
+- 2026-12-07 21:29 | F4-03 | fixer | sonnet | item/F4-03 | started r1
+- 2026-12-07 21:29 | F5-01 | fixer | sonnet | item/F5-01 | started r1
