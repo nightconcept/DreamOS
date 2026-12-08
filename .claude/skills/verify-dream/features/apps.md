@@ -56,25 +56,6 @@ Moving old apps: stop Dream, put `<name>/main.ts` folders in
 now …/apps.moved; Dream no longer reads it`. `which <name>` then gives
 `/apps/<name>/main.ts`. A later boot prints no `Apps:` line.
 
-## Building a tool (F5-02)
-
-```sh
-just verify run "new tool hello" "hello" "hello Ada --loud" "ls | hello" "apps" "help agents"
-just verify rpc fs.read '{"path": "/sys/apps.d.ts"}'
-```
-
-`new tool hello` prints `Made /apps/hello/main.ts. Run it with `hello`, …`;
-`hello` gives `hello, world` and `hello Ada --loud` gives `HELLO, ADA`.
-`new tool hello` again fails with `drsh::shell::already_exists`, and `new
-tool ls` with `` `ls` cannot be a tool's name: it is a builtin``.
-`/sys/apps.d.ts` starts with `// /sys/apps.d.ts: the types of the `dream`
-module` and holds `declare module "dream" {`; writing it fails with
-`drsh::shell::read_only`. `help agents` ends with `Build a tool …` and four
-steps: discover, write, run, fix. The MCP dogfood (an agent writes
-`/apps/wordcount/main.ts` through `dream_write` and runs `open
-/home/notes.txt | wordcount` through `dream_run`) is the e2e test
-`an_mcp_client_with_no_llm_builds_wordcount_inside_dream`.
-
 ## Known limits
 
 - 2 s per call and 10 s per line, 64 MiB memory, 64 KiB source, no
