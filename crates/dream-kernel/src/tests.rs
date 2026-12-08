@@ -143,6 +143,7 @@ fn run_shell<S: Shell>(kernel: &mut Kernel, id: &str, caps: Caps) {
         lines: Vec::new(),
         count: 0,
         cwd: "/home".to_owned(),
+        more: false,
     };
     kernel
         .finish(session, &left)

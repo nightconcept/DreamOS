@@ -185,3 +185,75 @@ fn a_stored_shell_is_refused_as_the_shell_is_sealed() -> Result<(), Error> {
     ok(&mut term, "1 + 1", "2")?;
     Ok(())
 }
+
+fn start_waiting(term: &mut Terminal, line: &str) -> Result<(), Error> {
+    term.send(&format!("{line}\r"))?;
+    term.expect(&format!("❯\x1b[0m {line}"), WAIT)
+}
+
+fn end_of_wait(term: &mut Terminal) -> Result<String, Error> {
+    term.expect("\x1b8", WAIT)?;
+    let start = term.matched().len();
+    term.expect("\x1b[J", WAIT)?;
+    let text = plain(&term.matched()[start..]).replace("\r\n", "\n");
+    let mut lines: Vec<&str> = text.lines().collect();
+    while lines.last().is_some_and(|l| l.trim().is_empty()) {
+        lines.pop();
+    }
+    lines.pop();
+    Ok(lines.join("\n").trim().to_owned())
+}
+
+fn a_waiting_line_survives_a_kernel_trap_in_another_session(keys: &str) -> Result<(), Error> {
+    let dream = with_fault("kernel-trap:boom")?;
+    let mut waiting = session(&dream)?;
+    let mut other = session(&dream)?;
+    start_waiting(&mut waiting, "\"from b\" | save b.txt; sleep 3sec")?;
+    let got = out(&mut other, "\"x\" | save boom.txt")?;
+    assert!(got.starts_with("Error: dream::kernel::trap"), "{got}");
+    if !keys.is_empty() {
+        waiting.send(keys)?;
+    }
+    assert_eq!(end_of_wait(&mut waiting)?, "");
+    ok(&mut waiting, "open b.txt", "from b")?;
+    ok(&mut other, "[(ls).name] | to text", "[\"b.txt\"]")?;
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "open b.txt", "from b")?;
+    Ok(())
+}
+
+#[test]
+fn a_waiting_line_in_another_session_keeps_its_changes_through_a_kernel_trap() -> Result<(), Error>
+{
+    a_waiting_line_survives_a_kernel_trap_in_another_session("")
+}
+
+#[test]
+fn a_waiting_line_keeps_its_changes_through_a_kernel_trap_when_keys_are_typed_in_the_wait()
+-> Result<(), Error> {
+    a_waiting_line_survives_a_kernel_trap_in_another_session("x\x7f")
+}
+
+#[test]
+fn a_kernel_trap_in_a_pasted_line_fails_only_that_line() -> Result<(), Error> {
+    let dream = with_fault("kernel-trap:boom")?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "let v = 1", "")?;
+    term.send("let w = 2\rmkdir kept\r\"x\" | save boom.txt\r")?;
+    term.expect("dream::kernel::trap", WAIT)?;
+    ok(&mut term, "$v + $w", "3")?;
+    ok(&mut term, "[(ls).name] | to text", "[\"kept\"]")?;
+    assert_eq!(
+        plain(term.screen())
+            .matches("Error: dream::kernel::trap")
+            .count(),
+        1,
+        "{}",
+        plain(term.screen())
+    );
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "[(ls).name] | to text", "[\"kept\"]")?;
+    Ok(())
+}

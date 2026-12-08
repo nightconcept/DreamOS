@@ -357,6 +357,16 @@ impl DreamHost {
     }
 
     fn update(&mut self, input: Input) -> Result<Vec<Effect>, Ended> {
+        let (mut effects, mut more_lines) = self.update_one_line(input)?;
+        while more_lines {
+            let next;
+            (next, more_lines) = self.update_one_line(Input::Keys(String::new()))?;
+            effects.extend(next);
+        }
+        Ok(effects)
+    }
+
+    fn update_one_line(&mut self, input: Input) -> Result<(Vec<Effect>, bool), Ended> {
         let kernel = self.computer.kernel.clone();
         let id = self.id;
         let since = match kernel.begin(id, &input, false) {
@@ -367,7 +377,7 @@ impl DreamHost {
         };
         let fault = match self.shell.update(input.clone(), since, None) {
             Ok(updated) => match kernel.finish(id, &updated.left) {
-                Ok(Ok(())) => return Ok(updated.effects),
+                Ok(Ok(())) => return Ok((updated.effects, updated.left.more)),
                 Ok(Err(e)) => return Err(Ended::Store(e)),
                 Err(Stop::Lost) => Fault::Restarted,
                 Err(Stop::Fault(fault)) => fault,
@@ -385,7 +395,7 @@ impl DreamHost {
         input: Input,
         fault: Fault,
         since: Option<u64>,
-    ) -> Result<Vec<Effect>, Ended> {
+    ) -> Result<(Vec<Effect>, bool), Ended> {
         let kernel = self.computer.kernel.clone();
         let id = self.id;
         let kept = since.filter(|_| kernel.abort(id).is_ok());
@@ -402,7 +412,7 @@ impl DreamHost {
             .update(input, since, Some(fault))
             .map_err(|_| Ended::Lost)?;
         match kernel.finish(id, &updated.left) {
-            Ok(Ok(())) => Ok(updated.effects),
+            Ok(Ok(())) => Ok((updated.effects, updated.left.more)),
             Ok(Err(e)) => Err(Ended::Store(e)),
             Err(Stop::Lost) => Err(Ended::Lost),
             Err(Stop::Fault(_)) => Err(Ended::Lost),

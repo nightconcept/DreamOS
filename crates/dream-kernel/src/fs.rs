@@ -55,6 +55,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::abi::{FsEntry, FsError, FsKind, LineEnd, Time};
 use crate::host::{Boundary, Changed, Commit, Entry, FileChange, Probe, Recent};
 use crate::path::{self, parts};
@@ -249,7 +251,7 @@ enum Undo {
     Moved(Vec<String>, Vec<String>),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 enum Op {
     Write(String, String, Time),
     Touch(String, Time),
@@ -259,7 +261,7 @@ enum Op {
     Copy(String, String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 struct Mark {
     parts: Vec<String>,
     shallow: bool,
@@ -389,6 +391,7 @@ fn mark_of(changed: &Changed) -> Mark {
 }
 
 /// A waiting line's changes, set aside until its wait ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Parked {
     seq: u64,
     ops: Vec<Op>,

@@ -16,6 +16,11 @@ pub const KERNEL_FUEL: u64 = 20_000_000_000;
 /// The fuel of one update of a shell: far more than a line within the
 /// shell's work limit takes.
 pub const SHELL_FUEL: u64 = 200_000_000_000;
+/// The fuel of a module's start-up: Wasmtime copies its data segments into
+/// its memory with WASM code (about one unit a byte: 150 thousand for the
+/// shell, 53 thousand for the kernel), then runs its start function, if it
+/// has one. It is room to fill the most memory a module may have twice.
+pub const START_FUEL: u64 = 1 << 31;
 /// The fuel of a call that a test makes run out (`DREAM_FAULT`).
 pub const LITTLE_FUEL: u64 = 100;
 /// The most memory each module may have.
@@ -25,10 +30,14 @@ const WASM_STACK: usize = 8 << 20;
 /// and the supervisor's own frames.
 pub const THREAD_STACK: usize = 16 << 20;
 
-/// Wasmtime, set up for Dream: fuel metering on.
+/// Wasmtime, set up for Dream: fuel metering on, and a module's memory
+/// filled at start-up the same way on every OS (Windows has no
+/// copy-on-write memory images), so start-up takes the same fuel
+/// everywhere.
 pub fn engine() -> Result<Engine, String> {
     let mut config = Config::new();
     config.consume_fuel(true);
+    config.memory_init_cow(false);
     config.max_wasm_stack(WASM_STACK);
     config.async_stack_size(WASM_STACK + (1 << 20));
     Engine::new(&config).map_err(|e| format!("cannot start Wasmtime: {e}"))
@@ -181,11 +190,15 @@ pub fn parse<T: DeserializeOwned>(bytes: &[u8]) -> wasmtime::Result<T> {
     Ok(dream_kernel::wire::from_slice(bytes)?)
 }
 
-/// A fresh store of `engine` with `data`, limited to [`MEMORY`].
-pub fn store<T: Limited>(engine: &Engine, data: T) -> Store<T> {
+/// A fresh store of `engine` with `data`, limited to [`MEMORY`], with
+/// [`START_FUEL`] for the module's start-up.
+pub fn store<T: Limited>(engine: &Engine, data: T) -> Result<Store<T>, String> {
     let mut store = Store::new(engine, data);
     store.limiter(|data| data.limits());
     store
+        .set_fuel(START_FUEL)
+        .map_err(|e| format!("cannot give the module its start-up fuel: {e}"))?;
+    Ok(store)
 }
 
 /// What a store's data gives Wasmtime to limit the module's memory.
