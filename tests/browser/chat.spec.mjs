@@ -135,7 +135,8 @@ test("a phone: the open chat box covers the terminal, and closing it gives the t
   await page.keyboard.type("hello from a phone\n");
   await expect(page.locator("#chat-log .chat-text")).toHaveText("You said: hello from a phone");
   await page.screenshot({ path: join(SCREENSHOTS, "chat-open-phone.png") });
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Close the chat box (Ctrl+`)" }).click();
+  await expect(page.locator("#chat")).toBeHidden();
   expect(await focusIn(page)).toBe("terminal");
 });
 

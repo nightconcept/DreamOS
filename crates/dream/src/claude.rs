@@ -64,6 +64,8 @@ pub fn arguments(mcp_config: &str) -> Vec<OsString> {
 pub fn chat(home: &Path, program: &OsStr) -> Result<bool, String> {
     let instance = Instance::find(home)?;
     let dir = crate::home::chat_dir(home)?;
+    let home =
+        std::path::absolute(home).map_err(|e| format!("cannot resolve {}: {e}", home.display()))?;
     let dream = std::env::current_exe()
         .map_err(|e| format!("cannot find the dream program for `dream mcp`: {e}"))?;
     let config = json!({
@@ -243,9 +245,19 @@ fn events(line: &str) -> Vec<Json> {
                 .filter_map(Json::as_str)
                 .map(|tool| json!(tool_name(tool)))
                 .collect();
-            vec![
+            let mut events = vec![
                 json!({ "type": "session", "model": message["model"].as_str().unwrap_or_default(), "tools": tools }),
-            ]
+            ];
+            let connected = message["mcp_servers"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default()
+                .iter()
+                .any(|server| server["name"] == SERVER && server["status"] == "connected");
+            if !connected {
+                events.push(json!({ "type": "error", "text": "Claude Code could not connect to Dream's MCP server, so it has no Dream tools. Check that DREAM_HOME names a running Dream." }));
+            }
+            events
         }
         Some("assistant") => content()
             .filter_map(|block| match block["type"].as_str() {

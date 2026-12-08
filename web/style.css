@@ -179,6 +179,10 @@ body[data-chat="open"] #screen {
     width: 100%;
     border-left: 0;
   }
+
+  .chat-key {
+    display: none;
+  }
 }
 
 .chat-head {
@@ -333,6 +337,28 @@ body[data-chat="open"] #screen {
 #chat-text::placeholder {
   color: var(--fg-muted);
   opacity: 1;
+}
+
+#chat-close {
+  width: 30px;
+  height: 30px;
+  margin: -6px -8px -6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: 20px/1 inherit;
+  cursor: pointer;
+}
+
+#chat-close:hover {
+  color: var(--accent);
+}
+
+#chat-close:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 
 #chat-open {

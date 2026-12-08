@@ -324,6 +324,24 @@ fn a_claude_program_named_by_a_relative_path_starts() -> Result<(), Error> {
 }
 
 #[test]
+fn a_relative_dream_home_still_gives_claude_code_dreams_tools() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let (Some(parent), Some(name)) = (dream.home().parent(), dream.home().file_name()) else {
+        return Err(Error::new("the home has no folder"));
+    };
+    let mut page = dream.socket("/ws/chat")?;
+    let _bridge = dream.chat_bridge_in(parent, Path::new(STAND_IN), &[("DREAM_HOME", name)])?;
+    let session = wait_event(&mut page, "the session event", |e| e["type"] == "session")?;
+    let mut tools: Vec<&str> = session["tools"]
+        .as_array()
+        .map(|t| t.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    tools.sort_unstable();
+    assert_eq!(tools, DREAM_TOOLS, "{session}");
+    Ok(())
+}
+
+#[test]
 fn a_claude_program_that_cannot_start_is_named_in_the_box_and_by_dream_chat() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut page = dream.socket("/ws/chat")?;

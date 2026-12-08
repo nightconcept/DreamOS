@@ -39,6 +39,7 @@ export function mountChatBox({ channel, onClose }) {
   const form = document.getElementById("chat-form");
   const input = document.getElementById("chat-text");
   const opener = document.getElementById("chat-open");
+  const closer = document.getElementById("chat-close");
   const tools = new Map();
   const state = { online: false, attached: false, model: null, busy: false };
 
@@ -174,6 +175,7 @@ export function mountChatBox({ channel, onClose }) {
   }
 
   opener.addEventListener("click", () => setOpen(true));
+  closer.addEventListener("click", () => setOpen(false));
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     send();
