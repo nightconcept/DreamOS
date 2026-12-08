@@ -6,12 +6,24 @@
 //!   `DREAM_BUILD_VERSION` is `0.1.0 (2026-12-04 a1b2c3d)` for a dev build and
 //!   `0.1.0` for a build of the release tag `v0.1.0`. `DREAM_BUILD_STAMP` is the
 //!   part in parentheses, or empty for a release.
+//! - Build the built-in `kernel.wasm` and `shell.wasm` (the DreamKernel and
+//!   drsh for `wasm32-unknown-unknown`, as `just kernel` does) into
+//!   `target/wasm`, and copy them to `OUT_DIR` for the binary to embed.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+const MODULES: [(&str, &str, &str); 2] = [
+    ("dream-kernel", "kernel.wasm", KERNEL_FLAGS),
+    ("drsh", "shell.wasm", SHELL_FLAGS),
+];
+
+const KERNEL_FLAGS: &str = "-Clink-arg=--export=__stack_pointer";
+const SHELL_FLAGS: &str = "-Clink-arg=--export=__stack_pointer\x1f-Clink-arg=-zstack-size=8388608";
 
 fn main() {
     println!("cargo:rerun-if-changed=../../web");
+    build_modules();
     println!("cargo:rerun-if-env-changed=DREAM_BUILD_SHA");
     println!("cargo:rerun-if-env-changed=DREAM_BUILD_DATE");
     let version = env!("CARGO_PKG_VERSION");
@@ -99,4 +111,73 @@ fn utc_date(secs: i64) -> String {
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
     format!("{year:04}-{month:02}-{day:02}")
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script writes its outputs into OUT_DIR, not DREAM_HOME"
+)]
+fn build_modules() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    let root = manifest
+        .parent()
+        .and_then(Path::parent)
+        .expect("crates/dream is two folders below the workspace")
+        .to_path_buf();
+    for watched in [
+        "crates/dream-kernel",
+        "crates/drsh",
+        "Cargo.lock",
+        "Cargo.toml",
+    ] {
+        println!("cargo:rerun-if-changed={}", root.join(watched).display());
+    }
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), PathBuf::from)
+        .join("wasm");
+    let out = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets it"));
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    for (krate, file, flags) in MODULES {
+        let status = Command::new(&cargo)
+            .current_dir(&root)
+            .args([
+                "rustc",
+                "--quiet",
+                "--locked",
+                "--release",
+                "--lib",
+                "--features",
+                "module",
+            ])
+            .args([
+                "--target",
+                "wasm32-unknown-unknown",
+                "--crate-type",
+                "cdylib",
+                "-p",
+                krate,
+            ])
+            .arg("--target-dir")
+            .arg(&target)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags)
+            .env_remove("RUSTFLAGS")
+            .env_remove("RUSTC_WORKSPACE_WRAPPER")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("CLIPPY_ARGS")
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_BUILD_TARGET")
+            .status()
+            .unwrap_or_else(|e| panic!("cannot run cargo to build {file}: {e}"));
+        assert!(
+            status.success(),
+            "cannot build {file} from {krate}; is the wasm32-unknown-unknown target installed? \
+             (`rustup target add wasm32-unknown-unknown`)"
+        );
+        let built = target
+            .join("wasm32-unknown-unknown")
+            .join("release")
+            .join(format!("{}.wasm", krate.replace('-', "_")));
+        std::fs::copy(&built, out.join(file))
+            .unwrap_or_else(|e| panic!("cannot copy {}: {e}", built.display()));
+    }
 }

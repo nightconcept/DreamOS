@@ -35,6 +35,7 @@ pub fn write(
     urls: &[Url],
     home: &Path,
     apps: &[String],
+    kernel: Option<&str>,
 ) -> io::Result<()> {
     let color =
         io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
@@ -83,6 +84,13 @@ pub fn write(
         paint(Role::BannerLabel, "Data:"),
         paint(Role::BannerData, &tilde(home))
     )?;
+    if let Some(kernel) = kernel {
+        writeln!(
+            out,
+            "  {arrow}  {}  {kernel}",
+            paint(Role::BannerLabel, "Kernel:")
+        )?;
+    }
     for (n, line) in apps.iter().enumerate() {
         if n == 0 {
             writeln!(

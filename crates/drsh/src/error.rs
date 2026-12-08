@@ -67,6 +67,10 @@ pub mod name {
     pub const OUTPUT_TOO_BIG: &str = "drsh::shell::output_too_big";
     pub const VARIABLES_FULL: &str = "drsh::shell::variables_full";
     pub const INTERNAL: &str = "drsh::shell::internal";
+    pub const OUT_OF_FUEL: &str = "drsh::shell::out_of_fuel";
+    pub const KERNEL_TRAP: &str = "dream::kernel::trap";
+    pub const KERNEL_FUEL: &str = "dream::kernel::out_of_fuel";
+    pub const KERNEL_RESTARTED: &str = "dream::kernel::restarted";
     pub const NOT_FOUND: &str = "drsh::shell::not_found";
     pub const NOT_A_FOLDER: &str = "drsh::shell::not_a_folder";
     pub const IS_A_FOLDER: &str = "drsh::shell::is_a_folder";

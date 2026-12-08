@@ -19,10 +19,20 @@ dev:
 check:
     cargo check --workspace --all-targets --locked
 
+# build kernel.wasm and shell.wasm (the DreamKernel and drsh, the modules the supervisor runs on Wasmtime) into target/kernel/
+kernel:
+    rustup target add wasm32-unknown-unknown
+    cargo build -p dream --locked
+    mkdir -p target/kernel
+    cp target/wasm/wasm32-unknown-unknown/release/dream_kernel.wasm target/kernel/kernel.wasm
+    cp target/wasm/wasm32-unknown-unknown/release/drsh.wasm target/kernel/shell.wasm
+    ls -l target/kernel
+
 # check that drsh builds for wasm32-unknown-unknown (it must stay free of host I/O)
 wasm-check:
     rustup target add wasm32-unknown-unknown
     cargo check -p dream-kernel -p drsh --target wasm32-unknown-unknown --locked
+    cargo check -p dream-kernel -p drsh --target wasm32-unknown-unknown --locked --features module
 
 # e2e suite against the real binary (the only gate; CI runs this)
 test:

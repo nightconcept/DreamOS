@@ -225,6 +225,28 @@ pub fn write_port(home: &Path, port: u16) -> std::io::Result<()> {
 
 pub use dream_kernel::boot::OldApp;
 
+fn modules_dir(computer: &Path) -> PathBuf {
+    computer.join("kernel")
+}
+
+/// The computer's stored active kernel, `kernel/kernel.wasm`, if there is
+/// one: its path, and its bytes or why they cannot be read.
+pub fn active_kernel(computer: &Path) -> Option<(PathBuf, Result<Vec<u8>, String>)> {
+    let path = modules_dir(computer).join("kernel.wasm");
+    if fs::symlink_metadata(&path).is_err() {
+        return None;
+    }
+    let bytes = fs::read(&path).map_err(|e| format!("cannot read it: {e}"));
+    Some((path, bytes))
+}
+
+/// A shell module stored for the computer, `kernel/shell.wasm`, if there
+/// is one.
+pub fn stored_shell(computer: &Path) -> Option<PathBuf> {
+    let path = modules_dir(computer).join("shell.wasm");
+    fs::symlink_metadata(&path).is_ok().then_some(path)
+}
+
 /// The apps of the old host folder `dir`, sorted by name: each folder whose
 /// name can be an app's and that holds a `main.ts` file. `None` if `dir`
 /// is not a folder. A `main.ts` is read up to one byte past `max` bytes, so

@@ -1,0 +1,210 @@
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use wasmtime::{
+    AsContext, AsContextMut, Caller, Config, Engine, Extern, Global, Instance, Memory, Module,
+    Store, Trap, TypedFunc, Val,
+};
+
+/// The kernel built into this binary.
+pub const KERNEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kernel.wasm"));
+/// The shell built into this binary: the sealed drsh of this release.
+pub const SHELL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.wasm"));
+
+/// The fuel of one kernel call: far more than any call takes (a commit
+/// of a full filesystem takes about 1% of it).
+pub const KERNEL_FUEL: u64 = 20_000_000_000;
+/// The fuel of one update of a shell: far more than a line within the
+/// shell's work limit takes.
+pub const SHELL_FUEL: u64 = 200_000_000_000;
+/// The fuel of a call that a test makes run out (`DREAM_FAULT`).
+pub const LITTLE_FUEL: u64 = 100;
+/// The most memory each module may have.
+pub const MEMORY: usize = 1 << 30;
+const WASM_STACK: usize = 8 << 20;
+/// The stack of each thread that runs WASM code: room for the WASM stack
+/// and the supervisor's own frames.
+pub const THREAD_STACK: usize = 16 << 20;
+
+/// Wasmtime, set up for Dream: fuel metering on.
+pub fn engine() -> Result<Engine, String> {
+    let mut config = Config::new();
+    config.consume_fuel(true);
+    config.max_wasm_stack(WASM_STACK);
+    config.async_stack_size(WASM_STACK + (1 << 20));
+    Engine::new(&config).map_err(|e| format!("cannot start Wasmtime: {e}"))
+}
+
+/// Compile a module.
+pub fn compile(engine: &Engine, bytes: &[u8]) -> Result<Module, String> {
+    Module::new(engine, bytes).map_err(|e| format!("it is not a WASM module Dream can run: {e}"))
+}
+
+/// How a call into a module stopped early.
+#[derive(Debug)]
+pub enum Stopped {
+    /// It ran out of fuel.
+    Fuel,
+    /// It trapped: why, with the module's panic message if it had one.
+    Trap(String),
+}
+
+impl Stopped {
+    fn of(error: &wasmtime::Error, panic: Option<String>) -> Stopped {
+        if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) {
+            return Stopped::Fuel;
+        }
+        Stopped::Trap(match panic {
+            Some(panic) => format!("{error} ({panic})"),
+            None => error.to_string(),
+        })
+    }
+}
+
+/// The exports of a module that the supervisor calls.
+pub struct Guest {
+    memory: Memory,
+    alloc: TypedFunc<u32, u32>,
+    call: TypedFunc<(u32, u32), u64>,
+    stack: Option<Global>,
+}
+
+impl Guest {
+    pub fn of(store: &mut impl AsContextMut, instance: &Instance) -> Result<Guest, String> {
+        let missing = |what: &str| format!("it has no `{what}` export");
+        let memory = instance
+            .get_memory(&mut *store, "memory")
+            .ok_or_else(|| missing("memory"))?;
+        let alloc = instance
+            .get_typed_func(&mut *store, "dream_alloc")
+            .map_err(|_| missing("dream_alloc"))?;
+        let call = instance
+            .get_typed_func(&mut *store, "dream_call")
+            .map_err(|_| missing("dream_call"))?;
+        let stack = instance.get_global(&mut *store, "__stack_pointer");
+        Ok(Guest {
+            memory,
+            alloc,
+            call,
+            stack,
+        })
+    }
+
+    /// Make `request` with `fuel`, and give the answer.
+    pub fn invoke<T: DeserializeOwned>(
+        &self,
+        mut store: impl AsContextMut,
+        request: &impl Serialize,
+        fuel: u64,
+    ) -> wasmtime::Result<T> {
+        let bytes = serde_json::to_vec(request)?;
+        store.as_context_mut().set_fuel(fuel)?;
+        let len = u32::try_from(bytes.len())?;
+        let at = self.alloc.call(&mut store, len)?;
+        self.memory
+            .write(&mut store, usize::try_from(at)?, &bytes)?;
+        let packed = self.call.call(&mut store, (at, len))?;
+        let place = usize::try_from(packed >> 32)?;
+        let len = usize::try_from(packed & u64::from(u32::MAX))?;
+        let answer = self
+            .memory
+            .data(&store)
+            .get(place..place.saturating_add(len))
+            .ok_or_else(|| wasmtime::Error::msg("the answer is outside the module's memory"))?;
+        Ok(dream_kernel::wire::from_slice(answer)?)
+    }
+
+    /// Copy the module's memory and stack pointer into `snapshot`.
+    pub fn save(&self, store: impl AsContextMut, snapshot: &mut Snapshot) {
+        let mut store = store;
+        snapshot.memory.clear();
+        snapshot.memory.extend_from_slice(self.memory.data(&store));
+        snapshot.stack = self.stack.map(|g| g.get(&mut store));
+    }
+
+    /// Put the module back as `snapshot` saved it.
+    pub fn restore(&self, store: impl AsContextMut, snapshot: &Snapshot) -> Result<(), String> {
+        let mut store = store;
+        let data = self.memory.data_mut(&mut store);
+        let saved = snapshot.memory.len();
+        let (kept, grown) = data.split_at_mut(saved.min(data.len()));
+        kept.copy_from_slice(snapshot.memory.get(..kept.len()).unwrap_or_default());
+        grown.fill(0);
+        if let (Some(global), Some(value)) = (self.stack, snapshot.stack) {
+            global
+                .set(&mut store, value)
+                .map_err(|e| format!("cannot restore the stack pointer: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// A module's memory and stack pointer, as they were before a call.
+#[derive(Default)]
+pub struct Snapshot {
+    memory: Vec<u8>,
+    stack: Option<Val>,
+}
+
+fn memory_of<T>(caller: &mut Caller<'_, T>) -> wasmtime::Result<Memory> {
+    caller
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| wasmtime::Error::msg("the module has no memory"))
+}
+
+/// The `len` bytes at `at` in the memory of `caller`'s module.
+pub fn read<T>(caller: &mut Caller<'_, T>, at: u32, len: u32) -> wasmtime::Result<Vec<u8>> {
+    let memory = memory_of(caller)?;
+    let at = usize::try_from(at)?;
+    let len = usize::try_from(len)?;
+    memory
+        .data(caller.as_context())
+        .get(at..at.saturating_add(len))
+        .map(<[u8]>::to_vec)
+        .ok_or_else(|| wasmtime::Error::msg("the call is outside the module's memory"))
+}
+
+/// Write `bytes` at `at` in the memory of `caller`'s module.
+pub fn write<T>(caller: &mut Caller<'_, T>, at: u32, bytes: &[u8]) -> wasmtime::Result<()> {
+    let memory = memory_of(caller)?;
+    memory.write(caller.as_context_mut(), usize::try_from(at)?, bytes)?;
+    Ok(())
+}
+
+/// The JSON of a host answer, as the module reads it.
+pub fn answer(value: &impl Serialize) -> Vec<u8> {
+    serde_json::to_vec(value).unwrap_or_else(|_| b"null".to_vec())
+}
+
+/// `Json` as `T`, or a trap.
+pub fn parse<T: DeserializeOwned>(bytes: &[u8]) -> wasmtime::Result<T> {
+    Ok(dream_kernel::wire::from_slice(bytes)?)
+}
+
+/// A fresh store of `engine` with `data`, limited to [`MEMORY`].
+pub fn store<T: Limited>(engine: &Engine, data: T) -> Store<T> {
+    let mut store = Store::new(engine, data);
+    store.limiter(|data| data.limits());
+    store
+}
+
+/// What a store's data gives Wasmtime to limit the module's memory.
+pub trait Limited {
+    fn limits(&mut self) -> &mut wasmtime::StoreLimits;
+}
+
+/// The memory limits of one module.
+pub fn limits() -> wasmtime::StoreLimits {
+    wasmtime::StoreLimitsBuilder::new()
+        .memory_size(MEMORY)
+        .instances(1)
+        .build()
+}
+
+impl Stopped {
+    /// How it stopped, after `error` from a call into a module whose panic
+    /// message (if any) is `panic`.
+    pub fn after(error: &wasmtime::Error, panic: Option<String>) -> Stopped {
+        Stopped::of(error, panic)
+    }
+}

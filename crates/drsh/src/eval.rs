@@ -91,12 +91,17 @@ pub struct Ctx<'a> {
     /// Ctrl-C came while the line ran (in the same message as its Enter,
     /// as from a paste): its app calls stop as if Ctrl-C was pressed.
     pub interrupted: bool,
+    /// The line runs again after a fault stopped it: it fails at once.
+    pub fault: Option<crate::Fault>,
 }
 
 /// Run one line. The session state is only read: a line that fails, or
 /// panics, changes nothing. (Its filesystem changes are undone by the
 /// caller, through [`Host::fs_end`].)
 pub fn run(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
+    if let Some(fault) = ctx.fault {
+        return Err(fault.error());
+    }
     catch_unwind(AssertUnwindSafe(|| run_line(line, ctx))).unwrap_or_else(|_| {
         Err(Error::whole(
             name::INTERNAL,

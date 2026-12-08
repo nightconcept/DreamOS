@@ -1,85 +1,61 @@
 //! The computer and its sessions: the [`Kernel`] that all sessions share
-//! (its filesystem, its store and its process table), each [`Session`],
-//! and the syscall dispatch that serves the shell's [`Host`] calls.
+//! (its filesystem, its store, its process table and each session's
+//! state), and the syscall dispatch that serves the shell's calls.
+//!
+//! The kernel runs one call at a time: the supervisor makes each call, and
+//! the shell's syscalls reach it as [`SysCall`]s through
+//! [`Kernel::syscall`]. It never blocks: a call that needs what another
+//! session holds gives [`Refused::Busy`], and the supervisor makes it again
+//! after the kernel's next call.
 //!
 //! # Transitions
 //!
 //! Each update of a session that can change state is one transition
-//! (PRD §5):
+//! (PRD §5), in three calls:
 //!
-//! 1. An input that can run a line (keys with Enter, a timer, a session
-//!    start, an agent's call) is appended to the store's journal, as its
-//!    audit record ([`crate::audit::record`]), before it runs.
-//! 2. The shell runs it, and calls the system only through the syscalls.
-//!    Lines that commit are staged in the filesystem.
-//! 3. One store commit holds the staged lines, the files they changed, the
-//!    session's new history lines and folder, and the last login. Only then
-//!    may the supervisor send the output. If the commit fails, the staged
-//!    lines are undone, and [`Session::update`] gives the error.
+//! 1. [`Kernel::begin`]: an input that can run a line (keys with Enter, a
+//!    timer, a session start, an agent's call) is appended to the store's
+//!    journal, as its audit record ([`crate::audit::record`]), before it
+//!    runs.
+//! 2. The shell runs it, and calls the system only through
+//!    [`Kernel::syscall`]. Lines that commit are staged in the filesystem.
+//! 3. [`Kernel::finish`]: one store commit holds the staged lines, the
+//!    files they changed, the session's new history lines and folder, and
+//!    the last login. Only then may the supervisor send the output. If the
+//!    commit fails, the staged lines are undone, and the error is given.
 //!
-//! # Locks
+//! If the shell stops in the middle (a trap), [`Kernel::abort`] undoes
+//! what its update changed, and the supervisor runs the input again as a
+//! failed line before it calls [`Kernel::finish`].
 //!
-//! The kernel has two locks, always taken in this order: the machine (the
-//! filesystem and the last login), then the store. An update takes the
-//! machine only when it first uses the filesystem, and holds it to the end
-//! of the update. It takes the store only for a moment to journal its
-//! input, and then at its end to commit (or from the begin of a waiting
-//! line's check to that commit). So a line that uses no file (`echo`, or an
-//! app from `/apps`, found in a snapshot of the committed `/apps`) never
-//! waits for another session's line.
+//! # Holds
 //!
-//! # Panics
-//!
-//! A panic is a bug. If one happens, the state in memory may hold half of
-//! a line, so it is never committed: a torn filesystem ([`Fs::torn`]) is
-//! loaded again from the store at the update's end, and the update fails;
-//! a panic that nothing catches poisons the machine, and its next lock
-//! rolls back the store's transaction and loads the machine again first.
+//! An update holds the machine (the filesystem and the last login) from
+//! its first use of the filesystem to its end, and the store from the
+//! begin of a waiting line's commit check to its end. So a line that uses
+//! no file (`echo`, or an app from `/apps`, found in a snapshot of the
+//! committed `/apps`) never waits for another session's line.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::abi::{
-    self, AppSource, Cap, Caps, Client, Effect, FsEntry, FsError, Host, Input, LineEnd, Login,
-    Proc, Size, Syscall, Time,
+    self, AppSource, Cap, Caps, Client, FsEntry, FsError, Host, Input, LineEnd, Login, Proc, Size,
+    Syscall, Time,
 };
 use crate::audit::{self, Denial, Denials};
 use crate::boot::{self, OldApp, Outcome};
 use crate::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
 use crate::fs::{Fs, MAX_LOG, Parked, describe};
 use crate::host::{
-    self, Accepted, Boundary, Clock, HostCalls, Probe, Retention, SavedSession, SessionWrite,
-    Store, StoreError, Terminal, Transition,
+    self, Accepted, Boundary, Clock, HostCalls, Probe, Retention, SessionWrite, Store, StoreError,
+    Terminals, Transition,
 };
 use crate::proc::{Full, NewProc, ProcTable, valid_key};
 use crate::version::Version;
-
-/// A shell that the kernel runs in its sessions: its state, the app
-/// engine it runs apps with, and the syscall ABI version it needs.
-pub trait Shell {
-    /// The state of one session.
-    type State;
-    /// The app engine.
-    type Engine: ?Sized;
-    /// The syscall ABI version the shell was built against.
-    const ABI: Version;
-
-    /// A session's first state: the shared history (oldest first), in the
-    /// saved folder `cwd`, or at home if there is none.
-    fn first(history: Vec<String>, cwd: Option<String>) -> Self::State;
-    /// Apply one input, through the syscalls of `sys`.
-    fn update<H: Host<Engine = Self::Engine>>(
-        state: Self::State,
-        input: Input,
-        sys: &mut H,
-    ) -> (Self::State, Vec<Effect>);
-    /// The session's history, oldest first.
-    fn history(state: &Self::State) -> &[String];
-    /// How many lines the history ever had, dropped ones too.
-    fn history_count(state: &Self::State) -> u64;
-    /// The session's current folder.
-    fn cwd(state: &Self::State) -> &str;
-}
+use crate::wire::{self, SysCall, SysReply};
 
 /// What the store keeps of its past (PRD D-05): the newest 10,000 commit
 /// records and completed inputs, the shared history that a session loads,
@@ -105,37 +81,23 @@ pub const PRUNE_EVERY: u64 = 1_000;
 /// Why a line that hit a bug saved nothing.
 pub const BUG: &str = "a bug stopped it; Dream went back to the last saved state";
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+/// Why a kernel call cannot run now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refused {
+    /// Another session holds what the call needs (the filesystem or the
+    /// store). Make the call again after the kernel's next call.
+    Busy,
+    /// The kernel has no such session, or no update of it runs: the kernel
+    /// restarted since the update began.
+    Lost,
 }
 
-fn lock_store(mutex: &Mutex<Box<dyn Store>>) -> MutexGuard<'_, Box<dyn Store>> {
-    match mutex.lock() {
-        Ok(store) => store,
-        Err(poisoned) => {
-            mutex.clear_poison();
-            let mut store = poisoned.into_inner();
-            store.rollback();
-            store
-        }
-    }
-}
+/// What a kernel call gives: its answer, or why it cannot run now.
+pub type Called<T> = Result<T, Refused>;
 
 struct Machine {
     fs: Fs,
     last_login: Option<Login>,
-    broken: bool,
-}
-
-impl Machine {
-    fn reload(&mut self, store: &mut dyn Store, now: Time, probe: Probe) -> Result<(), StoreError> {
-        store.rollback();
-        let saved = store.load()?;
-        self.fs = Fs::load(saved.entries, saved.seq, now, probe).map_err(StoreError)?;
-        self.last_login = saved.last_login;
-        self.broken = false;
-        Ok(())
-    }
 }
 
 type Apps = BTreeMap<String, String>;
@@ -170,7 +132,7 @@ fn commit_boot(
 }
 
 /// Why the kernel did not boot.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BootError {
     /// The supervisor's host calls, or the shell's syscall ABI, are a
     /// version this kernel does not serve: both versions named.
@@ -181,40 +143,104 @@ pub enum BootError {
     Layout(String),
 }
 
+/// A session that was open when the kernel stopped, for a new kernel to
+/// take over with the same id ([`Kernel::recover`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Adopted {
+    pub id: u64,
+    pub key: String,
+    pub kind: Client,
+    pub started: Time,
+    /// How many lines its history had at its last commit, and its folder
+    /// then.
+    pub saved_count: u64,
+    pub saved_cwd: Option<String>,
+}
+
+/// A new session ([`Kernel::open`]): its id, the key of its saved state,
+/// and what its shell starts from: the shared history (oldest first), and
+/// the saved folder it goes on from, if any.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    pub id: u64,
+    pub key: String,
+    pub started: Time,
+    pub history: Vec<String>,
+    pub cwd: Option<String>,
+}
+
+/// What the shell's update left, for [`Kernel::finish`]: the lines it added
+/// to its history since the update began (oldest first), how many lines
+/// its history ever had, and its folder.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Left {
+    pub lines: Vec<String>,
+    pub count: u64,
+    pub cwd: String,
+}
+
+struct Session {
+    key: String,
+    parked: Option<Parked>,
+    waiting: Option<String>,
+    saved_count: u64,
+    saved_cwd: Option<String>,
+    lost_park: bool,
+    line: Option<Line>,
+}
+
+#[derive(Default)]
+struct Line {
+    accepted: Option<u64>,
+    keys: Option<String>,
+    was_parked: bool,
+    caps: Caps,
+    login: Option<Login>,
+    failed: Option<StoreError>,
+}
+
 /// The computer that all sessions share.
 pub struct Kernel {
+    host_calls: Version,
     booted_ms: u64,
     clock: Arc<dyn Clock>,
+    terminals: Arc<dyn Terminals>,
     probe: Probe,
-    machine: Mutex<Machine>,
-    store: Mutex<Box<dyn Store>>,
-    apps: Mutex<Arc<Apps>>,
-    procs: Mutex<ProcTable>,
-    denials: Mutex<Denials>,
+    store: Box<dyn Store>,
+    machine: Machine,
+    apps: Apps,
+    procs: ProcTable,
+    denials: Denials,
+    sessions: BTreeMap<u64, Session>,
+    machine_holder: Option<u64>,
+    store_holder: Option<u64>,
 }
 
 impl Kernel {
-    /// Boot the computer for the shell `S`: check that it serves the host
-    /// calls' and the shell's versions, load the computer from its store,
-    /// give its filesystem Dream's layout with an empty `/tmp`, and commit
-    /// that as one transition. If `old_apps` holds the old host folder of
-    /// apps, move them into `/apps` as a second transition, and give what
-    /// became of each.
-    pub fn boot<S: Shell>(
+    /// Boot the computer for a shell that needs the syscall ABI
+    /// `shell_abi`: check that it serves the host calls' and the shell's
+    /// versions, load the computer from its store, give its filesystem
+    /// Dream's layout with an empty `/tmp`, and commit that as one
+    /// transition. If `old_apps` holds the old host folder of apps, move
+    /// them into `/apps` as a second transition, and give what became of
+    /// each.
+    pub fn boot(
         calls: HostCalls,
+        shell_abi: Version,
         old_apps: Option<Vec<OldApp>>,
-    ) -> Result<(Arc<Kernel>, Option<Vec<Outcome>>), BootError> {
+    ) -> Result<(Kernel, Option<Vec<Outcome>>), BootError> {
         if let Some(why) = host::refusal(host::VERSION, calls.version) {
             return Err(BootError::Version(why));
         }
-        if let Some(why) = abi::SUPPORTED.refusal("syscall ABI", S::ABI) {
+        if let Some(why) = abi::SUPPORTED.refusal("syscall ABI", shell_abi) {
             return Err(BootError::Version(why));
         }
         let HostCalls {
+            version: host_calls,
             mut store,
             clock,
+            terminals,
             probe,
-            ..
         } = calls;
         let fail = |e: StoreError| BootError::Store(e.0);
         let saved = store.load().map_err(fail)?;
@@ -248,400 +274,500 @@ impl Kernel {
             None => None,
         };
         store.prune(&RETENTION).map_err(fail)?;
-        let kernel = Arc::new(Kernel {
+        let kernel = Kernel {
+            host_calls,
             booted_ms: clock.monotonic_ms(),
-            apps: Mutex::new(Arc::new(apps_in(&fs))),
-            machine: Mutex::new(Machine {
+            apps: apps_in(&fs),
+            machine: Machine {
                 fs,
                 last_login: saved.last_login,
-                broken: false,
-            }),
-            store: Mutex::new(store),
-            procs: Mutex::new(ProcTable::default()),
-            denials: Mutex::new(Denials::default()),
+            },
+            store,
+            procs: ProcTable::default(),
+            denials: Denials::default(),
+            sessions: BTreeMap::new(),
+            machine_holder: None,
+            store_holder: None,
             clock,
+            terminals,
             probe,
-        });
+        };
         Ok((kernel, moved))
     }
 
-    fn apps_changed(&self, fs: &Fs) {
-        *lock(&self.apps) = Arc::new(apps_in(fs));
-    }
-
-    fn lock_machine(&self) -> MutexGuard<'_, Machine> {
-        let mut machine = match self.machine.lock() {
-            Ok(machine) => machine,
-            Err(poisoned) => {
-                self.machine.clear_poison();
-                let mut machine = poisoned.into_inner();
-                machine.broken = true;
-                machine
-            }
-        };
-        if machine.broken {
-            let mut store = lock_store(&self.store);
-            if machine
-                .reload(store.as_mut(), self.clock.now(), self.probe)
-                .is_ok()
-            {
-                self.apps_changed(&machine.fs);
-            }
+    /// Take over from a kernel that stopped (a trap, or a bug): load the
+    /// computer from its last commit, with nothing of the updates that were
+    /// running, and take over its open `sessions` with their ids. The
+    /// uptime counts from `booted_ms`, the first kernel's boot. A line that
+    /// waited in one of them was lost, and fails when its wait ends.
+    pub fn recover(
+        calls: HostCalls,
+        booted_ms: u64,
+        sessions: Vec<Adopted>,
+    ) -> Result<Kernel, BootError> {
+        if let Some(why) = host::refusal(host::VERSION, calls.version) {
+            return Err(BootError::Version(why));
         }
-        machine
+        let HostCalls {
+            version: host_calls,
+            mut store,
+            clock,
+            terminals,
+            probe,
+        } = calls;
+        store.rollback();
+        let saved = store.load().map_err(|e| BootError::Store(e.0))?;
+        let fs =
+            Fs::load(saved.entries, saved.seq, clock.now(), probe).map_err(BootError::Store)?;
+        let now_ms = clock.monotonic_ms();
+        let mut procs = ProcTable::default();
+        let mut open = BTreeMap::new();
+        for adopted in sessions {
+            procs.adopt(
+                adopted.id,
+                NewProc {
+                    key: adopted.key.clone(),
+                    kind: adopted.kind,
+                    caps: Caps::SESSION,
+                    started: adopted.started,
+                    now_ms,
+                },
+            );
+            open.insert(
+                adopted.id,
+                Session {
+                    key: adopted.key,
+                    parked: None,
+                    waiting: None,
+                    saved_count: adopted.saved_count,
+                    saved_cwd: adopted.saved_cwd,
+                    lost_park: true,
+                    line: None,
+                },
+            );
+        }
+        Ok(Kernel {
+            host_calls,
+            booted_ms,
+            apps: apps_in(&fs),
+            machine: Machine {
+                fs,
+                last_login: saved.last_login,
+            },
+            store,
+            procs,
+            denials: Denials::default(),
+            sessions: open,
+            machine_holder: None,
+            store_holder: None,
+            clock,
+            terminals,
+            probe,
+        })
     }
 
-    /// After a panic in an update: load the machine again if it must be.
-    /// `true` if the computer goes on from its last commit.
-    pub fn recover(&self) -> bool {
-        !self.lock_machine().broken
+    /// Give back the host calls, for a kernel that takes over
+    /// ([`Kernel::recover`]).
+    pub fn into_host_calls(self) -> HostCalls {
+        HostCalls {
+            version: self.host_calls,
+            store: self.store,
+            clock: self.clock,
+            terminals: self.terminals,
+            probe: self.probe,
+        }
+    }
+
+    /// The monotonic time of the boot, in milliseconds.
+    pub fn booted_ms(&self) -> u64 {
+        self.booted_ms
+    }
+
+    /// The open sessions, for a kernel that takes over
+    /// ([`Kernel::recover`]).
+    pub fn adoptable(&self) -> Vec<Adopted> {
+        self.sessions
+            .keys()
+            .filter_map(|&id| self.adopted(id))
+            .collect()
+    }
+
+    /// The session `id` as a kernel that takes over would adopt it.
+    pub fn adopted(&self, id: u64) -> Option<Adopted> {
+        let session = self.sessions.get(&id)?;
+        let (key, kind, started) = self.procs.get(id)?;
+        Some(Adopted {
+            id,
+            key: key.to_owned(),
+            kind,
+            started,
+            saved_count: session.saved_count,
+            saved_cwd: session.saved_cwd.clone(),
+        })
     }
 
     /// The syscalls that the dispatch denied, oldest first.
     pub fn denials(&self) -> Vec<Denial> {
-        lock(&self.denials).list()
+        self.denials.list()
     }
 
     fn uptime_ms(&self) -> u64 {
         self.clock.monotonic_ms().saturating_sub(self.booted_ms)
     }
-}
 
-/// One session of the computer: a process in its table, with its saved
-/// state's key, its terminal and its capabilities. Dropping it ends the
-/// process; a line that still waits is dropped with it.
-pub struct Session {
-    kernel: Arc<Kernel>,
-    id: u64,
-    key: String,
-    terminal: Arc<dyn Terminal>,
-    parked: Option<Parked>,
-    waiting: Option<String>,
-    first: Option<(Vec<String>, Option<String>)>,
-    saved_count: u64,
-    saved_cwd: Option<String>,
-}
+    fn machine_busy(&self, id: u64) -> bool {
+        self.machine_holder.is_some_and(|h| h != id)
+    }
 
-impl Session {
-    /// Open a session of `kind` on the kernel, with `terminal`. It goes on
-    /// from the saved session `key`, if there is one and no open session
-    /// uses it; else it gets `fresh_key`. [`Full`] if
-    /// [`crate::proc::MAX_SESSIONS`] are open. A store that cannot read the
-    /// saved session gives a new one; one that cannot read the history
-    /// gives none.
+    fn store_busy(&self, id: u64) -> bool {
+        self.store_holder.is_some_and(|h| h != id)
+    }
+
+    fn release(&mut self, id: u64) {
+        if self.machine_holder == Some(id) {
+            self.machine_holder = None;
+        }
+        if self.store_holder == Some(id) {
+            self.store_holder = None;
+        }
+    }
+
+    /// Open a session of `kind`. It goes on from the saved session `key`,
+    /// if there is one and no open session uses it; else it gets
+    /// `fresh_key`. [`Full`] if [`crate::proc::MAX_SESSIONS`] are open. A
+    /// store that cannot read the saved session gives a new one; one that
+    /// cannot read the history gives none.
     pub fn open(
-        kernel: &Arc<Kernel>,
+        &mut self,
         key: Option<&str>,
         fresh_key: String,
         kind: Client,
-        terminal: Arc<dyn Terminal>,
-    ) -> Result<Session, Full> {
-        Session::open_as(kernel, key, fresh_key, kind, terminal, Caps::SESSION)
+    ) -> Called<Result<Opened, Full>> {
+        self.open_as(key, fresh_key, kind, Caps::SESSION)
     }
 
     pub(crate) fn open_as(
-        kernel: &Arc<Kernel>,
+        &mut self,
         key: Option<&str>,
         fresh_key: String,
         kind: Client,
-        terminal: Arc<dyn Terminal>,
         caps: Caps,
-    ) -> Result<Session, Full> {
-        if lock(&kernel.procs).is_full() {
-            return Err(Full);
+    ) -> Called<Result<Opened, Full>> {
+        if self.procs.is_full() {
+            return Ok(Err(Full));
         }
-        let (saved, history) = {
-            let mut store = lock_store(&kernel.store);
-            let saved = key.filter(|k| valid_key(k)).and_then(|k| {
-                let found = store.session(k).ok().flatten();
-                found.map(|s| (k.to_owned(), s))
-            });
-            let history = store
-                .history(MAX_HISTORY, MAX_HISTORY_BYTES)
-                .unwrap_or_default();
-            (saved, history)
+        if self.store_holder.is_some() {
+            return Err(Refused::Busy);
+        }
+        let saved = key.filter(|k| valid_key(k)).and_then(|k| {
+            let found = self.store.session(k).ok().flatten();
+            found.map(|s| (k.to_owned(), s))
+        });
+        let history = self
+            .store
+            .history(MAX_HISTORY, MAX_HISTORY_BYTES)
+            .unwrap_or_default();
+        let (key, resume) = match saved {
+            Some((k, s)) if !self.procs.uses_key(&k) => (k, Some(s)),
+            _ => (fresh_key, None),
         };
-        let (id, key, resume) = {
-            let mut procs = lock(&kernel.procs);
-            let (key, resume) = match saved {
-                Some((k, s)) if !procs.uses_key(&k) => (k, Some(s)),
-                _ => (fresh_key, None),
-            };
-            let id = procs.add(NewProc {
-                key: key.clone(),
-                kind,
-                caps,
-                started: kernel.clock.now(),
-                now_ms: kernel.clock.monotonic_ms(),
-                terminal: terminal.clone(),
-            })?;
-            (id, key, resume)
+        let started = self.clock.now();
+        let added = self.procs.add(NewProc {
+            key: key.clone(),
+            kind,
+            caps,
+            started,
+            now_ms: self.clock.monotonic_ms(),
+        });
+        let id = match added {
+            Ok(id) => id,
+            Err(full) => return Ok(Err(full)),
         };
-        let saved_cwd = resume.map(|s: SavedSession| s.cwd);
+        let saved_cwd = resume.map(|s| s.cwd);
         let saved_count = u64::try_from(history.len()).unwrap_or(u64::MAX);
-        Ok(Session {
-            kernel: kernel.clone(),
+        self.sessions.insert(
+            id,
+            Session {
+                key: key.clone(),
+                parked: None,
+                waiting: None,
+                saved_count,
+                saved_cwd: saved_cwd.clone(),
+                lost_park: false,
+                line: None,
+            },
+        );
+        Ok(Ok(Opened {
             id,
             key,
-            terminal,
-            parked: None,
-            waiting: None,
-            first: Some((history, saved_cwd.clone())),
-            saved_count,
-            saved_cwd,
-        })
+            started,
+            history,
+            cwd: saved_cwd,
+        }))
     }
 
-    /// The process id.
-    pub fn id(&self) -> u64 {
-        self.id
+    /// The session `id` ended: a line that still waits is dropped with it,
+    /// and so is what a running update changed.
+    pub fn close(&mut self, id: u64) {
+        self.undo_update(id);
+        self.release(id);
+        self.sessions.remove(&id);
+        self.procs.remove(id);
     }
 
-    /// The key of the saved session.
-    pub fn key(&self) -> &str {
-        &self.key
+    /// Note input now in the session `id`, for the idle time in `ps`.
+    pub fn touched(&mut self, id: u64) {
+        let now = self.clock.monotonic_ms();
+        self.procs.touch(id, now);
     }
 
-    /// The first state of the session: the shared history, in the saved
-    /// folder it goes on from, or at home.
-    pub fn first_state<S: Shell>(&mut self) -> S::State {
-        let (history, cwd) = self.first.take().unwrap_or_default();
-        S::first(history, cwd)
+    /// The session that killed the session `id`, if one did.
+    pub fn killed_by(&self, id: u64) -> Option<u64> {
+        self.procs.killed_by(id)
     }
 
-    /// Note input now, for the idle time in `ps`.
-    pub fn touched(&self) {
-        let now = self.kernel.clock.monotonic_ms();
-        lock(&self.kernel.procs).touch(self.id, now);
-    }
-
-    /// The session that killed this one, if one did.
-    pub fn killed_by(&self) -> Option<u64> {
-        lock(&self.kernel.procs).killed_by(self.id)
-    }
-
-    /// Run one input of the shell `S` as one transition, on this thread
-    /// (see "Transitions" above), with the app engine `engine`. The
-    /// filesystem is locked from its first use to the end of the update.
-    /// An error means the store failed: nothing of the update was kept,
-    /// and its output must not be sent.
-    pub fn update<S: Shell>(
+    /// Begin an update of the session `id` with `input` (step 1 of a
+    /// transition): journal it, if it can run a line, and give how many
+    /// lines the session's history had at its last commit. With `replay`,
+    /// the input is not journaled again: the update runs an input that a
+    /// kernel before this one journaled.
+    pub fn begin(
         &mut self,
-        state: S::State,
-        input: Input,
-        engine: Option<&S::Engine>,
-    ) -> Result<(S::State, Vec<Effect>), StoreError> {
-        let kernel = self.kernel.clone();
-        let mut keys = None;
-        let accepted = match audit::record(&input) {
-            Some(record) => {
-                let id = lock_store(&kernel.store).accept(&Accepted {
-                    session: Some(&self.key),
-                    kind: record.kind,
-                    data: &record.data,
-                    at: kernel.clock.now(),
-                })?;
-                let boundary = match &input {
-                    Input::Timer(_) => Boundary::Accepted {
-                        data: self.waiting.as_deref().unwrap_or(""),
-                        waiting: true,
-                    },
-                    _ => Boundary::Accepted {
-                        data: &record.data,
-                        waiting: false,
-                    },
-                };
-                (kernel.probe)(boundary);
-                keys = Some(record.data);
-                Some(id)
-            }
-            None => None,
+        id: u64,
+        input: &Input,
+        replay: bool,
+    ) -> Called<Result<u64, StoreError>> {
+        let record = if replay { None } else { audit::record(input) };
+        if record.is_some() && self.store_busy(id) {
+            return Err(Refused::Busy);
+        }
+        let now = self.clock.now();
+        let caps = self.procs.caps(id);
+        let Some(session) = self.sessions.get_mut(&id) else {
+            return Err(Refused::Lost);
         };
-        let parked = self.parked.is_some();
-        let caps = lock(&kernel.procs).caps(self.id);
         let mut line = Line {
-            session: self,
-            kernel: &kernel,
-            engine,
             caps,
-            machine: None,
-            store: None,
-            login: None,
-            failed: None,
+            was_parked: session.parked.is_some(),
+            ..Line::default()
         };
-        let (state, effects) = S::update(state, input, &mut line);
-        let done = line.finish(
-            S::history(&state),
-            S::history_count(&state),
-            S::cwd(&state),
-            accepted,
-        );
-        (kernel.probe)(Boundary::End);
-        if !parked && self.parked.is_some() {
-            self.waiting = keys;
-        }
-        done.map(|()| (state, effects))
-    }
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        lock(&self.kernel.procs).remove(self.id);
-    }
-}
-
-struct Line<'a, E: ?Sized> {
-    session: &'a mut Session,
-    kernel: &'a Kernel,
-    engine: Option<&'a E>,
-    caps: Caps,
-    machine: Option<MutexGuard<'a, Machine>>,
-    store: Option<MutexGuard<'a, Box<dyn Store>>>,
-    login: Option<Login>,
-    failed: Option<StoreError>,
-}
-
-impl<E: ?Sized> Line<'_, E> {
-    fn dispatch(&self, call: Syscall) -> Result<(), Cap> {
-        let Some(cap) = call.schema(abi::VERSION).and_then(|schema| schema.cap) else {
-            return Ok(());
-        };
-        if self.caps.has(cap) {
-            return Ok(());
-        }
-        let denial = Denial {
-            at: self.kernel.clock.now(),
-            process: self.session.id,
-            call,
-            cap,
-        };
-        lock(&self.kernel.denials).push(denial);
-        Err(cap)
-    }
-
-    fn dispatch_fs(&self, call: Syscall) -> Result<(), FsError> {
-        self.dispatch(call).map_err(FsError::Denied)
-    }
-
-    fn dispatch_text(&self, call: Syscall) -> Result<(), String> {
-        self.dispatch(call)
-            .map_err(|cap| format!("this process does not hold the `{}` capability", cap.name()))
-    }
-
-    fn machine(&mut self) -> &mut Machine {
-        let kernel = self.kernel;
-        self.machine.get_or_insert_with(|| kernel.lock_machine())
-    }
-
-    fn fs(&mut self) -> &mut Fs {
-        &mut self.machine().fs
-    }
-
-    fn peek_login(&self) -> Option<Login> {
-        match &self.machine {
-            Some(m) => m.last_login,
-            None => self.kernel.lock_machine().last_login,
-        }
-    }
-
-    fn visible_apps(&self) -> Vec<String> {
-        match &self.machine {
-            Some(m) => {
-                m.fs.peek_dirs("/apps")
-                    .into_iter()
-                    .filter(|name| m.fs.peek_is_file(&main_of(name)))
-                    .collect()
+        if let Some(record) = record {
+            let accepted = self.store.accept(&Accepted {
+                session: Some(&session.key),
+                kind: record.kind,
+                data: &record.data,
+                at: now,
+            });
+            match accepted {
+                Ok(input_id) => line.accepted = Some(input_id),
+                Err(e) => return Ok(Err(e)),
             }
-            None => lock(&self.kernel.apps).keys().cloned().collect(),
+            let boundary = match input {
+                Input::Timer(_) => Boundary::Accepted {
+                    data: session.waiting.as_deref().unwrap_or(""),
+                    waiting: true,
+                },
+                _ => Boundary::Accepted {
+                    data: &record.data,
+                    waiting: false,
+                },
+            };
+            (self.probe)(boundary);
+            line.keys = Some(record.data);
         }
+        if !matches!(input, Input::Timer(_)) {
+            session.lost_park = false;
+        }
+        session.line = Some(line);
+        Ok(Ok(session.saved_count))
     }
 
-    fn visible_source(&self, name: &str) -> Option<String> {
-        match &self.machine {
-            Some(m) => m.fs.peek_read(&main_of(name)),
-            None => lock(&self.kernel.apps).get(name).cloned(),
-        }
-    }
-
-    fn finish(
-        self,
-        history: &[String],
-        count: u64,
-        cwd: &str,
-        input: Option<u64>,
-    ) -> Result<(), StoreError> {
-        let Line {
-            session,
-            kernel,
-            machine,
-            store,
-            login,
-            failed,
-            ..
-        } = self;
-        let new = usize::try_from(count.saturating_sub(session.saved_count))
-            .unwrap_or(usize::MAX)
-            .min(history.len());
-        let session_changed = session.saved_cwd.as_deref() != Some(cwd) || new > 0;
-        let mut m = match machine {
-            Some(m) => Some(m),
-            None if login.is_some() => Some(kernel.lock_machine()),
-            None if input.is_none() && !session_changed => return Ok(()),
-            None => None,
+    /// Answer one syscall of the session `id`'s running update. The
+    /// dispatch checks the session's capability for it first.
+    pub fn syscall(&mut self, id: u64, call: SysCall) -> Called<SysReply> {
+        let Some(session) = self.sessions.get(&id) else {
+            return Err(Refused::Lost);
         };
-        let mut st = store.unwrap_or_else(|| lock_store(&kernel.store));
-        if let Some(m) = m.as_mut()
-            && (m.fs.torn() || m.broken)
+        let Some(line) = &session.line else {
+            return Err(Refused::Lost);
+        };
+        let allowed = call
+            .syscall()
+            .schema(abi::VERSION)
+            .and_then(|s| s.cap)
+            .is_none_or(|cap| line.caps.has(cap));
+        let (machine, store) = match &call {
+            SysCall::ShellConfig
+            | SysCall::LastLogin
+            | SysCall::FsStat { .. }
+            | SysCall::FsList { .. }
+            | SysCall::FsRead { .. }
+            | SysCall::FsWrite { .. }
+            | SysCall::FsTouch { .. }
+            | SysCall::FsMkdir { .. }
+            | SysCall::FsRemove { .. }
+            | SysCall::FsMove { .. }
+            | SysCall::FsCopy { .. } => (allowed, false),
+            SysCall::FsResume { keep } => {
+                let commits = allowed && *keep && session.parked.is_some();
+                (commits, commits)
+            }
+            _ => (false, false),
+        };
+        if (machine && self.machine_busy(id)) || (store && self.store_busy(id)) {
+            return Err(Refused::Busy);
+        }
+        let mut syscalls = Syscalls { kernel: self, id };
+        if call == SysCall::AppEngine {
+            let lent = syscalls.dispatch(Syscall::AppEngine).is_ok();
+            return Ok(SysReply::Engine(lent));
+        }
+        Ok(wire::serve(&mut syscalls, call))
+    }
+
+    fn undo_update(&mut self, id: u64) {
+        if self.machine_holder == Some(id) {
+            let fs = &mut self.machine.fs;
+            fs.end(LineEnd::Rollback);
+            fs.revert();
+        }
+        if self.store_holder == Some(id) {
+            self.store.rollback();
+        }
+    }
+
+    /// The shell stopped in the middle of the session `id`'s update (a
+    /// trap): undo what the update changed, and keep its journaled input,
+    /// for the update that runs it again as a failed line.
+    pub fn abort(&mut self, id: u64) -> Called<()> {
+        let line_open = self.sessions.get(&id).is_some_and(|s| s.line.is_some());
+        if !line_open {
+            return Err(Refused::Lost);
+        }
+        self.undo_update(id);
+        self.release(id);
+        if let Some(session) = self.sessions.get_mut(&id)
+            && let Some(line) = session.line.as_mut()
         {
-            let reload = m.reload(st.as_mut(), kernel.clock.now(), kernel.probe);
-            if reload.is_ok() {
-                kernel.apps_changed(&m.fs);
+            line.login = None;
+            line.failed = None;
+            if !line.was_parked {
+                session.parked = None;
             }
-            return Err(StoreError(match reload {
-                Ok(()) => BUG.to_owned(),
-                Err(e) => {
-                    format!("a bug stopped it, and Dream cannot load the last saved state: {e}")
-                }
-            }));
         }
-        if let Some(m) = m.as_mut() {
-            m.fs.settle();
+        Ok(())
+    }
+
+    /// End the session `id`'s update with what its shell `left` (step 3 of
+    /// a transition): commit it as one transition. An error means the
+    /// store failed: nothing of the update was kept, and its output must
+    /// not be sent.
+    pub fn finish(&mut self, id: u64, left: &Left) -> Called<Result<(), StoreError>> {
+        let Some(session) = self.sessions.get(&id) else {
+            return Err(Refused::Lost);
+        };
+        let Some(line) = &session.line else {
+            return Err(Refused::Lost);
+        };
+        let new = usize::try_from(left.count.saturating_sub(session.saved_count))
+            .unwrap_or(usize::MAX)
+            .min(left.lines.len());
+        let session_changed = session.saved_cwd.as_deref() != Some(left.cwd.as_str()) || new > 0;
+        let holds = self.machine_holder == Some(id);
+        let needs_machine = !holds && line.login.is_some();
+        let idle = !holds && !needs_machine && line.accepted.is_none() && !session_changed;
+        if needs_machine && self.machine_busy(id) {
+            return Err(Refused::Busy);
+        }
+        if !idle && self.store_busy(id) {
+            return Err(Refused::Busy);
+        }
+        let done = if idle {
+            Ok(())
+        } else {
+            self.machine_holder = if holds || needs_machine {
+                Some(id)
+            } else {
+                self.machine_holder
+            };
+            self.store_holder = Some(id);
+            self.commit(id, left, new, session_changed)
+        };
+        self.release(id);
+        (self.probe)(Boundary::End);
+        if let Some(session) = self.sessions.get_mut(&id)
+            && let Some(line) = session.line.take()
+            && !line.was_parked
+            && session.parked.is_some()
+        {
+            session.waiting = line.keys;
+        }
+        Ok(done)
+    }
+
+    fn commit(
+        &mut self,
+        id: u64,
+        left: &Left,
+        new: usize,
+        session_changed: bool,
+    ) -> Result<(), StoreError> {
+        let holds = self.machine_holder == Some(id);
+        let (key, input, login, failed) = match self.sessions.get_mut(&id) {
+            Some(session) => match session.line.as_mut() {
+                Some(line) => (
+                    session.key.clone(),
+                    line.accepted,
+                    line.login,
+                    line.failed.take(),
+                ),
+                None => return Ok(()),
+            },
+            None => return Ok(()),
+        };
+        if holds {
+            self.machine.fs.settle();
         }
         if let Some(e) = failed {
-            st.rollback();
-            if let Some(m) = m.as_mut() {
-                m.fs.revert();
+            self.store.rollback();
+            if holds {
+                self.machine.fs.revert();
             }
             return Err(e);
         }
-        let (commits, files) = m.as_ref().map(|m| m.fs.transition()).unwrap_or_default();
+        let (commits, files) = if holds {
+            self.machine.fs.transition()
+        } else {
+            Default::default()
+        };
         let apps = commits
             .iter()
             .flat_map(|c| &c.changed)
             .any(|c| c.path == "/" || c.path == "/apps" || c.path.starts_with("/apps/"));
-        let newest = history
-            .get(history.len().saturating_sub(new)..)
+        let newest = left
+            .lines
+            .get(left.lines.len().saturating_sub(new)..)
             .unwrap_or_default();
         let transition = Transition {
             input,
-            at: Some(kernel.clock.now()),
+            at: Some(self.clock.now()),
             commits,
             files,
             session: session_changed.then(|| SessionWrite {
-                key: session.key.clone(),
-                cwd: cwd.to_owned(),
+                key,
+                cwd: left.cwd.clone(),
                 lines: newest.to_vec(),
             }),
             login,
         };
         if transition.is_empty() {
-            st.rollback();
+            self.store.rollback();
             return Ok(());
         }
-        (kernel.probe)(Boundary::BeforeCommit);
-        if let Err(e) = st.commit(&transition) {
-            if let Some(m) = m.as_mut() {
-                m.fs.revert();
+        (self.probe)(Boundary::BeforeCommit);
+        if let Err(e) = self.store.commit(&transition) {
+            if holds {
+                self.machine.fs.revert();
             }
             return Err(e);
         }
@@ -649,28 +775,105 @@ impl<E: ?Sized> Line<'_, E> {
         let seqs = transition.commits.first().zip(transition.commits.last());
         let due = input.is_some_and(|id| passed(id.saturating_sub(1), id))
             || seqs.is_some_and(|(first, last)| passed(first.seq.saturating_sub(1), last.seq));
-        if due && let Err(e) = st.prune(&RETENTION) {
-            st.prune_failed(&e);
+        if due && let Err(e) = self.store.prune(&RETENTION) {
+            self.store.prune_failed(&e);
         }
-        drop(st);
-        if let Some(mut m) = m {
-            m.fs.durable();
+        if holds {
+            self.machine.fs.durable();
             if login.is_some() {
-                m.last_login = login;
+                self.machine.last_login = login;
             }
             if apps {
-                kernel.apps_changed(&m.fs);
+                self.apps = apps_in(&self.machine.fs);
             }
         }
-        session.saved_count = count;
-        session.saved_cwd = Some(cwd.to_owned());
-        (kernel.probe)(Boundary::AfterCommit);
+        if let Some(session) = self.sessions.get_mut(&id) {
+            session.saved_count = left.count;
+            session.saved_cwd = Some(left.cwd.clone());
+        }
+        (self.probe)(Boundary::AfterCommit);
         Ok(())
     }
 }
 
-impl<E: ?Sized> Host for Line<'_, E> {
-    type Engine = E;
+struct Syscalls<'k> {
+    kernel: &'k mut Kernel,
+    id: u64,
+}
+
+impl Syscalls<'_> {
+    fn session(&mut self) -> &mut Session {
+        self.kernel
+            .sessions
+            .get_mut(&self.id)
+            .expect("Kernel::syscall serves only a session it has")
+    }
+
+    fn line(&mut self) -> &mut Line {
+        self.session()
+            .line
+            .as_mut()
+            .expect("Kernel::syscall serves only a session whose update runs")
+    }
+
+    fn holds(&self) -> bool {
+        self.kernel.machine_holder == Some(self.id)
+    }
+
+    fn dispatch(&mut self, call: Syscall) -> Result<(), Cap> {
+        let Some(cap) = call.schema(abi::VERSION).and_then(|schema| schema.cap) else {
+            return Ok(());
+        };
+        if self.line().caps.has(cap) {
+            return Ok(());
+        }
+        let denial = Denial {
+            at: self.kernel.clock.now(),
+            process: self.id,
+            call,
+            cap,
+        };
+        self.kernel.denials.push(denial);
+        Err(cap)
+    }
+
+    fn dispatch_fs(&mut self, call: Syscall) -> Result<(), FsError> {
+        self.dispatch(call).map_err(FsError::Denied)
+    }
+
+    fn dispatch_text(&mut self, call: Syscall) -> Result<(), String> {
+        self.dispatch(call)
+            .map_err(|cap| format!("this process does not hold the `{}` capability", cap.name()))
+    }
+
+    fn fs(&mut self) -> &mut Fs {
+        self.kernel.machine_holder = Some(self.id);
+        &mut self.kernel.machine.fs
+    }
+
+    fn visible_apps(&self) -> Vec<String> {
+        if self.holds() {
+            let fs = &self.kernel.machine.fs;
+            fs.peek_dirs("/apps")
+                .into_iter()
+                .filter(|name| fs.peek_is_file(&main_of(name)))
+                .collect()
+        } else {
+            self.kernel.apps.keys().cloned().collect()
+        }
+    }
+
+    fn visible_source(&self, name: &str) -> Option<String> {
+        if self.holds() {
+            self.kernel.machine.fs.peek_read(&main_of(name))
+        } else {
+            self.kernel.apps.get(name).cloned()
+        }
+    }
+}
+
+impl Host for Syscalls<'_> {
+    type Engine = ();
 
     fn now(&mut self) -> Time {
         match self.dispatch(Syscall::Now) {
@@ -684,7 +887,7 @@ impl<E: ?Sized> Host for Line<'_, E> {
 
     fn term_size(&mut self) -> Size {
         match self.dispatch(Syscall::TermSize) {
-            Ok(()) => self.session.terminal.size(),
+            Ok(()) => self.kernel.terminals.size(self.id),
             Err(_) => Size::default(),
         }
     }
@@ -701,12 +904,12 @@ impl<E: ?Sized> Host for Line<'_, E> {
 
     fn last_login(&mut self) -> Result<Option<Login>, String> {
         self.dispatch_text(Syscall::LastLogin)?;
-        Ok(self.peek_login())
+        Ok(self.kernel.machine.last_login)
     }
 
     fn record_login(&mut self, login: &Login) -> Result<(), String> {
         self.dispatch_text(Syscall::RecordLogin)?;
-        self.login = Some(*login);
+        self.line().login = Some(*login);
         Ok(())
     }
 
@@ -766,29 +969,32 @@ impl<E: ?Sized> Host for Line<'_, E> {
 
     fn fs_end(&mut self, end: LineEnd) {
         let _ = self.dispatch(Syscall::FsEnd);
-        if self.machine.is_none() {
+        if !self.holds() {
             return;
         }
-        if let Some(parked) = self.fs().end(end) {
-            self.session.parked = Some(parked);
+        if let Some(parked) = self.kernel.machine.fs.end(end) {
+            self.session().parked = Some(parked);
         }
     }
 
     fn fs_resume(&mut self, keep: bool) -> Result<(), FsError> {
         self.dispatch_fs(Syscall::FsResume)?;
-        let Some(parked) = self.session.parked.take().filter(|_| keep) else {
-            return Ok(());
+        let session = self.session();
+        let lost = keep && session.lost_park && session.parked.is_none();
+        session.lost_park = false;
+        let Some(parked) = session.parked.take().filter(|_| keep) else {
+            return if lost { Err(FsError::Changed) } else { Ok(()) };
         };
-        self.machine();
-        let kernel = self.kernel;
-        let store = self.store.get_or_insert_with(|| lock_store(&kernel.store));
+        self.kernel.machine_holder = Some(self.id);
+        self.kernel.store_holder = Some(self.id);
+        let store = &mut self.kernel.store;
         let recent = store
             .begin()
             .and_then(|()| store.changed_since(parked.seq(), MAX_LOG));
         match recent {
-            Ok(recent) => self.fs().resume(parked, &recent),
+            Ok(recent) => self.kernel.machine.fs.resume(parked, &recent),
             Err(e) => {
-                self.failed = Some(e);
+                self.line().failed = Some(e);
                 Err(FsError::Changed)
             }
         }
@@ -799,19 +1005,23 @@ impl<E: ?Sized> Host for Line<'_, E> {
             return Vec::new();
         }
         let now = self.kernel.clock.monotonic_ms();
-        lock(&self.kernel.procs).list(now)
+        self.kernel.procs.list(now)
     }
 
     fn session_id(&mut self) -> u64 {
         let _ = self.dispatch(Syscall::SessionId);
-        self.session.id
+        self.id
     }
 
     fn kill(&mut self, id: u64) -> bool {
         if self.dispatch(Syscall::Kill).is_err() {
             return false;
         }
-        lock(&self.kernel.procs).kill(id, self.session.id)
+        let killed = self.kernel.procs.kill(id, self.id);
+        if killed {
+            self.kernel.terminals.hang_up(id);
+        }
+        killed
     }
 
     fn uptime_ms(&mut self) -> u64 {
@@ -850,8 +1060,16 @@ impl<E: ?Sized> Host for Line<'_, E> {
         }))
     }
 
-    fn app_engine(&self) -> Option<&E> {
-        self.dispatch(Syscall::AppEngine).ok()?;
-        self.engine
+    fn app_engine(&self) -> Option<&()> {
+        let caps = self
+            .kernel
+            .sessions
+            .get(&self.id)
+            .and_then(|s| s.line.as_ref())
+            .map_or(Caps::NONE, |l| l.caps);
+        if caps.has(Cap::Apps) {
+            return Some(&());
+        }
+        None
     }
 }

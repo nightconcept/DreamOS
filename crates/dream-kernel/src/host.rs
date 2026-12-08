@@ -5,7 +5,7 @@
 //! - storage: the [`Store`] of the computer (decision 0005), and the
 //!   [`Probe`] at each durability boundary of a transition;
 //! - the [`Clock`];
-//! - terminal I/O: each session's [`Terminal`];
+//! - terminal I/O: each session's terminal ([`Terminals`]);
 //! - the app engine, for each update (see [`crate::abi::Host::Engine`]).
 //!
 //! The store speaks Dream's own operations, not a generic key-value API:
@@ -28,6 +28,8 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 use crate::abi::{FsKind, Login, Size, Time};
 use crate::version::Version;
 
@@ -47,7 +49,7 @@ pub fn refusal(need: Version, supplied: Version) -> Option<String> {
 }
 
 /// One stored entry of Dream's filesystem: a row of the flat file table.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     /// The absolute path, like `/home/notes.txt` (`/` for the root).
     pub path: String,
@@ -58,7 +60,7 @@ pub struct Entry {
 }
 
 /// A path that a commit changed, for the concurrency check.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Changed {
     pub path: String,
     /// Only the entry's `modified` time changed, not what it is or holds.
@@ -66,7 +68,7 @@ pub struct Changed {
 }
 
 /// One change to the file table, in a transition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FileChange {
     /// Remove the entry at this path and every entry below it.
     Remove(String),
@@ -78,14 +80,14 @@ pub enum FileChange {
 
 /// One committed line: its place in the one global commit order, and the
 /// paths it changed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Commit {
     pub seq: u64,
     pub changed: Vec<Changed>,
 }
 
 /// The saved state of a session after a transition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionWrite {
     pub key: String,
     pub cwd: String,
@@ -95,7 +97,7 @@ pub struct SessionWrite {
 }
 
 /// One transition, committed as one unit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Transition {
     /// The accepted input this transition completes.
     pub input: Option<u64>,
@@ -133,7 +135,7 @@ pub struct Accepted<'a> {
 }
 
 /// The committed computer, as a restart finds it.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Saved {
     /// Every entry of the filesystem, in no set order.
     pub entries: Vec<Entry>,
@@ -144,7 +146,7 @@ pub struct Saved {
 
 /// A saved session: what a reconnecting tab gets back (with the shared
 /// history, from [`Store::history`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedSession {
     pub cwd: String,
 }
@@ -152,7 +154,7 @@ pub struct SavedSession {
 /// What the store keeps of its past (a retention policy, PRD D-05). The
 /// current state (the files, the last login) is always kept whole, and so
 /// is every input the journal marked `interrupted` (a crash reference).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Retention {
     /// The newest commit records (and the paths they changed) to keep.
     pub commits: u64,
@@ -168,7 +170,7 @@ pub struct Retention {
 }
 
 /// The paths the commits after some `seq` changed, oldest first.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Recent {
     pub changed: Vec<Changed>,
     /// There were more than the asked-for most: treat it as a change of
@@ -177,7 +179,7 @@ pub struct Recent {
 }
 
 /// A storage failure. The message says what failed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreError(pub String);
 
 impl fmt::Display for StoreError {
@@ -228,13 +230,13 @@ pub trait Clock: Send + Sync {
     fn monotonic_ms(&self) -> u64;
 }
 
-/// The terminal host calls of one session.
-pub trait Terminal: Send + Sync {
-    /// The terminal's size now.
-    fn size(&self) -> Size;
-    /// Another process ended this session (`kill`): wake its terminal, so
+/// The terminal host calls: each session's terminal, by its process id.
+pub trait Terminals: Send + Sync {
+    /// The size of the session's terminal now.
+    fn size(&self, session: u64) -> Size;
+    /// Another process ended the session (`kill`): wake its terminal, so
     /// the supervisor closes it.
-    fn hang_up(&self);
+    fn hang_up(&self, session: u64);
 }
 
 /// A place in a transition that the kernel reports to the supervisor's
@@ -271,5 +273,6 @@ pub struct HostCalls {
     pub version: Version,
     pub store: Box<dyn Store>,
     pub clock: std::sync::Arc<dyn Clock>,
+    pub terminals: std::sync::Arc<dyn Terminals>,
     pub probe: Probe,
 }

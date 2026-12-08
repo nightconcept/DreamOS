@@ -2,12 +2,19 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::abi::{
-    self, Cap, Caps, Client, Effect, FsError, Host, Input, LineEnd, Login, Size, Syscall, Time,
+    self, Cap, Caps, Client, FsError, Host, Input, LineEnd, Login, Size, Syscall, Time,
 };
 use crate::host::{self, Accepted, Clock, HostCalls, Recent, Retention, Saved, no_probe};
-use crate::host::{SavedSession, Store, StoreError, Terminal, Transition};
+use crate::host::{SavedSession, Store, StoreError, Terminals, Transition};
 use crate::version::Version;
-use crate::{BootError, Kernel, Session, Shell};
+use crate::wire::Remote;
+use crate::{BootError, Kernel, Left};
+
+trait Shell {
+    const ABI: Version;
+
+    fn update<H: Host<Engine = ()>>(sys: &mut H);
+}
 
 struct MemStore {
     inputs: u64,
@@ -59,23 +66,19 @@ impl Clock for FixedClock {
 
 struct Quiet;
 
-impl Terminal for Quiet {
-    fn size(&self) -> Size {
+impl Terminals for Quiet {
+    fn size(&self, _: u64) -> Size {
         Size::default()
     }
-    fn hang_up(&self) {}
+    fn hang_up(&self, _: u64) {}
 }
 
 struct Everything<const MAJOR: u16, const MINOR: u16>;
 
 impl<const MAJOR: u16, const MINOR: u16> Shell for Everything<MAJOR, MINOR> {
-    type State = ();
-    type Engine = ();
     const ABI: Version = Version::new(MAJOR, MINOR);
 
-    fn first(_: Vec<String>, _: Option<String>) {}
-
-    fn update<H: Host<Engine = ()>>(_: (), _: Input, sys: &mut H) -> ((), Vec<Effect>) {
+    fn update<H: Host<Engine = ()>>(sys: &mut H) {
         let login = Login {
             at: sys.now(),
             client: Client::Cli,
@@ -92,17 +95,6 @@ impl<const MAJOR: u16, const MINOR: u16> Shell for Everything<MAJOR, MINOR> {
         let _ = (sys.uptime_ms(), sys.monotonic_ms());
         let _ = (sys.app_names(), sys.app_source("a"));
         let _ = sys.app_engine();
-        ((), Vec::new())
-    }
-
-    fn history(_: &()) -> &[String] {
-        &[]
-    }
-    fn history_count(_: &()) -> u64 {
-        0
-    }
-    fn cwd(_: &()) -> &str {
-        "/home"
     }
 }
 
@@ -113,35 +105,58 @@ fn calls(version: Version) -> HostCalls {
         version,
         store: Box::new(MemStore { inputs: 0 }),
         clock: Arc::new(FixedClock),
+        terminals: Arc::new(Quiet),
         probe: no_probe,
     }
 }
 
-fn boot_current() -> Arc<Kernel> {
-    Kernel::boot::<Current>(calls(host::VERSION), None)
-        .map(|(kernel, _)| kernel)
-        .expect("the kernel boots")
+fn boot<S: Shell>(version: Version) -> Result<Kernel, BootError> {
+    Kernel::boot(calls(version), S::ABI, None).map(|(kernel, _)| kernel)
 }
 
-fn run_with(kernel: &Arc<Kernel>, caps: Caps) {
-    let mut session = Session::open_as(
-        kernel,
-        None,
-        "b".repeat(32),
-        Client::Cli,
-        Arc::new(Quiet),
-        caps,
-    )
-    .map_err(|_| "full")
-    .expect("a session opens");
-    session
-        .update::<Current>((), Input::Keys("x".to_owned()), None)
+fn boot_current() -> Kernel {
+    boot::<Current>(host::VERSION).expect("the kernel boots")
+}
+
+fn run_shell<S: Shell>(kernel: &mut Kernel, id: &str, caps: Caps) {
+    let opened = kernel
+        .open_as(None, id.repeat(32), Client::Cli, caps)
+        .expect("nothing holds the store")
+        .map_err(|_| "full")
+        .expect("a session opens");
+    let session = opened.id;
+    kernel
+        .begin(session, &Input::Keys("x".to_owned()), false)
+        .expect("the session is open")
+        .expect("the input is journaled");
+    {
+        let shared = RefCell::new(&mut *kernel);
+        let send = |call| {
+            shared
+                .borrow_mut()
+                .syscall(session, call)
+                .expect("one session never waits")
+        };
+        S::update(&mut Remote::new(send, &()));
+    }
+    let left = Left {
+        lines: Vec::new(),
+        count: 0,
+        cwd: "/home".to_owned(),
+    };
+    kernel
+        .finish(session, &left)
+        .expect("the session is open")
         .expect("the update commits");
 }
 
+fn run_with(kernel: &mut Kernel, caps: Caps) {
+    run_shell::<Current>(kernel, "b", caps);
+}
+
 fn denied_calls(caps: Caps) -> Vec<Syscall> {
-    let kernel = boot_current();
-    run_with(&kernel, caps);
+    let mut kernel = boot_current();
+    run_with(&mut kernel, caps);
     kernel.denials().iter().map(|d| d.call).collect()
 }
 
@@ -178,8 +193,8 @@ fn without_a_capability_every_call_that_needs_it_is_denied_and_audited() {
 
 #[test]
 fn a_session_with_no_capability_is_denied_every_call_that_has_one() {
-    let kernel = boot_current();
-    run_with(&kernel, Caps::NONE);
+    let mut kernel = boot_current();
+    run_with(&mut kernel, Caps::NONE);
     let denials = kernel.denials();
     let guarded = Syscall::ALL
         .into_iter()
@@ -194,20 +209,8 @@ fn a_session_with_no_capability_is_denied_every_call_that_has_one() {
 
 #[test]
 fn a_session_without_fs_write_is_denied_only_the_write_calls() {
-    let kernel = boot_current();
-    let mut session = Session::open_as(
-        &kernel,
-        None,
-        "c".repeat(32),
-        Client::Cli,
-        Arc::new(Quiet),
-        Caps::of(&[Cap::FsRead]),
-    )
-    .map_err(|_| "full")
-    .expect("a session opens");
-    session
-        .update::<Current>((), Input::Keys("x".to_owned()), None)
-        .expect("the update commits");
+    let mut kernel = boot_current();
+    run_shell::<Current>(&mut kernel, "c", Caps::of(&[Cap::FsRead]));
     let writes = kernel
         .denials()
         .into_iter()
@@ -234,37 +237,31 @@ fn the_host_calls_must_serve_what_the_kernel_needs() {
 #[test]
 fn the_kernel_boots_on_host_calls_that_only_add() {
     let newer = Version::new(host::VERSION.major, host::VERSION.minor + 1);
-    assert!(Kernel::boot::<Current>(calls(newer), None).is_ok());
-    assert!(Kernel::boot::<Current>(calls(host::VERSION), None).is_ok());
+    assert!(boot::<Current>(newer).is_ok());
+    assert!(boot::<Current>(host::VERSION).is_ok());
 }
 
 #[test]
 fn the_kernel_refuses_host_calls_of_another_major() {
     let other = Version::new(host::VERSION.major + 1, 0);
-    assert!(matches!(
-        Kernel::boot::<Current>(calls(other), None),
-        Err(BootError::Version(_))
-    ));
+    assert!(matches!(boot::<Current>(other), Err(BootError::Version(_))));
     let older = Version::new(host::VERSION.major.saturating_sub(1), 9);
-    assert!(matches!(
-        Kernel::boot::<Current>(calls(older), None),
-        Err(BootError::Version(_))
-    ));
+    assert!(matches!(boot::<Current>(older), Err(BootError::Version(_))));
 }
 
 #[test]
 fn the_kernel_refuses_a_shell_built_for_an_abi_it_does_not_serve() {
-    assert!(Kernel::boot::<Everything<1, 0>>(calls(host::VERSION), None).is_ok());
+    assert!(boot::<Everything<1, 0>>(host::VERSION).is_ok());
     assert!(matches!(
-        Kernel::boot::<Everything<1, 1>>(calls(host::VERSION), None),
+        boot::<Everything<1, 1>>(host::VERSION),
         Err(BootError::Version(_))
     ));
     assert!(matches!(
-        Kernel::boot::<Everything<2, 0>>(calls(host::VERSION), None),
+        boot::<Everything<2, 0>>(host::VERSION),
         Err(BootError::Version(_))
     ));
     assert!(matches!(
-        Kernel::boot::<Everything<0, 9>>(calls(host::VERSION), None),
+        boot::<Everything<0, 9>>(host::VERSION),
         Err(BootError::Version(_))
     ));
 }
@@ -295,13 +292,9 @@ fn returned() -> Vec<(&'static str, String)> {
 struct Recording;
 
 impl Shell for Recording {
-    type State = ();
-    type Engine = ();
     const ABI: Version = Version::new(1, 0);
 
-    fn first(_: Vec<String>, _: Option<String>) {}
-
-    fn update<H: Host<Engine = ()>>(_: (), _: Input, sys: &mut H) -> ((), Vec<Effect>) {
+    fn update<H: Host<Engine = ()>>(sys: &mut H) {
         note("fs_stat", sys.fs_stat("/"));
         note("fs_list", sys.fs_list("/"));
         note("fs_read", sys.fs_read("/x"));
@@ -324,61 +317,19 @@ impl Shell for Recording {
         note("procs", sys.procs());
         note("app_names", sys.app_names());
         note("app_engine", sys.app_engine());
-        ((), Vec::new())
-    }
-
-    fn history(_: &()) -> &[String] {
-        &[]
-    }
-    fn history_count(_: &()) -> u64 {
-        0
-    }
-    fn cwd(_: &()) -> &str {
-        "/home"
     }
 }
 
 struct Readback;
 
 impl Shell for Readback {
-    type State = ();
-    type Engine = ();
     const ABI: Version = Version::new(1, 0);
 
-    fn first(_: Vec<String>, _: Option<String>) {}
-
-    fn update<H: Host<Engine = ()>>(_: (), _: Input, sys: &mut H) -> ((), Vec<Effect>) {
+    fn update<H: Host<Engine = ()>>(sys: &mut H) {
         note("fs_read", sys.fs_read("/x"));
         note("fs_stat", sys.fs_stat("/t"));
         note("fs_stat_d", sys.fs_stat("/d"));
-        ((), Vec::new())
     }
-
-    fn history(_: &()) -> &[String] {
-        &[]
-    }
-    fn history_count(_: &()) -> u64 {
-        0
-    }
-    fn cwd(_: &()) -> &str {
-        "/home"
-    }
-}
-
-fn run_shell<S: Shell<State = ()>>(kernel: &Arc<Kernel>, id: &str, caps: Caps) {
-    let mut session = Session::open_as(
-        kernel,
-        None,
-        id.repeat(32),
-        Client::Cli,
-        Arc::new(Quiet),
-        caps,
-    )
-    .map_err(|_| "full")
-    .expect("a session opens");
-    session
-        .update::<S>((), Input::Keys("x".to_owned()), None)
-        .expect("the update commits");
 }
 
 fn result_of(results: &[(&'static str, String)], call: &str) -> String {
@@ -391,9 +342,9 @@ fn result_of(results: &[(&'static str, String)], call: &str) -> String {
 
 #[test]
 fn a_denied_call_is_refused_and_changes_nothing() {
-    let kernel = boot_current();
+    let mut kernel = boot_current();
     returned();
-    run_shell::<Recording>(&kernel, "d", Caps::NONE);
+    run_shell::<Recording>(&mut kernel, "d", Caps::NONE);
     let refused = returned();
     let fs_calls = [
         ("fs_stat", Syscall::FsStat),
@@ -440,7 +391,7 @@ fn a_denied_call_is_refused_and_changes_nothing() {
     assert_eq!(result_of(&refused, "app_names"), "[]");
     assert_eq!(result_of(&refused, "app_engine"), "None");
 
-    run_shell::<Readback>(&kernel, "e", Caps::SESSION);
+    run_shell::<Readback>(&mut kernel, "e", Caps::SESSION);
     let after = returned();
     assert_eq!(
         result_of(&after, "fs_read"),
@@ -458,12 +409,12 @@ fn a_denied_call_is_refused_and_changes_nothing() {
 
 #[test]
 fn the_same_calls_succeed_with_the_capabilities() {
-    let kernel = boot_current();
+    let mut kernel = boot_current();
     returned();
-    run_shell::<Recording>(&kernel, "f", Caps::SESSION);
+    run_shell::<Recording>(&mut kernel, "f", Caps::SESSION);
     let allowed = returned();
     assert_eq!(result_of(&allowed, "fs_write"), "Ok(())");
-    run_shell::<Readback>(&kernel, "g", Caps::SESSION);
+    run_shell::<Readback>(&mut kernel, "g", Caps::SESSION);
     let after = returned();
     assert!(result_of(&after, "fs_stat").starts_with("Ok("));
     assert!(result_of(&after, "fs_stat_d").starts_with("Ok("));

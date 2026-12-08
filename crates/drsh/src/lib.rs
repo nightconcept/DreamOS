@@ -24,6 +24,7 @@ mod convert;
 mod editor;
 mod error;
 mod eval;
+mod fault;
 mod filters;
 mod keys;
 mod lexer;
@@ -36,6 +37,9 @@ mod text;
 pub mod theme;
 mod tool;
 mod value;
+pub mod vm;
+#[cfg(all(target_arch = "wasm32", feature = "module"))]
+mod wasm;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -51,6 +55,7 @@ pub use dream_kernel::abi::{
 };
 pub use dream_kernel::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
 use editor::{Editor, History};
+pub use fault::Fault;
 use keys::Key;
 use theme::Role;
 pub use value::Value;
@@ -118,6 +123,7 @@ pub struct State {
     /// keys typed during an app call do. A Ctrl-C that stops the line drops
     /// them, as a terminal drops its type-ahead on Ctrl-C.
     typed: Vec<Key>,
+    fault: Option<Fault>,
 }
 
 /// The most keys kept while a line waits ([`State::typed`]): as many as
@@ -199,6 +205,9 @@ const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 /// The shell.
 pub struct Drsh;
 
+/// The syscall ABI version the shell was built against.
+pub const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 0);
+
 impl Drsh {
     /// A session before it starts.
     pub fn init() -> State {
@@ -228,6 +237,30 @@ impl Drsh {
         }
     }
 
+    /// A session's first state: the shared history (oldest first), in the
+    /// saved folder `cwd`, or at home if there is none.
+    pub fn first(history: Vec<String>, cwd: Option<String>) -> State {
+        match cwd {
+            Some(cwd) => Drsh::resume(history, cwd),
+            None => Drsh::with_history(history),
+        }
+    }
+
+    /// Apply `input` again after `fault` stopped its update: `state` is the
+    /// state before that update, and each line of the input fails with the
+    /// fault's error.
+    pub fn update_failed(
+        mut state: State,
+        input: Input,
+        host: &mut dyn Host,
+        fault: Fault,
+    ) -> (State, Vec<Effect>) {
+        state.fault = Some(fault);
+        let (mut state, effects) = Drsh::update(state, input, host);
+        state.fault = None;
+        (state, effects)
+    }
+
     /// Apply one input, and return the next state and the effects.
     pub fn update(mut state: State, input: Input, host: &mut dyn Host) -> (State, Vec<Effect>) {
         let mut out = Out::default();
@@ -242,39 +275,6 @@ impl Drsh {
             Input::Request(request) => state.request(request, host, &mut out),
         }
         (state, out.into_effects())
-    }
-}
-
-impl dream_kernel::Shell for Drsh {
-    type State = State;
-    type Engine = dyn Engine;
-    const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 0);
-
-    fn first(history: Vec<String>, cwd: Option<String>) -> State {
-        match cwd {
-            Some(cwd) => Drsh::resume(history, cwd),
-            None => Drsh::with_history(history),
-        }
-    }
-
-    fn update<H: dream_kernel::Host<Engine = dyn Engine>>(
-        state: State,
-        input: Input,
-        sys: &mut H,
-    ) -> (State, Vec<Effect>) {
-        Drsh::update(state, input, sys)
-    }
-
-    fn history(state: &State) -> &[String] {
-        state.history()
-    }
-
-    fn history_count(state: &State) -> u64 {
-        state.history_count()
-    }
-
-    fn cwd(state: &State) -> &str {
-        state.cwd()
     }
 }
 
@@ -318,6 +318,23 @@ impl State {
     /// The current folder in Dream's filesystem: what the host saves.
     pub fn cwd(&self) -> &str {
         &self.cwd
+    }
+
+    /// What the kernel commits after an update: the lines added to the
+    /// history since it had `since` lines, its count, and the folder.
+    pub fn left(&self, since: u64) -> dream_kernel::Left {
+        let lines = self.history();
+        let new = usize::try_from(self.history_count().saturating_sub(since))
+            .unwrap_or(usize::MAX)
+            .min(lines.len());
+        dream_kernel::Left {
+            lines: lines
+                .get(lines.len().saturating_sub(new)..)
+                .unwrap_or_default()
+                .to_vec(),
+            count: self.history_count(),
+            cwd: self.cwd.clone(),
+        }
     }
 
     fn start(
@@ -418,7 +435,6 @@ impl State {
     }
 
     fn edit(&mut self, key: Key, host: &mut dyn Host, out: &mut Out) {
-        let cols = host.term_size().cols;
         match key {
             Key::Char(c) => self.editor.insert(c),
             Key::Backspace => self.editor.backspace(),
@@ -438,6 +454,7 @@ impl State {
                 }
             }
             Key::CtrlC => {
+                let cols = host.term_size().cols;
                 self.editor.end();
                 out.text
                     .push_str(&self.editor.flush_full(self.symbol(), cols));
@@ -450,6 +467,7 @@ impl State {
                 out.text.push_str(CLEAR);
                 self.editor.forget_position();
                 self.info_line(host, out);
+                let cols = host.term_size().cols;
                 out.text
                     .push_str(&self.editor.flush_full(self.symbol(), cols));
             }
@@ -492,6 +510,7 @@ impl State {
                 stamp: self.stamp.as_deref(),
                 host,
                 interrupted,
+                fault: self.fault,
             },
         );
         let stopped =
@@ -607,6 +626,7 @@ impl State {
                 stamp: self.stamp.as_deref(),
                 host,
                 interrupted: false,
+                fault: self.fault,
             },
         );
         host.fs_end(match &outcome {
@@ -640,6 +660,7 @@ impl State {
                 stamp: self.stamp.as_deref(),
                 host,
                 interrupted: false,
+                fault: self.fault,
             },
         );
         host.fs_end(match &outcome {
@@ -713,20 +734,26 @@ impl State {
     fn timer(&mut self, id: u64, host: &mut dyn Host, out: &mut Out) {
         // A timer for a line that Ctrl-C already ended does nothing.
         if let Some(running) = self.running.take_if(|r| r.timer == id) {
+            let resumed = match self.fault {
+                Some(fault) => {
+                    let _ = host.fs_resume(false);
+                    Err(fault.error())
+                }
+                None => host.fs_resume(true).map_err(commands::resume_error),
+            };
             if running.request {
-                out.reply = Some(match host.fs_resume(true) {
+                out.reply = Some(match resumed {
                     Ok(()) => Ok(self.settle(running.done)),
-                    Err(e) => Err(failure(&commands::resume_error(e), "", host)),
+                    Err(e) => Err(failure(&e, "", host)),
                 });
                 return;
             }
             // The line commits now. If it cannot, it fails: its output and
             // binding are dropped, and it changes nothing.
-            if let Err(e) = host.fs_resume(true) {
+            if let Err(e) = resumed {
                 Self::restore_symbol(&running, true, host, out);
                 let cols = host.term_size().cols;
-                out.text
-                    .push_str(&commands::resume_error(e).render("", cols));
+                out.text.push_str(&e.render("", cols));
                 self.finish(true, running.started, host, out, true);
                 self.replay_typed(host, out);
                 return;
