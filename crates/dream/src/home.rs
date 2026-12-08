@@ -229,15 +229,42 @@ fn modules_dir(computer: &Path) -> PathBuf {
     computer.join("kernel")
 }
 
-/// The computer's stored active kernel, `kernel/kernel.wasm`, if there is
-/// one: its path, and its bytes or why they cannot be read.
-pub fn active_kernel(computer: &Path) -> Option<(PathBuf, Result<Vec<u8>, String>)> {
+/// The most bytes a stored kernel may have.
+pub const MAX_KERNEL: u64 = 32 << 20;
+
+/// The path of the computer's stored active kernel, `kernel/kernel.wasm`,
+/// if there is anything there. Nothing is opened or read.
+pub fn active_kernel(computer: &Path) -> Option<PathBuf> {
     let path = modules_dir(computer).join("kernel.wasm");
-    if fs::symlink_metadata(&path).is_err() {
-        return None;
+    fs::symlink_metadata(&path).is_ok().then_some(path)
+}
+
+/// The bytes of the stored kernel at `path`, or why they cannot be read:
+/// only a regular file (not a link, a pipe or a device) of at most
+/// [`MAX_KERNEL`] bytes is read.
+pub fn read_kernel(path: &Path) -> Result<Vec<u8>, String> {
+    let meta = fs::symlink_metadata(path).map_err(|e| format!("cannot read it: {e}"))?;
+    if !meta.file_type().is_file() {
+        return Err("it is not a regular file".to_owned());
     }
-    let bytes = fs::read(&path).map_err(|e| format!("cannot read it: {e}"));
-    Some((path, bytes))
+    let too_big = || {
+        format!(
+            "it is larger than {} MiB, the most a kernel may be",
+            MAX_KERNEL >> 20
+        )
+    };
+    if meta.len() > MAX_KERNEL {
+        return Err(too_big());
+    }
+    let file = File::open(path).map_err(|e| format!("cannot read it: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_KERNEL.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("cannot read it: {e}"))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_KERNEL {
+        return Err(too_big());
+    }
+    Ok(bytes)
 }
 
 /// A shell module stored for the computer, `kernel/shell.wasm`, if there

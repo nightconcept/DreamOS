@@ -137,8 +137,8 @@ impl Computer {
             Boot::Rescue => None,
         };
         let (bytes, active) = match stored {
-            Some((path, bytes)) => {
-                let bytes = bytes.map_err(|why| cannot_start(&path, &why))?;
+            Some(path) => {
+                let bytes = home::read_kernel(&path).map_err(|why| cannot_start(&path, &why))?;
                 (bytes, Some(path))
             }
             None => (vm::KERNEL.to_vec(), None),
@@ -168,7 +168,7 @@ impl Computer {
         });
         let kernel_line = match (boot, &active) {
             (Boot::Rescue, _) => Some(match home::active_kernel(&dir) {
-                Some((path, _)) => format!(
+                Some(path) => format!(
                     "built-in (rescue); the active kernel {} is not started",
                     crate::banner::tilde(&path)
                 ),

@@ -25,18 +25,32 @@
 
 use dream_kernel::host::Boundary;
 
-/// A durability boundary of a transition, or a place to panic.
+/// A durability boundary of a transition, where `DREAM_FAULT` kills the
+/// process, or a place where it fails or stops the transition instead.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Point {
+    /// `accept`: kill.
     Accept,
+    /// `before-commit`: kill.
     BeforeCommit,
+    /// `mid-commit`: kill.
     MidCommit,
+    /// `after-commit`: kill.
     AfterCommit,
+    /// `panic-in-line`: a host call of the line's file write fails, as if
+    /// it panicked; the line fails with `drsh::shell::internal`.
     PanicInLine,
+    /// `panic-in-change`: a host call panics as a bug would, as the line
+    /// changes a file.
     PanicInChange,
+    /// `panic-in-commit`: a host call panics as a bug would, before the
+    /// line's commit.
     PanicInCommit,
+    /// `kernel-trap`: the kernel traps as the line writes a file.
     KernelTrap,
+    /// `kernel-fuel`: the line's next kernel call gets too little fuel.
     KernelFuel,
+    /// `shell-fuel`: the shell's update of the line gets too little fuel.
     ShellFuel,
 }
 
