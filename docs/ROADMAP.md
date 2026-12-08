@@ -522,9 +522,10 @@ the port (decision 0008).
     - hostile syscall use: bad paths, limit abuse, and calls after the app's call has ended
 
 ### F9-04 · Stage, check and activate a kernel through the port
-- status: todo
+- status: implementing
 - deps: F9-03
 - model: opus
+- review: panel
 - done when:
   - The port takes a staged kernel (RPC and MCP `kernel.stage`) as the `.wasm` bytes plus a test receipt. Staging needs an administrator capability, separate from the agent token (PRD S-05), and every attempt is audited.
   - A host toolchain recipe (`just kernel-release`) builds the kernel, runs the full e2e suite against it, and writes a test receipt bound to the artifact hash. The supervisor refuses a kernel that has no matching receipt.

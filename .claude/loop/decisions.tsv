@@ -37,3 +37,4 @@ time	item	decision	reason	evidence
 2026-12-08 07:20	F9-03	let the r1 fixer push item/F9-03 and watch CI	the CI P1s need proof on CI runners	reviews/F9-03-r1.md
 2026-12-08 09:15	F9-03	reran the failed Windows job of run 48104180767	failures were only apps.rs timing flakes with open backlog rows (ci-2026-12-06-02, ci-2026-12-07-01); fail-fast stopped the rest of the suite	CI run 48104180767
 2026-12-08 10:53	F9-03	ran the r3 fixer on opus instead of sonnet	the next review is round 4, the last before escalation; the fix is a security boundary (terminal replies starting turns) and a narrow filter of ESC[6n alone would miss other reply-producing sequences	runs.md F9-03 fixer r3
+2026-12-08 13:05	F9-04	marked review: panel	staging, checking, activating and rolling back the kernel and the sealed shell is the kernel and its swap (orchestrate skill panel rule)	docs/ROADMAP.md F9-04
