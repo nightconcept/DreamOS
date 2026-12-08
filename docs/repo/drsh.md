@@ -218,8 +218,12 @@ only along the syntax tree, so the two depth limits bound both. Every walk
 over a value that can be deep (the work charge, the depth check) uses a stack,
 not recursion. Every integer operation is checked: an overflow is the error
 `the result is too big`, never a panic. If a bug still panics, the shell
-catches it: the line fails with a short error and the session keeps its
-variables.
+(`shell.wasm`) traps: the supervisor puts the shell back as it was before
+the update, the line fails with a short error (`drsh::shell::internal`), and
+the session keeps its variables. A shell update that runs out of fuel fails
+the same way (`drsh::shell::out_of_fuel`), as does a line whose syscall
+stopped the DreamKernel (`dream::kernel::trap`,
+`dream::kernel::out_of_fuel`; see "WASM modules" in architecture.md).
 
 The work limit bounds the time and memory of the shell's own work in a
 line: data is charged before it is copied, by its size, so the builtins
