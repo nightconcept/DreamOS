@@ -195,6 +195,7 @@ struct Session {
     saved_cwd: Option<String>,
     line: Option<Line>,
     input_of_the_next_lines: Option<(Option<u64>, Option<String>)>,
+    prune_at_the_last_line: bool,
 }
 
 #[derive(Default)]
@@ -351,6 +352,7 @@ impl Kernel {
                     saved_cwd: adopted.saved_cwd,
                     line: None,
                     input_of_the_next_lines: None,
+                    prune_at_the_last_line: false,
                 },
             );
         }
@@ -505,6 +507,7 @@ impl Kernel {
                 saved_cwd: saved_cwd.clone(),
                 line: None,
                 input_of_the_next_lines: None,
+                prune_at_the_last_line: false,
             },
         );
         Ok(Ok(Opened {
@@ -797,7 +800,15 @@ impl Kernel {
         let seqs = transition.commits.first().zip(transition.commits.last());
         let due = input.is_some_and(|id| passed(id.saturating_sub(1), id))
             || seqs.is_some_and(|(first, last)| passed(first.seq.saturating_sub(1), last.seq));
-        if due && let Err(e) = self.store.prune(&RETENTION) {
+        let prune_now = match self.sessions.get_mut(&id) {
+            Some(session) if left.more => {
+                session.prune_at_the_last_line |= due;
+                false
+            }
+            Some(session) => due || std::mem::take(&mut session.prune_at_the_last_line),
+            None => due,
+        };
+        if prune_now && let Err(e) = self.store.prune(&RETENTION) {
             self.store.prune_failed(&e);
         }
         if holds {
