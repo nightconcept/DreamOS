@@ -355,3 +355,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 12:01 | F9-03 | fixer | opus | item/F9-03 | done r3 62a1417 (term.write whitelist; line time per turn; r3 P2s fixed; CI green)
 - 2026-12-08 12:01 | F9-03 | reviewer | opus | item/F9-03 | started r4; CI already success on 62a1417: https://github.com/nightconcept/DreamOS/actions/runs/48140871869
 - 2026-12-08 12:27 | F9-03 | reviewer | opus | item/F9-03 | PASS r4
+- 2026-12-08 12:42 | F9-03 | merge | - | item/F9-03 | PASS r4, merged 9d2f5b0; 20 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-03-20261208-122754.log
