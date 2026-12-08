@@ -346,3 +346,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 07:13 | F9-03 | fixer | opus | item/F9-03 | started r1
 - 2026-12-08 08:49 | F9-03 | fixer | opus | item/F9-03 | done r1 e0bb645 (12 P1 fixed; MAX_CALLS 10000->1000; paste group commit; Windows red only on known apps.rs flakes)
 - 2026-12-08 08:49 | F9-03 | reviewer | opus | item/F9-03 | started r2; CI already queued on e0bb645: https://github.com/nightconcept/DreamOS/actions/runs/48104180767
+- 2026-12-08 09:35 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r2 (P1: per-call budgets kill a replacement shell after 500 keys; paste group commit leaves the connection at NORMAL for another session's commit)
+- 2026-12-08 09:35 | F9-03 | fixer | sonnet | item/F9-03 | started r2
