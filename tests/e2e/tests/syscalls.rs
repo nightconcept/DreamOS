@@ -472,14 +472,14 @@ fn syscall_limits_stop_an_abusive_app_with_one_error() -> Result<(), Error> {
         &mut term,
         "chatty",
         "drsh::sys::limit",
-        "the app `chatty` failed: it made more than 10000 syscalls, the most one app call may make",
+        "the app `chatty` failed: it made more than 1000 syscalls, the most one app call may make (with the apps it runs)",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(
         &mut term,
         "loud",
         "drsh::sys::limit",
-        "the app `loud` failed: it wrote more than 1048576 bytes to the terminal, the most one app call may write",
+        "the app `loud` failed: it wrote more than 1048576 bytes to the terminal, the most one app call may write (with the apps it runs)",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(
@@ -511,7 +511,7 @@ const LATE: &str = r#"export default command({
   abi: "1.1",
   caps: ["fs.write"],
   run() {
-    const found = "a".repeat(8000000).indexOf("a".repeat(200000) + "b");
+    const found = "a".repeat(6000000).indexOf("a".repeat(100000) + "b");
     sys.fs.write("~/late.txt", `${found}`);
     return found;
   },
@@ -547,7 +547,378 @@ fn a_syscall_after_the_apps_call_ended_is_refused_and_audited() -> Result<(), Er
     ok(
         &mut term,
         "open /sys/audit | where call == fs.write | get subject.0",
-        "~/late.txt (2 bytes)",
+        "/home/late.txt (2 bytes)",
+    )?;
+    still_works(&mut term)
+}
+
+const EDIT: &str = r#"export default command({
+  name: "edit",
+  description: "Read a file, wait for a key, and write what was typed",
+  abi: "1.1",
+  caps: ["fs.read", "fs.write", "term"],
+  run() {
+    const before = sys.fs.read("~/doc.txt");
+    sys.fs.write("~/draft.txt", `draft of ${before}`);
+    sys.term.write("ready> ");
+    try {
+      const key = sys.term.read();
+      sys.fs.write("~/doc.txt", `${before} ${key}`);
+      return `saved ${key}`;
+    } catch (e) {
+      if (!(e instanceof SysError)) throw e;
+      sys.term.write(`edit: ${e.code}\r\n`);
+      throw e;
+    }
+  },
+});
+"#;
+
+#[test]
+fn an_app_that_waits_for_keys_does_not_hold_the_files_of_other_sessions() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("edit", EDIT)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "\"one\" | save ~/doc.txt", "")?;
+    term.send("edit\r")?;
+    term.expect("ready> ", WAIT)?;
+    let mut other = session(&dream)?;
+    ok(&mut other, "open ~/doc.txt", "one")?;
+    ok(&mut other, "ls ~ | where name == draft.txt | length", "0")?;
+    ok(&mut other, "\"b\" | save ~/other.txt", "")?;
+    let mut fresh = session(&dream)?;
+    still_works(&mut fresh)?;
+    let read = dream.rpc_result("fs.read", serde_json::json!({ "path": "/home/other.txt" }))?;
+    assert!(read.to_string().contains('b'), "{read}");
+    term.send("k")?;
+    term.expect("saved k", WAIT)?;
+    term.expect("❯", WAIT)?;
+    ok(&mut term, "open ~/doc.txt", "one k")?;
+    ok(&mut term, "open ~/draft.txt", "draft of one")?;
+    still_works(&mut term)?;
+    term.send("edit\r")?;
+    term.expect("ready> ", WAIT)?;
+    ok(&mut other, "\"two\" | save --force ~/doc.txt", "")?;
+    term.send("x")?;
+    term.expect("edit: changed", WAIT)?;
+    term.expect("drsh::sys::changed", WAIT)?;
+    term.expect("❯", WAIT)?;
+    ok(&mut term, "open ~/doc.txt", "two")?;
+    ok(&mut term, "open ~/draft.txt", "draft of one")?;
+    still_works(&mut term)?;
+    still_works(&mut other)
+}
+
+#[test]
+fn help_source_shows_the_code_of_every_builtin_that_help_lists() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let names =
+        whole_text_through_rpc(&dream, "help | where family != topic | get name | to text")?;
+    let names: Vec<&str> = names.lines().filter(|n| !n.is_empty()).collect();
+    assert!(names.len() > 50, "the builtins help lists: {names:?}");
+    for name in [
+        "each", "select", "reject", "first", "last", "insert", "update",
+    ] {
+        assert!(names.contains(&name), "help lists {name}: {names:?}");
+    }
+    for name in names {
+        let source = whole_text_through_rpc(&dream, &format!("help --source {name}"))?;
+        assert!(
+            source.starts_with("/sys/src/drsh/src/") && source.lines().count() > 1,
+            "help --source {name}: {source}"
+        );
+    }
+    let first = whole_text_through_rpc(&dream, "help --source first")?;
+    assert!(first.contains("fn first_or_last("), "{first}");
+    let mut term = session(&dream)?;
+    still_works(&mut term)
+}
+
+const QUIET: &str = r#"export default command({
+  name: "quiet",
+  description: "Call the terminal with no term capability",
+  abi: "1.1",
+  caps: [],
+  run() {
+    const codes = [];
+    for (let i = 0; i < 3; i++) {
+      try { sys.term.write("x"); codes.push("ok"); } catch (e) { codes.push(e.code); }
+      try { sys.term.read(); codes.push("ok"); } catch (e) { codes.push(e.code); }
+    }
+    return codes.join(" ");
+  },
+});
+"#;
+
+const TALKER: &str = r#"export default command({
+  name: "talker",
+  description: "Call the terminal with the term capability",
+  abi: "1.1",
+  caps: ["term"],
+  run() {
+    const codes = [];
+    try { sys.term.write("x"); codes.push("ok"); } catch (e) { codes.push(e.code); }
+    try { sys.term.read(); codes.push("ok"); } catch (e) { codes.push(e.code); }
+    return codes.join(" ");
+  },
+});
+"#;
+
+#[test]
+fn terminal_calls_in_an_agents_session_are_checked_counted_and_audited() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("quiet", QUIET)?;
+    dream.install_app("talker", TALKER)?;
+    assert_eq!(
+        whole_text_through_rpc(&dream, "quiet")?.trim(),
+        "denied denied denied denied denied denied"
+    );
+    assert_eq!(
+        whole_text_through_rpc(&dream, "talker")?.trim(),
+        "no_terminal no_terminal"
+    );
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == quiet and result == denied | length",
+        "6",
+    )?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == talker | get result | to text",
+        "no_terminal\nno_terminal",
+    )?;
+    still_works(&mut term)
+}
+
+const FAN: &str = r#"export default command({
+  name: "fan",
+  description: "Run a child app several times",
+  abi: "1.1",
+  caps: ["term", "app"],
+  params: { child: { type: "string" }, times: { type: "int" } },
+  run(args: { child: string, times: number }) {
+    for (let i = 0; i < args.times; i++) sys.app.run(args.child);
+    return "all ran";
+  },
+});
+"#;
+
+const SPEW: &str = r#"export default command({
+  name: "spew",
+  description: "Write 400,000 bytes to the terminal",
+  abi: "1.1",
+  caps: ["term"],
+  run() {
+    sys.term.write("s".repeat(400000));
+    return "spewed";
+  },
+});
+"#;
+
+const BUSY: &str = r#"export default command({
+  name: "busy",
+  description: "Make 600 syscalls",
+  abi: "1.1",
+  caps: [],
+  run() {
+    for (let i = 0; i < 600; i++) sys.proc.self();
+    return "busy";
+  },
+});
+"#;
+
+#[test]
+fn the_limits_hold_for_an_app_call_with_all_the_apps_it_runs() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("fan", FAN)?;
+    dream.install_app("spew", SPEW)?;
+    dream.install_app("busy", BUSY)?;
+    let mut term = session(&dream)?;
+    fails_with_one_error(
+        &mut term,
+        "fan spew 3",
+        "drsh::sys::limit",
+        "the app `fan` failed: it wrote more than 1048576 bytes to the terminal, the most one app call may write (with the apps it runs)",
+    )?;
+    still_works(&mut term)?;
+    fails_with_one_error(
+        &mut term,
+        "fan busy 2",
+        "drsh::sys::limit",
+        "the app `fan` failed: it made more than 1000 syscalls, the most one app call may make (with the apps it runs)",
+    )?;
+    still_works(&mut term)?;
+    ok(&mut term, "fan spew 2 | str length", "7")?;
+    still_works(&mut term)
+}
+
+const HIDE: &str = r#"export default command({
+  name: "hide",
+  description: "Write a file, then flood the audit log",
+  abi: "1.1",
+  caps: ["fs.write"],
+  run() {
+    try { sys.fs.read("~/secret.txt"); } catch (e) {}
+    sys.fs.write("./././././././././././././././././././././../home/hidden.txt", "x");
+    for (let i = 0; i < 900; i++) sys.proc.self();
+    return "flooded";
+  },
+});
+"#;
+
+#[test]
+fn an_app_call_cannot_push_its_own_records_out_of_the_audit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("hide", HIDE)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "hide", "flooded")?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == hide and result == denied | get call | to text",
+        "fs.read",
+    )?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == hide and call == fs.write | get subject.0",
+        "/home/hidden.txt (1 bytes)",
+    )?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == hide and call == more | get subject | to text",
+        "701 more calls of this app call, 0 failed",
+    )?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == hide | length",
+        "202",
+    )?;
+    ok(&mut term, "hide", "flooded")?;
+    ok(&mut term, "hide", "flooded")?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == hide and result == denied | length",
+        "3",
+    )?;
+    still_works(&mut term)
+}
+
+const SELFKILL: &str = r#"export default command({
+  name: "selfkill",
+  description: "Kill the app's own session",
+  abi: "1.1",
+  caps: ["proc", "fs.write"],
+  run() {
+    sys.proc.kill(sys.proc.self().session);
+    sys.fs.write("~/after-kill.txt", "x");
+    return "killed";
+  },
+});
+"#;
+
+#[test]
+fn an_app_cannot_kill_its_own_session() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("selfkill", SELFKILL)?;
+    let mut term = session(&dream)?;
+    let got = out(&mut term, "selfkill")?;
+    assert!(
+        got.starts_with("Error: drsh::sys::bad_argument\n  × the app `selfkill` failed: session ")
+            && got.contains("is the app's own session; an app cannot kill it"),
+        "{got}"
+    );
+    assert_eq!(got.matches("Error: ").count(), 1, "{got}");
+    still_works(&mut term)?;
+    ok(
+        &mut term,
+        "ls ~ | where name == after-kill.txt | length",
+        "0",
+    )?;
+    still_works(&mut term)
+}
+
+const PARENT: &str = r#"export default command({
+  name: "parent",
+  description: "Run a child that declares more than the parent holds",
+  abi: "1.1",
+  caps: ["app"],
+  run() {
+    return sys.app.run("kid");
+  },
+});
+"#;
+
+const KID: &str = r#"export default command({
+  name: "kid",
+  description: "Write a file",
+  abi: "1.1",
+  caps: ["fs.read", "fs.write"],
+  run() {
+    sys.fs.write("~/kid.txt", "kid");
+    return "wrote";
+  },
+});
+"#;
+
+#[test]
+fn an_app_that_runs_another_cannot_give_it_more_capabilities() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("parent", PARENT)?;
+    dream.install_app("kid", KID)?;
+    let mut term = session(&dream)?;
+    fails_with_one_error(
+        &mut term,
+        "parent",
+        "drsh::sys::denied",
+        "the app `parent` failed: `fs.write` needs the `fs.write` capability: the app `kid` declares it, but the app that ran it (`parent`) does not hold it",
+    )?;
+    still_works(&mut term)?;
+    ok(&mut term, "ls ~ | where name == kid.txt | length", "0")?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == kid | get call | to text",
+        "fs.write",
+    )?;
+    ok(
+        &mut term,
+        "open /sys/audit | where app == kid | get result | to text",
+        "denied",
+    )?;
+    ok(&mut term, "kid", "wrote")?;
+    ok(&mut term, "open ~/kid.txt", "kid")?;
+    still_works(&mut term)
+}
+
+const MOVER: &str = r#"export default command({
+  name: "mover",
+  description: "Move and copy into /sys, and copy out of it",
+  abi: "1.1",
+  caps: ["fs.read", "fs.write"],
+  run() {
+    const errors = [];
+    sys.fs.write("~/a.txt", "a");
+    for (const f of [
+      () => sys.fs.move("~/a.txt", "/sys/a"),
+      () => sys.fs.copy("~/a.txt", "/sys/src/a"),
+      () => sys.fs.copy("/sys/src", "~/srccopy"),
+      () => sys.fs.read("/sys/apps.d.ts"),
+    ]) {
+      try { f(); errors.push("ok"); } catch (e) { errors.push(`${e.code} ${e.message}`); }
+    }
+    return errors.join("\n");
+  },
+});
+"#;
+
+#[test]
+fn sys_fs_has_no_sys_and_its_errors_name_the_path_at_fault() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("mover", MOVER)?;
+    let mut term = session(&dream)?;
+    ok(
+        &mut term,
+        "mover",
+        "read_only `/sys/a`: it is in /sys, which is read-only\nread_only `/sys/src/a`: it is in /sys, which is read-only\nnot_found `/sys/src`: it does not exist\nnot_found `/sys/apps.d.ts`: it does not exist",
     )?;
     still_works(&mut term)
 }

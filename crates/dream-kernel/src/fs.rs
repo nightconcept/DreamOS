@@ -286,6 +286,7 @@ struct LineLog {
     used: BTreeMap<Vec<String>, bool>,
     used_all: bool,
     changed: BTreeMap<Vec<String>, bool>,
+    stale: bool,
 }
 
 impl LineLog {
@@ -397,12 +398,19 @@ pub struct Parked {
     ops: Vec<Op>,
     used: BTreeSet<Mark>,
     all: bool,
+    #[serde(default)]
+    stale: bool,
 }
 
 impl Parked {
     /// The last commit before the line ran.
     pub fn seq(&self) -> u64 {
         self.seq
+    }
+
+    /// The line changed something, or tried to after it went stale.
+    pub fn has_changes(&self) -> bool {
+        self.stale || !self.ops.is_empty()
     }
 }
 
@@ -600,6 +608,7 @@ impl Fs {
 
     /// Make or replace the file at `path`.
     pub fn write(&mut self, path: &str, text: String, now: Time) -> Result<(), FsError> {
+        self.fresh()?;
         let parts = writable(path)?;
         self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::IsADir)?;
@@ -632,6 +641,7 @@ impl Fs {
     /// Mark the entry at `path` as changed now (only its time changes, so
     /// nothing is copied), or make an empty file there.
     pub fn touch(&mut self, path: &str, now: Time) -> Result<(), FsError> {
+        self.fresh()?;
         let parts = writable(path)?;
         self.line.used(&parts, true);
         if let Some(node) = self.root.at_mut(&parts) {
@@ -657,6 +667,7 @@ impl Fs {
 
     /// Make one folder at `path`.
     pub fn mkdir(&mut self, path: &str, now: Time) -> Result<(), FsError> {
+        self.fresh()?;
         let parts = writable(path)?;
         self.line.used(&parts, false);
         let name = parts.last().ok_or(FsError::Exists)?;
@@ -685,6 +696,7 @@ impl Fs {
 
     /// Remove the file or the folder (and all in it) at `path`.
     pub fn remove(&mut self, path: &str) -> Result<(), FsError> {
+        self.fresh()?;
         let parts = writable(path)?;
         self.line.used(&parts, false);
         if Self::protected(&parts) {
@@ -722,6 +734,7 @@ impl Fs {
     /// Move the entry at `from_path` to `to_path`. The node moves; nothing
     /// is copied.
     pub fn rename(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
+        self.fresh()?;
         let (from, to) = (writable(from_path)?, writable(to_path)?);
         if Self::protected(&from) {
             return Err(FsError::Protected);
@@ -747,7 +760,8 @@ impl Fs {
     /// `to_path`. The shell charges the bytes and entries below `from_path`
     /// as work first.
     pub fn copy(&mut self, from_path: &str, to_path: &str) -> Result<(), FsError> {
-        let (from, to) = (writable(from_path)?, writable(to_path)?);
+        self.fresh()?;
+        let (from, to) = (stored(from_path)?, writable(to_path)?);
         let m = self.check_target(&from, &to)?;
         let node = self.get(&from)?;
         if let Node::File { text, .. } = node
@@ -787,6 +801,7 @@ impl Fs {
                     ops: line.ops,
                     used,
                     all,
+                    stale: line.stale,
                 })
             }
         }
@@ -799,32 +814,102 @@ impl Fs {
     /// `parked.seq` that the store has; lines staged here are checked too.
     pub fn resume(&mut self, parked: Parked, recent: &Recent) -> Result<(), FsError> {
         self.line = LineLog::default();
+        if self.is_stale(&parked, recent) {
+            return Err(FsError::Changed);
+        }
+        if let Err(e) = self.redo(parked.ops) {
+            self.rollback();
+            return Err(e);
+        }
+        self.stage();
+        Ok(())
+    }
+
+    fn is_stale(&self, parked: &Parked, recent: &Recent) -> bool {
         let staged = self
             .pending
             .iter()
             .filter(|p| p.seq > parked.seq)
             .flat_map(Pending::recorded);
         let mut changed = recent.changed.iter().map(mark_of).chain(staged);
-        let stale =
-            recent.more || changed.any(|c| parked.all || parked.used.iter().any(|u| c.hits(u)));
-        if stale {
-            return Err(FsError::Changed);
-        }
-        for op in parked.ops {
-            let done = match op {
+        recent.more || changed.any(|c| parked.all || parked.used.iter().any(|u| c.hits(u)))
+    }
+
+    fn redo(&mut self, ops: Vec<Op>) -> Result<(), FsError> {
+        for op in ops {
+            match op {
                 Op::Write(path, text, now) => self.write(&path, text, now),
                 Op::Touch(path, now) => self.touch(&path, now),
                 Op::Mkdir(path, now) => self.mkdir(&path, now),
                 Op::Remove(path) => self.remove(&path),
                 Op::Move(from, to) => self.rename(&from, &to),
                 Op::Copy(from, to) => self.copy(&from, &to),
-            };
-            if let Err(e) = done {
-                self.rollback();
-                return Err(e);
-            }
+            }?;
         }
-        self.stage();
+        Ok(())
+    }
+
+    /// Set the running line's changes aside while it waits for keys (an
+    /// app's `term.read`), so other sessions may use the filesystem
+    /// meanwhile: undo them, and keep the operations and every path the
+    /// line used, as [`Fs::end`] does for a line that waits.
+    pub fn set_aside(&mut self) -> Parked {
+        self.rollback_changes();
+        let line = std::mem::take(&mut self.line);
+        let (used, all) = (line.marks(), line.used_all);
+        Parked {
+            seq: self.seq,
+            ops: line.ops,
+            used,
+            all,
+            stale: line.stale,
+        }
+    }
+
+    /// The commit sequence: the last commit staged or made.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+
+    /// Lines are staged that the store does not have yet.
+    pub fn staged(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Go on with a line whose changes [`Fs::set_aside`] kept: if no commit
+    /// since then changed a path it used, do its operations again (with
+    /// every limit check) as the running line's, which goes on. Else, or if
+    /// a limit fails now, the line has none of them, and a line that had
+    /// changes can change nothing more ([`FsError::Changed`]): it must not
+    /// commit a part of itself. `recent` holds the paths of the commits
+    /// after `parked.seq`.
+    pub fn take_back(&mut self, parked: Parked, recent: &Recent) -> Result<(), FsError> {
+        self.line = LineLog::default();
+        let had_changes = parked.stale || !parked.ops.is_empty();
+        if self.is_stale(&parked, recent) {
+            self.line.stale = had_changes;
+            return Err(FsError::Changed);
+        }
+        if let Err(e) = self.redo(parked.ops) {
+            self.rollback();
+            self.line.stale = true;
+            return Err(e);
+        }
+        for mark in &parked.used {
+            self.line.used(&mark.parts, mark.shallow);
+        }
+        if parked.all {
+            self.line.used_all = true;
+            self.line.used.clear();
+        }
+        self.line.stale = parked.stale;
+        Ok(())
+    }
+
+    fn fresh(&self) -> Result<(), FsError> {
+        if self.line.stale {
+            return Err(FsError::Changed);
+        }
         Ok(())
     }
 

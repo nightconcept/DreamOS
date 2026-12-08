@@ -193,6 +193,7 @@ pub struct Left {
 struct Session {
     key: String,
     parked: Option<Parked>,
+    reading: Option<Parked>,
     waiting: Option<String>,
     saved_count: u64,
     saved_cwd: Option<String>,
@@ -225,6 +226,7 @@ pub struct Kernel {
     denials: Denials,
     running: BTreeMap<u64, apps::AppProc>,
     audit_log: VecDeque<sys::Record>,
+    audited: u64,
     sessions: BTreeMap<u64, Session>,
     machine_holder: Option<u64>,
     store_holder: Option<u64>,
@@ -301,6 +303,7 @@ impl Kernel {
             denials: Denials::default(),
             running: BTreeMap::new(),
             audit_log: VecDeque::new(),
+            audited: 0,
             sessions: BTreeMap::new(),
             machine_holder: None,
             store_holder: None,
@@ -354,6 +357,7 @@ impl Kernel {
                 Session {
                     key: adopted.key,
                     parked: adopted.parked,
+                    reading: None,
                     waiting: adopted.waiting,
                     saved_count: adopted.saved_count,
                     saved_cwd: adopted.saved_cwd,
@@ -376,6 +380,7 @@ impl Kernel {
             denials: Denials::default(),
             running: BTreeMap::new(),
             audit_log: VecDeque::new(),
+            audited: 0,
             sessions: open,
             machine_holder: None,
             store_holder: None,
@@ -511,6 +516,7 @@ impl Kernel {
             Session {
                 key: key.clone(),
                 parked: None,
+                reading: None,
                 waiting: None,
                 saved_count,
                 saved_cwd: saved_cwd.clone(),
@@ -611,6 +617,7 @@ impl Kernel {
             line.keys = Some(record.data);
         }
         session.line = Some(line);
+        session.reading = None;
         Ok(Ok(session.saved_count))
     }
 
@@ -682,6 +689,7 @@ impl Kernel {
         if let Some(session) = self.sessions.get_mut(&id)
             && let Some(line) = session.line.as_mut()
         {
+            session.reading = None;
             line.login = None;
             line.failed = None;
             if !line.was_parked {
@@ -732,6 +740,7 @@ impl Kernel {
         if let Some(session) = self.sessions.get_mut(&id)
             && let Some(line) = session.line.take()
         {
+            session.reading = None;
             if left.more {
                 session.input_of_the_next_lines = Some((line.accepted, line.keys.clone()));
             }
@@ -796,6 +805,7 @@ impl Kernel {
                 lines: newest.to_vec(),
             }),
             login,
+            lazy: left.more,
         };
         if transition.is_empty() {
             self.store.rollback();
@@ -1014,6 +1024,7 @@ impl Host for Syscalls<'_> {
 
     fn fs_end(&mut self, end: LineEnd) {
         let _ = self.dispatch(Syscall::FsEnd);
+        self.session().reading = None;
         if !self.holds() {
             return;
         }

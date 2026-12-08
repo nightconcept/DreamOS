@@ -64,6 +64,9 @@ pub enum KernelCall {
         pid: u64,
         call: crate::sys::Call,
     },
+    /// [`Kernel::app_read_done`]: the app process `pid` of the session
+    /// has the keys it waited for; answers `Called<sys::Answer>`.
+    AppReadDone { session: u64, pid: u64 },
     /// [`Kernel::abort`]; answers `Called<()>`.
     Abort { session: u64 },
     /// [`Kernel::finish`]; answers `Called<Finished>`.
@@ -150,6 +153,7 @@ pub fn serve(
         KernelCall::AppSyscall { session, pid, call } => {
             on(slot, |k| k.app_syscall(session, pid, call))
         }
+        KernelCall::AppReadDone { session, pid } => on(slot, |k| k.app_read_done(session, pid)),
         KernelCall::Abort { session } => on(slot, |k| k.abort(session)),
         KernelCall::Finish { session, left } => on(slot, |k| {
             let done = k.finish(session, &left)?;

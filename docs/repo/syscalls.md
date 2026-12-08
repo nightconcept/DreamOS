@@ -48,7 +48,10 @@ code can catch it.
 | (none) | `proc.self` |
 
 An app holds only the capabilities it declares, and only those its caller
-holds too: the shell's line, or the app that ran it with `app.run`. `login`
+holds too: the shell's line, or the app that ran it with `app.run`. A child
+that declares a capability its parent does not hold is denied it, and the
+error says so:
+``the app `kid` declares it, but the app that ran it (`parent`) does not hold it``. `login`
 is the shell's and no app may declare it. An unknown name in `caps` is a
 definition error, so the app does not load. `help <app>` shows the ABI and
 the capabilities, and `sys.proc.self()` gives them at run time.
@@ -75,6 +78,13 @@ Paths are Dream paths, as the shell takes them: absolute (`/home/x`),
 from home (`~/x`) or relative to the line's folder (`x`), with `/` only.
 `..` stops at `/`. A path is never a host path.
 
+`sys.fs` sees Dream's stored files only: `/sys`, the shell's live views
+(`/sys/procs`, `/sys/audit`, `/sys/apps.d.ts`, `/sys/src`), is not in it.
+`sys.fs.list("/")` has no `sys`, a read in `/sys` fails with `not_found`,
+and a change there with `read_only`. The views have their own calls:
+`sys.proc.list()` and `sys.audit.list()`. `help --source <cmd>` and
+`open /sys/src/...` in the shell show the source.
+
 | Call | Gives | Notes |
 |---|---|---|
 | `sys.fs.stat(path)` | `Entry` | `{ name, type, size, modified }`; `name` is the last part of the path |
@@ -87,7 +97,7 @@ from home (`~/x`) or relative to the line's folder (`x`), with `/` only.
 | `sys.fs.copy(from, to)` | `null` | a folder is copied with all it holds; `to` must not exist |
 | `sys.proc.self()` | `{ pid, session, app, caps, abi }` | the app's own process |
 | `sys.proc.list()` | `Proc[]` | the sessions and the running apps: `{ id, kind, app, session, started }` |
-| `sys.proc.kill(id)` | `boolean` | ends a process, as `kill` does; `false` if there is none |
+| `sys.proc.kill(id)` | `boolean` | ends a session, as `kill` does; `false` if there is none (an app's pid too). The app's own session is refused with `bad_argument` |
 | `sys.term.size()` | `{ cols, rows }` | |
 | `sys.term.write(text)` | `null` | written to the terminal at once |
 | `sys.term.read()` | `string` | the next keys typed; it waits for them |
@@ -96,18 +106,31 @@ from home (`~/x`) or relative to the line's folder (`x`), with `/` only.
 | `sys.app.run(name, args = {}, input = null)` | `Value` | runs another app, its params by name, and gives its value |
 | `sys.clock.now()` | `Datetime` | the kernel's time now |
 | `sys.clock.monotonic()` | `number` | milliseconds since the kernel booted |
-| `sys.audit.list()` | `AuditRecord[]` | the last 1000 audited calls, oldest first |
+| `sys.audit.list()` | `AuditRecord[]` | the last 1000 audited records, oldest first |
 
 The filesystem calls see the line's files, its own changes too: an app's
 `fs.write` is part of the line, committed when the line ends.
 
 **The terminal.** `term.read` and `term.write` need a terminal: a browser
-session. In an agent's session (MCP, RPC) they fail with `no_terminal`.
+session. In an agent's session (MCP, RPC) they fail with `no_terminal`,
+after the kernel checked, counted and audited them like any call (an app
+with no `term` gets `denied`).
 From an app's first `term` call to the end of its call, the keys typed are
 the app's, not the shell's. Ctrl-C stays the shell's: it stops the call
 (`drsh::app::interrupted`), and a waiting `term.read` fails with
 `interrupted`. The time an app waits in `term.read` is not app time, so an
 interactive app is not stopped by the time limit while it waits for keys.
+
+While `term.read` waits, the line holds no files, so other sessions'
+lines, agents and new sessions go on. The line's changes so far are set
+aside, as a waiting line's are (`sleep`), and the kernel takes them back
+when the keys come. If another session changed a file the line used
+meanwhile, the read fails with `changed`: a line that changed files keeps
+none of its changes and can change no more, so it never commits a part of
+itself; a line that only read files may read them again and go on. The
+keys stay for the next read. A line that runs right after a waiting line
+in the same update, before that line's changes are saved, cannot wait for
+keys after it used files: `busy`.
 
 **Running apps.** `app.run` loads the other app and runs it as a child
 process. The child gets the parent's time that is left, its own memory
@@ -163,7 +186,7 @@ Error: drsh::sys::denied
 | `full` | the filesystem is full |
 | `too_deep` | a path nested too deep |
 | `too_long` | a path or name too long |
-| `changed` | another session changed the file first |
+| `changed` | another session changed the file first, or changed a file the line used while `term.read` waited |
 | `protected` | removing or moving `/` or a top folder (`/home`, `/apps`, `/config`, `/tmp`) |
 | `read_only` | a path in `/sys` |
 | `into_itself` | a folder moved or copied into itself |
@@ -172,6 +195,7 @@ Error: drsh::sys::denied
 | `limit` | past a limit below |
 | `ended` | the app's call has ended (or no call runs yet, while `main.ts` loads) |
 | `no_terminal` | a `term` call in a session with no terminal |
+| `busy` | `term.read` in a line that cannot let go of its files now (see "The terminal") |
 | `interrupted` | Ctrl-C while the call waited |
 | `not_an_app` | `app.run` of a name with no app in `/apps` |
 | `app_failed` | `app.run` of an app that failed |
@@ -183,8 +207,8 @@ fails the line with one error, and the session goes on.
 
 | Limit | Value |
 |---|---|
-| Syscalls | 10,000 per app call |
-| Terminal output | 1 MiB per app call |
+| Syscalls | 1,000 per app call, with the apps it runs (`app.run`) |
+| Terminal output | 1 MiB per app call, with the apps it runs |
 | Read | 64 KiB per `term.read` |
 | Depth | apps that run apps, 8 deep |
 | Time and memory | the app call's own: 2 s per call and 10 s per line, 64 MiB ([drsh.md](drsh.md), "Limits") |
@@ -192,10 +216,20 @@ fails the line with one error, and the session goes on.
 ## The audit
 
 The kernel audits every app syscall, allowed or not, in a log of the last
-1000: when, the session, the process, the app, the call, its subject (the
-path, the app's name, the byte count) and its result (`ok` or the code).
-`/sys/audit` is the log as a table, and `sys.audit.list()` gives it to an
-app that declares `audit`.
+1000 records: when, the session, the process, the app, the call, its
+subject (the path, the app's name, the byte count) and its result (`ok` or
+the code). A path is the absolute path the kernel used, from the app's
+folder (`./x` from `/home` is `/home/x`), shortened from the left past 120
+characters; one that is not a Dream path is shown as typed. `/sys/audit` is
+the log as a table, and `sys.audit.list()` gives it to an app that declares
+`audit`.
+
+One app call, with the apps it runs, adds at most 200 records of calls that
+succeeded and 200 of calls that failed. It counts the rest in one record
+whose call is `more`: its subject is ``701 more calls of this app call, 0 failed``,
+and its result is the code of the first of them that failed, or `ok`. So
+an app call cannot push its own records, denials or changes, out of the
+log.
 
 ```text
 ❯ open /sys/audit | where result != ok | select app call result
@@ -217,6 +251,9 @@ function; it passes each call as JSON to the supervisor's port
 the ABI and the capability, runs the call, and audits it. For `term.*` and
 `app.run`, the kernel checks and grants the call, and the port carries it
 out: on the session's console (`crates/dream/src/console.rs`), or by
-loading and running the other app on the session's QuickJS. The shell
+loading and running the other app on the session's QuickJS. Before a
+`term.read` waits, the kernel sets the line's changes aside and lets go of
+the filesystem; when the keys come, the port makes
+`KernelCall::AppReadDone`, and the kernel takes them back. The shell
 starts and ends each app's process (`app.spawn`, `app.exit`, internal
 calls an app cannot make).

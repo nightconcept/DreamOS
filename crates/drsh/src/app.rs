@@ -717,6 +717,7 @@ pub fn sys_error_name(code: &str) -> &'static str {
         "limit" => "drsh::sys::limit",
         "ended" => "drsh::sys::ended",
         "no_terminal" => "drsh::sys::no_terminal",
+        "busy" => "drsh::sys::busy",
         "interrupted" => "drsh::sys::interrupted",
         "not_an_app" => "drsh::sys::not_an_app",
         "app_failed" => "drsh::sys::app_failed",

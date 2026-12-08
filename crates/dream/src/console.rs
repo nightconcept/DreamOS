@@ -86,6 +86,14 @@ impl Console {
         }
     }
 
+    /// Put back `keys` that a read took, before the keys typed since, for
+    /// the next read: the read failed after it had them.
+    pub fn give_back(&self, keys: String) {
+        let mut held = self.keys();
+        held.buffer.insert_str(0, &keys);
+        self.typed.notify_all();
+    }
+
     /// Give `keys` from the socket to the app that reads the terminal, if
     /// one does: `false` if the shell gets them.
     pub fn offer(&self, keys: &str) -> bool {

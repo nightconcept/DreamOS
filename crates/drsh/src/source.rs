@@ -138,11 +138,24 @@ fn join(lines: &[&str]) -> String {
 fn method_with_its_doc_in(file: &str, name: &str) -> Option<Found> {
     let text = SOURCES.iter().find(|(n, _)| *n == file)?.1;
     let lines: Vec<&str> = text.lines().collect();
-    let head = format!("fn {name}(&");
-    let at = lines.iter().position(|l| {
-        let t = l.trim_start();
-        t.starts_with(&head) || t.starts_with(&format!("pub(crate) {head}"))
-    })?;
+    let head = format!("fn {name}(");
+    let takes_self = |i: usize| {
+        let Some(t) = lines.get(i).map(|l| l.trim_start()) else {
+            return false;
+        };
+        let rest = t
+            .strip_prefix("pub(crate) ")
+            .unwrap_or(t)
+            .strip_prefix(&head);
+        match rest {
+            Some("") => lines
+                .get(i.saturating_add(1))
+                .is_some_and(|next| next.trim_start().starts_with('&')),
+            Some(rest) => rest.starts_with('&'),
+            None => false,
+        }
+    };
+    let at = (0..lines.len()).find(|&i| takes_self(i))?;
     let indent = indent_of(lines.get(at)?);
     let mut first = at;
     while let Some(previous) = first.checked_sub(1).and_then(|i| lines.get(i)) {
