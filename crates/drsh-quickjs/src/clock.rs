@@ -29,9 +29,10 @@ impl Pause {
         paused.done + paused.since.map_or(Duration::ZERO, |since| since.elapsed())
     }
 
-    /// A `term.read` got keys: the app time of every call of the session
-    /// that started before starts again, in full. The limits hold between
-    /// two inputs, not for a whole session.
+    /// A `term.read` got keys and the kernel granted them (the same rule
+    /// as the kernel's turn, `Kernel::app_read_done`): the app time of
+    /// every call of the session that started before starts again, in
+    /// full. The limits hold between two inputs, not for a whole session.
     pub fn new_turn(&self) {
         let total = self.total();
         let mut paused = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -43,7 +44,15 @@ impl Pause {
         });
     }
 
-    fn turns(&self) -> u64 {
+    /// The app time since the last turn, if one started after `turns`
+    /// turns: the time since its read got keys, less the waits since.
+    pub fn since_turn(&self, turns: u64) -> Option<Duration> {
+        let turn = self.turn().filter(|turn| turn.number > turns)?;
+        let waited = self.total().saturating_sub(turn.paused);
+        Some(turn.at.elapsed().saturating_sub(waited))
+    }
+
+    pub fn turns(&self) -> u64 {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).turns
     }
 

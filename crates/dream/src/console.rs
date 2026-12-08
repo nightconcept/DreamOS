@@ -28,9 +28,12 @@ impl Console {
         self.keys.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Write `text` to the terminal now. The first text of an app call
-    /// starts on a line of its own, below the line that runs the app.
-    pub fn write(&self, text: String) {
+    /// Write `text` to the terminal now, without the control sequences
+    /// that a terminal could answer ([`crate::inert`]). The first text of
+    /// an app call starts on a line of its own, below the line that runs
+    /// the app.
+    pub fn write(&self, text: &str) {
+        let text = crate::inert::inert(text);
         let first = !std::mem::replace(&mut self.keys().capturing, true);
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         if first {

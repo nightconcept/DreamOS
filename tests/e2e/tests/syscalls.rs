@@ -423,6 +423,76 @@ fn a_replacement_shell_lives_for_a_session_because_the_limits_hold_per_turn() ->
     still_works(&mut term)
 }
 
+const ASKTERM: &str = r#"export default command({
+  name: "askterm",
+  description: "Draw, ask the terminal what it would answer, and split a question over two writes",
+  abi: "1.1",
+  caps: ["term"],
+  run() {
+    sys.term.write("<<\x1b[1;31mred\x1b[0m\x1b[6n\x1b[?6n\x1b[5n\x1b[c\x1b[>c\x1b[=c\x1b[>0q\x1b[18t\x1b[21t\x1b[?2004$p\x1bP$qm\x1b\\\x1bP+q544e\x1b\\\x1b]4;1;?\x07\x1b]11;?\x1b\\\x1b]52;c;?\x07\x1b[?u\x1bZ\x05\u009b6n\x1b[2 q\x1b[?25h\x1b[3;4H>>\r\n");
+    sys.term.write("[[\x1b[6");
+    sys.term.write("n]]\r\n");
+    return "asked";
+  },
+});
+"#;
+
+#[test]
+fn term_write_passes_what_draws_and_drops_what_a_terminal_would_answer() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("askterm", ASKTERM)?;
+    let mut term = session(&dream)?;
+    term.send("askterm\r")?;
+    term.expect(
+        "<<\x1b[1;31mred\x1b[0m\x1b[2 q\x1b[?25h\x1b[3;4H>>\r\n[[n]]\r\n",
+        WAIT,
+    )?;
+    term.expect("asked", WAIT)?;
+    term.expect("❯", WAIT)?;
+    still_works(&mut term)
+}
+
+const SLOWKEYS: &str = r#"export default command({
+  name: "slowkeys",
+  description: "Compute for 0.9 s before each of 12 keys",
+  abi: "1.1",
+  caps: ["term", "clock"],
+  run() {
+    for (let turn = 0; turn < 12; turn++) {
+      const start = sys.clock.monotonic();
+      let x = 1;
+      while (sys.clock.monotonic() - start < 900) {
+        for (let i = 0; i < 200000; i++) x = (x * 31 + i) % 1000003;
+      }
+      sys.term.write(`ready ${turn}\r\n`);
+      sys.term.read();
+    }
+    return "read all";
+  },
+});
+"#;
+
+#[test]
+fn after_an_interactive_app_the_line_has_its_time_since_the_last_key() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("slowkeys", SLOWKEYS)?;
+    dream.install_app("burn", &BURN.replace("BURN_ROUNDS", BURN_ROUNDS))?;
+    let mut term = session(&dream)?;
+    term.send("slowkeys; burn\r")?;
+    for turn in 0..12 {
+        term.expect(&format!("ready {turn}\r\n"), WAIT)?;
+        term.send("k")?;
+    }
+    term.expect("burnt", WAIT)?;
+    term.expect("❯", WAIT)?;
+    assert!(
+        !plain(term.matched()).contains("Error:"),
+        "10.8 s of app time in one line, but at most 0.9 s between two keys: {}",
+        plain(term.matched())
+    );
+    still_works(&mut term)
+}
+
 const POKE: &str = r#"export default command({
   name: "poke",
   description: "Write a file at any path",

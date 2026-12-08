@@ -54,7 +54,10 @@ impl SysPort {
         let read = self
             .console()
             .and_then(|console| console.read(caller.stopped));
-        match self.kernel.app_read_done(self.session, self.pid) {
+        match self
+            .kernel
+            .app_read_done(self.session, self.pid, read.is_ok())
+        {
             Ok(Ok(_)) => read.map(Value::String),
             Ok(Err(e)) => {
                 if let (Ok(keys), Some(console)) = (read, &self.console) {
@@ -70,7 +73,7 @@ impl SysPort {
         match call {
             Call::TermWrite { text } => {
                 self.ask(Call::TermWrite { text: text.clone() })?;
-                self.console()?.write(text);
+                self.console()?.write(&text);
                 Ok(Value::Nothing)
             }
             Call::TermRead => self.read(caller),

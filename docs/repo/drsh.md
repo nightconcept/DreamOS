@@ -211,7 +211,7 @@ variable, and the session keeps working.
 | Value depth | 128 levels | How deep any value nests. It is checked after each step of a pipeline |
 | Output | 1 MiB | The text one line prints |
 | Wait | 1 day | The total `sleep` of one line |
-| App time | 10 s | The total run time of the line's app calls, by the host's monotonic clock, so a jump of the wall clock does not use it up (see [Apps as built](#apps-as-built-f2-06)) |
+| App time | 10 s | The total run time of the line's app calls since the line started, or since an app's last `term.read` that got keys, by the host's monotonic clock, so a jump of the wall clock does not use it up; time waiting for keys is not counted (see [Apps as built](#apps-as-built-f2-06)) |
 
 The parser recurses only for brackets and blocks, and the evaluator recurses
 only along the syntax tree, so the two depth limits bound both. Every walk
@@ -694,8 +694,8 @@ the boundary it still has no JSON form (`to json` fails).
 
 | Limit | Value | Error |
 |---|---|---|
-| Time | 2 s per call: the load of `main.ts` and the run together, so top-level code that runs in both sandboxes counts twice (QuickJS's interrupt handler) | `drsh::app::time_limit` |
-| Line time | 10 s for all the app calls of one line together; a call gets what is left | `drsh::app::time_limit` |
+| Time | 2 s per call: the load of `main.ts` and the run together, so top-level code that runs in both sandboxes counts twice (QuickJS's interrupt handler). An interactive app gets its time again in full at each turn, a `term.read` that got typed keys ([syscalls.md](syscalls.md), "Limits"); waiting for keys is not counted | `drsh::app::time_limit` |
+| Line time | 10 s for all the app calls of one line together, counted again from each turn; a call gets what is left. After an interactive app, the next app of the line gets what is left since the last key was read | `drsh::app::time_limit` |
 | Stuck calls | 4 per Dream process, checked when a call starts (see below) | `drsh::app::busy` |
 | Memory | 64 MiB per call (QuickJS's allocator) | `drsh::app::memory_limit` |
 | Input | 4 MiB of JSON form, the args and the input together | `drsh::app::input_too_big` |

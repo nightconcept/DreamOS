@@ -460,7 +460,7 @@ target/              every build and test output (gitignored)
     `sys` calls go through `port.rs` to the kernel as
     `KernelCall::AppSyscall`; `port.rs` carries out `term.*` on the
     session's `console.rs` (keys to the app, its text to the socket at
-    once) and `app.run` on the same engine. Each update
+    once, without terminal queries: `inert.rs`) and `app.run` on the same engine. Each update
     gets 200 billion units of fuel. The shell is sealed (decision 0009):
     the supervisor runs only the built-in `shell.wasm`. A stored
     `computers/default/kernel/shell.wasm` is refused with a warning, as

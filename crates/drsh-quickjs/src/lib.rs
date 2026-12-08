@@ -170,13 +170,16 @@ impl App {
         let (args, input) = (args.clone(), input.clone());
         let pause = self.pause.clone();
         let waited_before = self.pause.total();
+        let turns_before = self.pause.turns();
         let value = on_thread(&env, &self.interrupt, &self.pause, move |stop| {
             Sandbox::new(&env, stop, &pause, port)?.call(&compiled, &env, args, input)
         });
         let waited = self.pause.total().saturating_sub(waited_before);
+        let ms = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
         Ran {
             value,
-            waited_ms: u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+            waited_ms: ms(waited),
+            turn_ms: self.pause.since_turn(turns_before).map(ms),
         }
     }
 }

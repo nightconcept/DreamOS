@@ -305,14 +305,17 @@ impl Kernel {
         Ok(())
     }
 
-    /// The app process `pid` of the session `session` has its keys
-    /// (`term.read`): its line holds the filesystem again, with the
+    /// The app process `pid` of the session `session` is done waiting for
+    /// keys (`term.read`): its line holds the filesystem again, with the
     /// changes that were set aside while it waited, if no other session
     /// changed what the line used meanwhile. Else the read fails with
-    /// [`Code::Changed`], and the line keeps none of its changes.
-    pub fn app_read_done(&mut self, session: u64, pid: u64) -> Called<Answer> {
+    /// [`Code::Changed`], and the line keeps none of its changes. If the
+    /// read got `keys` and did not fail, a new turn starts: the app call
+    /// and the apps it runs get their syscall and output limits in full
+    /// again, as the sandbox gives them their time.
+    pub fn app_read_done(&mut self, session: u64, pid: u64, keys: bool) -> Called<Answer> {
         let answer = self.read_done(session, pid)?;
-        if answer.is_ok() {
+        if keys && answer.is_ok() {
             self.new_turn(pid);
         }
         Ok(answer)
