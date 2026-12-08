@@ -22,7 +22,8 @@ use crate::{FsEntry, FsError, FsKind};
 /// The folder of the views.
 const SYS: &str = "/sys";
 /// The views, by name.
-const VIEWS: [&str; 3] = ["history", "info", "procs"];
+const VIEWS: [&str; 4] = ["apps.d.ts", "history", "info", "procs"];
+const TYPES_VIEW: &str = "/sys/apps.d.ts";
 
 /// Is `path` (absolute and normal) `/sys` or below it?
 pub(crate) fn in_sys(path: &str) -> bool {
@@ -37,12 +38,16 @@ impl Eval<'_> {
             "procs" => Some(self.procs_value()),
             "history" => Some(self.history_value()),
             "info" => Some(self.info_value()),
+            "apps.d.ts" => Some(Value::String(crate::tool::apps_d_ts(self.version))),
             _ => None,
         }
     }
 
     /// The text of the view at `path`: its value as pretty JSON.
     fn view_text(&mut self, path: &str) -> Result<String, FsError> {
+        if path == TYPES_VIEW {
+            return Ok(crate::tool::apps_d_ts(self.version));
+        }
         let value = self.view(path).ok_or(FsError::NotFound)?;
         let mut text = convert::to_json(&value, true, TEXT_CAP)
             .map_err(|_| FsError::FileTooBig(TEXT_CAP as u64))?;

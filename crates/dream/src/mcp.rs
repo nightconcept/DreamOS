@@ -17,7 +17,7 @@ pub const VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 const VERSION_HEADER: &str = "mcp-protocol-version";
 
-const INSTRUCTIONS: &str = "Dream is a virtual computer with its own filesystem (/home, /apps, /sys, /config, /tmp) and shell, drsh. Act on it only through these tools, never through the host's files. dream_run runs one drsh line in the agents' session; its folder and variables carry over between calls. Run `help` for the commands.";
+const INSTRUCTIONS: &str = "Dream is a virtual computer with its own filesystem (/home, /apps, /sys, /config, /tmp) and shell, drsh. Act on it only through these tools, never through the host's files. dream_run runs one drsh line in the agents' session; its folder and variables carry over between calls. Run `help` for the commands, and `help agents` to build a tool.";
 
 struct Tool {
     name: &'static str,

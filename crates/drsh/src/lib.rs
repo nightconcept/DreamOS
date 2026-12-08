@@ -34,6 +34,7 @@ mod render;
 mod sysfs;
 mod text;
 pub mod theme;
+mod tool;
 mod value;
 
 use std::collections::BTreeMap;

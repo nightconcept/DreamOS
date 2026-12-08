@@ -570,8 +570,16 @@ fn help_agents_says_how_an_agent_talks_into_dream_in_five_lines() -> Result<(), 
         .as_str()
         .unwrap_or_default()
         .to_owned();
-    let lines: Vec<&str> = value.lines().collect();
+    let lines: Vec<&str> = value.lines().take_while(|l| !l.is_empty()).collect();
     assert_eq!(lines.len(), 5, "{value}");
+    assert!(
+        value.lines().nth(5) == Some("")
+            && value
+                .lines()
+                .nth(6)
+                .is_some_and(|l| l.starts_with("Build a tool")),
+        "F5-02 adds the build workflow after a blank line: {value}"
+    );
     for needed in [
         "never through the host's files",
         "run.json",
@@ -584,7 +592,7 @@ fn help_agents_says_how_an_agent_talks_into_dream_in_five_lines() -> Result<(), 
         "dream run",
     ] {
         assert!(
-            value.contains(needed),
+            lines.join("\n").contains(needed),
             "help agents names {needed}: {value}"
         );
     }

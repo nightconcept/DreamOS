@@ -332,7 +332,7 @@ lines.
 |---|---|
 | `/home` | Your files. The shell starts here |
 | `/apps` | Userland TypeScript apps, one folder each (`/apps/<name>/main.ts`), on the command path |
-| `/sys` | Live views that are read-only: `procs`, `history`, `info`. Made on demand, never stored |
+| `/sys` | Live views that are read-only: `procs`, `history`, `info`, `apps.d.ts`. Made on demand, never stored |
 | `/config` | The shell and system config: `/config/shell.toml` |
 | `/tmp` | Scratch space, empty at each boot |
 
@@ -349,6 +349,11 @@ lines.
   reads it (`sysfs.rs`). `cat` gives it as JSON text, `open` gives the
   value, and `ls`, `cd`, `find` and `du` see the folder like any other. A
   copy out of `/sys` (`cp /sys/info ~/info.json`) stores a snapshot.
+  `/sys/apps.d.ts` is text, not a value: the TypeScript types of the
+  `dream` module for tools (`command`, `Value`, the param types, `Filesize`,
+  `Duration`, `Datetime` and `Float`), made from the param types and limits
+  that drsh checks (`tool.rs`). Agents read it with `dream_read`; copy it
+  next to a `main.ts` to check the tool in an editor.
 - **`/sys` is read-only.** Every change at or below it (`save`, `touch`,
   `mkdir`, `rm`, `mv` into or out of it, `cp` into it) fails, and the line
   changes nothing:
@@ -622,6 +627,17 @@ and source path. `apps` lists the tools as a table (`name`, `description`,
 `modified`); a tool that does not load has why in its `description`
 (``does not load: …``), as does a tool that took a builtin's name (see
 below).
+
+**Building a tool (F5-02).** `new tool <name>` makes `/apps/<name>/main.ts`
+from a commented template (`tool.ts`) that runs as it is: `<name>` gives
+`hello, world`, `<name> Ada --loud` gives `HELLO, ADA`, and with input it
+gives a record of the greeting and the number of items. It fails if
+`main.ts` is there already, or if the name is not a tool's name (a taken
+name, or not a letter, then letters, digits, `-` and `_`). The types are
+in `/sys/apps.d.ts`. An agent builds a tool through MCP (`help agents`):
+discover with `apps` and `help`, write with `dream_write`, run with
+`dream_run`, then fix and repeat. From F5-02 on, new userland tools are
+built this way, not in Rust (rule 14 in [agent-rules.md](agent-rules.md)).
 
 **main.ts.** One file, at most 64 KiB, with no `import`. It ends with
 `export default command({ name, description, params, run })`. Other

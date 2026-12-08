@@ -96,7 +96,7 @@ pub enum ParamType {
 }
 
 impl ParamType {
-    const ALL: [ParamType; 12] = [
+    pub(crate) const ALL: [ParamType; 12] = [
         ParamType::Any,
         ParamType::String,
         ParamType::Int,

@@ -81,7 +81,7 @@ struct PathArg {
 }
 
 /// The error for a failed filesystem primitive on the path `text`.
-fn fs_error(error: FsError, text: &str) -> Error {
+pub(crate) fn fs_error(error: FsError, text: &str) -> Error {
     let p = shown(text);
     let (kind, message, help) = match error {
         FsError::NotFound => (name::NOT_FOUND, format!("`{p}` does not exist"), None),
@@ -292,6 +292,7 @@ impl Eval<'_> {
             "kill" => self.kill(call),
             "which" => self.which(call),
             "apps" => self.apps(call),
+            "new tool" => self.new_tool(call),
             "date now" => {
                 call.arity(0, Some(0))?;
                 Ok(Value::Datetime(self.host.now()))

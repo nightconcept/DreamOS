@@ -36,7 +36,7 @@ fn fails(term: &mut Terminal, line: &str, name: &str, message: &str) -> Result<S
 }
 
 /// Every builtin, with its usage line.
-const BUILTINS: [(&str, &str); 65] = [
+const BUILTINS: [(&str, &str); 66] = [
     ("ls", "ls [path]"),
     ("cd", "cd [path]"),
     ("pwd", "pwd"),
@@ -108,6 +108,7 @@ const BUILTINS: [(&str, &str); 65] = [
     ("sys", "sys"),
     ("version", "version"),
     ("describe", "<value> | describe"),
+    ("new tool", "new tool <name>"),
 ];
 
 #[test]

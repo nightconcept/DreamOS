@@ -14,6 +14,7 @@ pub enum Family {
     Formats,
     Math,
     System,
+    Dream,
 }
 
 impl Family {
@@ -25,6 +26,7 @@ impl Family {
             Family::Formats => "formats",
             Family::Math => "math",
             Family::System => "system",
+            Family::Dream => "dream",
         }
     }
 }
@@ -82,7 +84,7 @@ const fn block(mut b: Builtin) -> Builtin {
     b
 }
 
-use Family::{Files, Filters, Formats, Math, System, Text};
+use Family::{Dream, Files, Filters, Formats, Math, System, Text};
 
 /// Every builtin, by family.
 pub const ALL: &[Builtin] = &[
@@ -738,6 +740,16 @@ pub const ALL: &[Builtin] = &[
         "sleep <duration>",
         ("sleep 2sec", "wait two seconds"),
     ),
+    b(
+        "new tool",
+        Dream,
+        "Make a new tool, /apps/<name>/main.ts, from a template that runs",
+        "new tool <name>",
+        (
+            "new tool wordcount",
+            "make /apps/wordcount/main.ts; then run `wordcount`",
+        ),
+    ),
 ];
 
 /// The builtin with this full name (`ls`, `date now`).
@@ -771,13 +783,19 @@ pub const PATHS: &str = "\
 /config  the shell and system config: /config/shell.toml
 /tmp     scratch space, empty at each boot.";
 
-/// `help agents`: how an agent talks into Dream, in five lines.
+/// `help agents`: how an agent talks into Dream, and builds a tool in it.
 pub const AGENTS: &str = "\
 Agents act on Dream only through its port, never through the host's files.
 find   DREAM_HOME/run.json has the url; send DREAM_HOME/token as `Authorization: Bearer <token>`
 mcp    POST <url>/mcp, or `dream mcp` on stdio: dream_run, dream_read, dream_write, dream_list, dream_info
 rpc    POST <url>/rpc, JSON-RPC 2.0: shell.run, fs.read, fs.write, fs.list, fs.remove, sys.info
-cli    dream run \"<line>\" [--json] runs one line here, and prints its text or its value as JSON";
+cli    dream run \"<line>\" [--json] runs one line here, and prints its text or its value as JSON
+
+Build a tool (a command in /apps) through MCP, then fix and repeat:
+1. discover  dream_run `apps` and `help` (`help <tool>` for one); dream_read /sys/apps.d.ts for the types
+2. write     dream_run `new tool <name>` for a template, then dream_write /apps/<name>/main.ts
+3. run       dream_run `<input> | <name>`: each call reads main.ts again, so no restart
+4. fix       the error points at its line in main.ts: dream_write the fix, and repeat from 3";
 
 /// The line that the `help` table shows for a topic.
 pub fn topic_description(topic: &str) -> &'static str {

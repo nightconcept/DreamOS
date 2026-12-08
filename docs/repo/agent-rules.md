@@ -30,6 +30,11 @@ Every agent in this repo obeys these rules.
     `clippy.toml` and `tests/e2e/clippy.toml` name it). Tests wait on an
     observable condition (`wait_until`, `wait_for`, `Terminal::expect`),
     never on a fixed sleep.
+14. From F5-02 on, new userland tools are built inside Dream through MCP,
+    not in Rust: write `/apps/<name>/main.ts` with `dream_write`, run it
+    with `dream_run`, then fix and repeat (`help agents`). Rust changes are
+    for the system itself: the kernel, drsh and its sealed builtins, and
+    the host.
 
 ## What enforces each rule
 
@@ -51,6 +56,7 @@ prose is the last resort. `just lint` and `cargo fmt --check` run in CI.
 | 11. Do not push | `loop.py` pushes |
 | 12. Comments and allow reasons | `scripts/lint/comments.py`, allowlists in `scripts/lint/allow/` that only shrink |
 | 13. Banned APIs and fixed sleeps | Clippy `disallowed-methods` (`clippy.toml`, `tests/e2e/clippy.toml`); `scripts/lint/waits.py` for Playwright's `waitForTimeout` |
+| 14. Userland tools are built in Dream | review |
 | drsh: no `unwrap`, unchecked arithmetic, lossy casts or indexing | Clippy lints in `crates/drsh/Cargo.toml`; `dream` denies `unwrap_used` |
 
 **Open choices:** when the specs do not settle a behavior, pick the option an
