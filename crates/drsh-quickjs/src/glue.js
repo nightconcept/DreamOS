@@ -1,11 +1,3 @@
-// The glue: run first in every sandbox, before the app's code. `sandbox.rs`
-// wraps this file as
-//
-//   (function (snapshot) { <this file> })({ now_ms, offset_min, seed, max_text })
-//
-// and keeps the object it returns. That object never reaches a global, so
-// the app cannot reach it or change it.
-//
 // The glue:
 //
 // - takes the JS built-ins that it calls later, once, before the app's code
@@ -22,8 +14,6 @@
 // - makes time and randomness recorded: `Date` reads the recorded clock
 //   (the moment the call started), `performance` is gone, and
 //   `Math.random` is seeded.
-// - defines the globals an app may use: `command`, and the value types
-//   `Filesize`, `Duration`, `Datetime` and `Float`, frozen.
 // - reads the app's definition (`describe`), and calls its `run` and
 //   writes its value as wire text (`call`). The wire format is in
 //   `crates/drsh/src/value.rs`. Values from drsh into the app are built in
@@ -34,7 +24,11 @@ const { apply, construct, get: reflectGet, defineProperty: reflectDefine, delete
 const { defineProperty, freeze, getPrototypeOf, keys, is, create } = Object;
 const { isSafeInteger, isInteger, isNaN: numberIsNaN } = Number;
 const { isArray } = Array;
-const { stringify: jsonStringify } = JSON;
+const { stringify: jsonStringify, parse: jsonParse } = JSON;
+const { hasOwn } = Object;
+const { slice: stringSlice, charAt } = String.prototype;
+const { push: arrayPush } = Array.prototype;
+const HOST_SYS = hostSys;
 const { imul } = Math;
 const { getTime } = RealDate.prototype;
 const ObjectPrototype = Object.prototype;
@@ -359,6 +353,151 @@ define("Duration", Duration);
 define("Datetime", Datetime);
 define("Float", Float);
 
+
+function decode(w) {
+  if (w === null || typeof w === "boolean" || typeof w === "string") return w;
+  if (isArray(w)) {
+    const out = [];
+    for (let i = 0; i < w.length; i++) reflectDefine(out, i, data(decode(w[i]), true, true, true));
+    return out;
+  }
+  const own = (key) => hasOwn(w, key);
+  const wholeOf = (text) => {
+    const n = BigIntOf(text);
+    return isSafeInteger(NumberOf(n)) ? NumberOf(n) : n;
+  };
+  if (own("int")) return wholeOf(w.int);
+  if (own("float")) {
+    const f = NumberOf(w.float);
+    return isInteger(f) && !is(f, -0) ? new Float(f) : f;
+  }
+  if (own("filesize")) return new Filesize(wholeOf(w.filesize));
+  if (own("duration")) return new Duration(wholeOf(w.duration));
+  if (own("datetime")) return new Datetime(NumberOf(w.datetime.ms), w.datetime.offset);
+  if (own("record")) {
+    const out = {};
+    const pairs = w.record;
+    for (let i = 0; i < pairs.length; i++) field(out, pairs[i][0], decode(pairs[i][1]));
+    return out;
+  }
+  if (own("table")) {
+    const { columns, rows } = w.table;
+    const out = [];
+    for (let r = 0; r < rows.length; r++) {
+      const row = {};
+      for (let c = 0; c < columns.length; c++) field(row, columns[c], decode(rows[r][c]));
+      reflectDefine(out, r, data(row, true, true, true));
+    }
+    return out;
+  }
+  throw new TypeErrorOf("a syscall gave a value with no JS form");
+}
+
+class SysError extends ErrorOf {
+  constructor(code, message) {
+    super(message);
+    reflectDefine(this, "name", data("SysError", true, false, true));
+    reflectDefine(this, "code", data(StringOf(code), false, true, false));
+  }
+}
+freeze(SysError.prototype);
+freeze(SysError);
+
+function syscall(request) {
+  const answer = jsonParse(HOST_SYS(request));
+  if (hasOwn(answer, "error")) throw new SysError(answer.error.code, answer.error.message);
+  return decode(answer.ok);
+}
+
+const LONE = /[\uD800-\uDFFF]/u;
+
+function str(value, what) {
+  if (typeof value !== "string") throw new TypeErrorOf(`${what} must be a string`);
+  if (apply(exec, LONE, [value]) !== null) throw new TypeErrorOf(`${what} has a lone surrogate`);
+  return jsonStringify(value);
+}
+
+function valueText(value, what) {
+  const wire = encode(value);
+  if (!apply(startsWith, wire, ['{"value":'])) throw new TypeErrorOf(`${what} has no drsh value`);
+  return wire;
+}
+
+const sysCall = (name, rest = "") => syscall(`{"call":${jsonStringify(name)}${rest}}`);
+
+const sysFs = create(null);
+sysFs.stat = (path) => sysCall("fs.stat", `,"path":${str(path, "path")}`);
+sysFs.list = (path = ".") => sysCall("fs.list", `,"path":${str(path, "path")}`);
+sysFs.read = (path) => sysCall("fs.read", `,"path":${str(path, "path")}`);
+sysFs.write = (path, text) => sysCall("fs.write", `,"path":${str(path, "path")},"text":${str(text, "text")}`);
+sysFs.mkdir = (path) => sysCall("fs.mkdir", `,"path":${str(path, "path")}`);
+sysFs.remove = (path) => sysCall("fs.remove", `,"path":${str(path, "path")}`);
+sysFs.move = (from, to) => sysCall("fs.move", `,"from":${str(from, "from")},"to":${str(to, "to")}`);
+sysFs.copy = (from, to) => sysCall("fs.copy", `,"from":${str(from, "from")},"to":${str(to, "to")}`);
+
+const sysProc = create(null);
+sysProc.self = () => sysCall("proc.self");
+sysProc.list = () => sysCall("proc.list");
+sysProc.kill = (id) => {
+  if (!isSafeInteger(id) || id < 0) throw new TypeErrorOf("id must be a whole number");
+  return sysCall("proc.kill", `,"id":${StringOf(id)}`);
+};
+
+const sysTerm = create(null);
+sysTerm.size = () => sysCall("term.size");
+sysTerm.write = (text) => sysCall("term.write", `,"text":${str(text, "text")}`);
+sysTerm.read = () => sysCall("term.read");
+sysTerm.readLine = (prompt) => {
+  if (prompt !== undefined) sysTerm.write(prompt);
+  let line = "";
+  for (;;) {
+    const keys = sysTerm.read();
+    if (apply(charAt, keys, [0]) === "\x1b") continue;
+    let echo = "";
+    for (let i = 0; i < keys.length; i++) {
+      const key = apply(charAt, keys, [i]);
+      if (key === "\r" || key === "\n") {
+        sysTerm.write(`${echo}\r\n`);
+        return line;
+      }
+      if (key === "\x7f" || key === "\b") {
+        if (line.length > 0) {
+          line = apply(stringSlice, line, [0, -1]);
+          echo += "\b \b";
+        }
+      } else if (key >= " ") {
+        line += key;
+        echo += key;
+      }
+    }
+    if (echo !== "") sysTerm.write(echo);
+  }
+};
+
+const sysApp = create(null);
+sysApp.list = () => sysCall("app.list");
+sysApp.run = (name, args = {}, input = null) =>
+  sysCall("app.run", `,"name":${str(name, "name")},"args":${valueText(args, "args")},"input":${valueText(input, "input")}`);
+
+const sysClock = create(null);
+sysClock.now = () => sysCall("clock.now");
+sysClock.monotonic = () => sysCall("clock.monotonic");
+
+const sysAudit = create(null);
+sysAudit.list = () => sysCall("audit.list");
+
+const sys = create(null);
+sys.fs = freeze(sysFs);
+sys.proc = freeze(sysProc);
+sys.term = freeze(sysTerm);
+sys.app = freeze(sysApp);
+sys.clock = freeze(sysClock);
+sys.audit = freeze(sysAudit);
+freeze(sys);
+
+define("sys", sys);
+define("SysError", SysError);
+
 // --- Values to wire text ---------------------------------------------------
 
 const MAX_DEPTH = 128;
@@ -506,6 +645,7 @@ function encode(value) {
 // --- What `sandbox.rs` calls ----------------------------------------------
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const ABI = /^[0-9]{1,5}\.[0-9]{1,5}$/;
 
 // The definition as JSON text: `{"ok": {name, description, params}}`, or
 // `{"error": "<what is wrong>"}`. Reading it runs the app's getters, if it
@@ -531,7 +671,17 @@ function describeText() {
   if (typeof name !== "string") return bad("`name` must be a string");
   if (typeof description !== "string") return bad("`description` must be a string");
   if (typeof run !== "function") return bad("`run` must be a function: run(args, input) { … }");
-  let text = `{"ok":{"name":${stringText(name)},"description":${stringText(description)},"params":[`;
+  const { abi, caps } = defined;
+  if (abi !== undefined && (typeof abi !== "string" || apply(exec, ABI, [abi]) === null)) {
+    return bad('`abi` must be the syscall ABI the app needs, like "1.1"');
+  }
+  if (caps !== undefined && !isArray(caps)) return bad('`caps` must be a list of capabilities, like ["fs.read"]');
+  let capsText = "";
+  for (let i = 0; i < (caps === undefined ? 0 : caps.length); i++) {
+    if (typeof caps[i] !== "string") return bad('`caps` must be a list of capabilities, like ["fs.read"]');
+    capsText += `${i > 0 ? "," : ""}${stringText(caps[i])}`;
+  }
+  let text = `{"ok":{"name":${stringText(name)},"description":${stringText(description)},"abi":${stringText(abi ?? "1.0")},"caps":[${capsText}],"params":[`;
   if (params !== undefined) {
     if (params === null || typeof params !== "object" || isArray(params)) {
       return bad("`params` must be an object, like { top: { type: \"int\", default: 10 } }");

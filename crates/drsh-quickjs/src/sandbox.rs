@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use drsh::{AppError, AppInfo, Env, Param, ParamType, Value};
+use drsh::sys::{self, APP_CAPS, Code, SysError};
+use drsh::{AppError, AppInfo, Cap, Env, NO_ABI, Param, ParamType, Value, Version};
 use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::context::EvalOptions;
 use rquickjs::object::Property;
@@ -18,8 +19,9 @@ use rquickjs::{
 };
 use serde_json::Value as Json;
 
-use crate::clock::Deadline;
+use crate::clock::{Deadline, Pause};
 use crate::compile::Compiled;
+use crate::port::{self, Caller, Port, Request};
 
 /// The glue, run first in every sandbox.
 const GLUE: &str = include_str!("glue.js");
@@ -38,6 +40,7 @@ pub struct Sandbox {
     context: rquickjs::Context,
     stopped: Rc<Cell<bool>>,
     refused: Rc<Cell<bool>>,
+    syscalls: Syscalls,
     // Dropped after the context.
     _runtime: Runtime,
 }
@@ -57,7 +60,12 @@ pub enum Got {
 impl Sandbox {
     /// A new sandbox for `env`. It stops at its time limit, or at its next
     /// bytecode once `stop` is set (the caller left it, or Ctrl-C).
-    pub fn new(env: &Env, stop: Arc<AtomicBool>) -> Result<Sandbox, AppError> {
+    pub fn new(
+        env: &Env,
+        stop: Arc<AtomicBool>,
+        pause: &Pause,
+        port: Option<Arc<dyn Port>>,
+    ) -> Result<Sandbox, AppError> {
         let refused = Rc::new(Cell::new(false));
         let allocator = Limited {
             used: 0,
@@ -71,7 +79,14 @@ impl Sandbox {
         let runtime = Runtime::new_with_alloc(allocator).map_err(failed)?;
         runtime.set_max_stack_size(MAX_STACK);
         let stopped = Rc::new(Cell::new(false));
-        let deadline = Deadline::after(env.limits.time);
+        let deadline = Deadline::after(env.limits.time, pause);
+        let syscalls = Syscalls {
+            port,
+            env: *env,
+            stop: Arc::clone(&stop),
+            deadline: deadline.clone(),
+            pause: pause.clone(),
+        };
         let flag = Rc::clone(&stopped);
         runtime.set_interrupt_handler(Some(Box::new(move || {
             let over = stop.load(Ordering::SeqCst) || deadline.passed();
@@ -90,6 +105,7 @@ impl Sandbox {
             context,
             stopped,
             refused,
+            syscalls,
             _runtime: runtime,
         })
     }
@@ -119,8 +135,9 @@ impl Sandbox {
     fn run(&self, app: &Compiled, env: &Env, want: Want) -> Result<Got, AppError> {
         let stopped = Rc::clone(&self.stopped);
         let refused = Rc::clone(&self.refused);
+        let syscalls = self.syscalls.clone();
         self.context.with(|ctx| {
-            let result = steps(&ctx, app, env, want);
+            let result = steps(&ctx, app, env, want, syscalls);
             result.map_err(|e| {
                 if stopped.get() {
                     let _ = ctx.catch();
@@ -158,8 +175,55 @@ impl From<Error> for Step {
     }
 }
 
-fn steps(ctx: &Ctx<'_>, app: &Compiled, env: &Env, want: Want) -> Result<Got, Step> {
-    let glue = glue(ctx, env)?;
+#[derive(Clone)]
+struct Syscalls {
+    port: Option<Arc<dyn Port>>,
+    env: Env,
+    stop: Arc<AtomicBool>,
+    deadline: Deadline,
+    pause: Pause,
+}
+
+impl Syscalls {
+    fn answer(&self, text: &str) -> String {
+        port::answer_text(self.make(text))
+    }
+
+    fn make(&self, text: &str) -> Result<Value, SysError> {
+        let request = port::parse(text)?;
+        let Some(port) = &self.port else {
+            return Err(SysError::new(
+                Code::Ended,
+                "no app call runs: syscalls work only inside `run`, not while main.ts loads",
+            ));
+        };
+        let reading = matches!(request, Request::Kernel(sys::Call::TermRead));
+        if reading {
+            self.pause.begin();
+        }
+        let stopped = || self.stop.load(Ordering::SeqCst);
+        let caller = Caller {
+            env: self.env,
+            left: self.deadline.left(),
+            stopped: &stopped,
+        };
+        let answer = port.call(request, &caller);
+        if reading {
+            self.pause.end();
+        }
+        answer
+    }
+}
+
+fn steps(
+    ctx: &Ctx<'_>,
+    app: &Compiled,
+    env: &Env,
+    want: Want,
+    syscalls: Syscalls,
+) -> Result<Got, Step> {
+    let host = Function::new(ctx.clone(), move |text: String| syscalls.answer(&text))?;
+    let glue = glue(ctx, env, host)?;
     let mut options = EvalOptions::default();
     options.global = true;
     options.strict = true;
@@ -186,8 +250,7 @@ fn steps(ctx: &Ctx<'_>, app: &Compiled, env: &Env, want: Want) -> Result<Got, St
     }
 }
 
-/// Run the glue, and return the object it gives.
-fn glue<'js>(ctx: &Ctx<'js>, env: &Env) -> Result<Object<'js>, Step> {
+fn glue<'js>(ctx: &Ctx<'js>, env: &Env, host: Function<'js>) -> Result<Object<'js>, Step> {
     let snapshot = serde_json::json!({
         "now_ms": env.now.unix_ms,
         "offset_min": env.now.offset_min,
@@ -196,12 +259,15 @@ fn glue<'js>(ctx: &Ctx<'js>, env: &Env) -> Result<Object<'js>, Step> {
         // limit as its input.
         "max_text": drsh::MAX_INPUT,
     });
-    let script = format!("(function (snapshot) {{\n{GLUE}\n}})({snapshot})");
+    let script = format!(
+        "(function (snapshot) {{ return function (hostSys) {{\n{GLUE}\n}}; }})({snapshot})"
+    );
     let mut options = EvalOptions::default();
     options.global = true;
     options.strict = true;
     options.filename = Some("dream:glue".to_owned());
-    Ok(ctx.eval_with_options(script, options)?)
+    let make: Function = ctx.eval_with_options(script, options)?;
+    Ok(make.call((host,))?)
 }
 
 fn definition(message: impl Into<String>) -> Step {
@@ -250,7 +316,48 @@ fn info(text: &str) -> Result<AppInfo, Step> {
         name: text("name"),
         description: text("description"),
         params,
+        abi: abi(ok["abi"].as_str().unwrap_or_default())?,
+        caps: caps(&ok["caps"])?,
     })
+}
+
+fn abi(text: &str) -> Result<Version, Step> {
+    if text.is_empty() {
+        return Ok(NO_ABI);
+    }
+    let parsed = text
+        .split_once('.')
+        .and_then(|(major, minor)| Some(Version::new(major.parse().ok()?, minor.parse().ok()?)));
+    parsed.ok_or_else(|| {
+        definition(format!(
+            "`abi` is \"{text}\"; it must be the syscall ABI the app needs, like \"1.1\""
+        ))
+    })
+}
+
+fn caps(json: &Json) -> Result<Vec<Cap>, Step> {
+    let names = || {
+        APP_CAPS
+            .iter()
+            .map(|c| format!("\"{}\"", c.name()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut caps = Vec::new();
+    for name in json.as_array().into_iter().flatten() {
+        let name = name.as_str().unwrap_or_default();
+        let cap = Cap::from_name(name).filter(|c| APP_CAPS.contains(c));
+        let Some(cap) = cap else {
+            return Err(definition(format!(
+                "`caps` has \"{name}\", which is not a capability an app may declare; one is {}",
+                names()
+            )));
+        };
+        if !caps.contains(&cap) {
+            caps.push(cap);
+        }
+    }
+    Ok(caps)
 }
 
 /// Parse wire text. Each level of a value is up to three levels of JSON
@@ -374,6 +481,16 @@ fn thrown(ctx: &Ctx<'_>, app: &Compiled) -> AppError {
             .map(|s| s.0)
             .unwrap_or_default()
     };
+    if let Some(object) = value.as_object()
+        && value.is_error()
+        && read(object, "name") == "SysError"
+    {
+        return AppError::Sys {
+            code: one_line(&read(object, "code")),
+            message: one_line(&read(object, "message")),
+            at: place(&read(object, "stack"), app),
+        };
+    }
     let (message, stack) = match value.as_object() {
         Some(object) if value.is_error() => {
             let name = read(object, "name");

@@ -3,12 +3,14 @@ use std::sync::Arc;
 use dream_kernel::Version;
 use dream_kernel::wire::SysCall;
 use drsh::vm::{AppCall, AppLoaded, ShellCall, Updated};
-use drsh::{Engine as _, Fault, Input, Loaded};
-use drsh_quickjs::{Interrupt, QuickJs};
+use drsh::{Fault, Input, Ran};
+use drsh_quickjs::{App, Interrupt, Port, QuickJs};
 use wasmtime::{Caller, Engine, InstancePre, Linker};
 
+use crate::console::Console;
 use crate::fault::{self, Point};
 use crate::kernel::{Shared, Stop};
+use crate::port::SysPort;
 use crate::vm::{self, Guest, Limited, Snapshot, Stopped};
 
 /// What a shell instance's imports reach: its session in the kernel, and
@@ -17,7 +19,8 @@ pub struct ShellSide {
     session: u64,
     kernel: Option<Arc<Shared>>,
     engine: QuickJs,
-    apps: Vec<Box<dyn Loaded>>,
+    console: Option<Arc<Console>>,
+    apps: Vec<App>,
     answer: Vec<u8>,
     stop: Option<Fault>,
     panic: Option<String>,
@@ -67,12 +70,27 @@ fn app(mut caller: Caller<'_, ShellSide>, at: u32, len: u32) -> wasmtime::Result
             args,
             input,
             env,
+            process,
         } => {
             let loaded = usize::try_from(handle)
                 .ok()
                 .and_then(|handle| side.apps.get(handle))
                 .ok_or_else(|| wasmtime::Error::msg("no app was loaded with this handle"))?;
-            vm::answer(&loaded.call(&args, &input, env))
+            let port = match (process, &side.kernel) {
+                (Some(pid), Some(kernel)) => Some(Arc::new(SysPort {
+                    kernel: kernel.clone(),
+                    session: side.session,
+                    pid,
+                    engine: side.engine.clone(),
+                    console: side.console.clone(),
+                }) as Arc<dyn Port>),
+                _ => None,
+            };
+            let ran: Ran = loaded.call(&args, &input, env, port);
+            if let Some(console) = &side.console {
+                console.release();
+            }
+            vm::answer(&ran)
         }
     };
     Ok(u32::try_from(side.answer.len())?)
@@ -128,7 +146,7 @@ impl ShellModule {
             pre,
             abi: Version::new(0, 0),
         };
-        let mut probe = shell.start(0, None, QuickJs::new(Interrupt::default()))?;
+        let mut probe = shell.start(0, None, QuickJs::new(Interrupt::default()), None)?;
         shell.abi = probe
             .guest
             .invoke(&mut probe.store, &ShellCall::Abi, vm::SHELL_FUEL)
@@ -147,11 +165,13 @@ impl ShellModule {
         session: u64,
         kernel: Option<Arc<Shared>>,
         engine: QuickJs,
+        console: Option<Arc<Console>>,
     ) -> Result<ShellVm, String> {
         let side = ShellSide {
             session,
             kernel,
             engine,
+            console,
             apps: Vec::new(),
             answer: Vec::new(),
             stop: None,

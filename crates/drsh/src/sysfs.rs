@@ -23,7 +23,7 @@ use crate::{FsEntry, FsError, FsKind};
 /// The folder of the views.
 const SYS: &str = "/sys";
 /// The views, by name.
-const VIEWS: [&str; 4] = ["apps.d.ts", "history", "info", "procs"];
+const VIEWS: [&str; 5] = ["apps.d.ts", "audit", "history", "info", "procs"];
 const TYPES_VIEW: &str = "/sys/apps.d.ts";
 const SOURCE_TREES_FOLDER: &str = "src";
 
@@ -68,6 +68,7 @@ impl Eval<'_> {
     pub(crate) fn view(&mut self, path: &str) -> Option<Value> {
         match path.strip_prefix("/sys/")? {
             "procs" => Some(self.procs_value()),
+            "audit" => Some(crate::app::audit_value(self.host.audit_list())),
             "history" => Some(self.history_value()),
             "info" => Some(self.info_value()),
             "apps.d.ts" => Some(Value::String(crate::tool::apps_d_ts(self.version))),

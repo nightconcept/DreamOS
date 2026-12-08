@@ -398,6 +398,16 @@ impl Shared {
         self.call(&KernelCall::Syscall { session, call }, |_, _| {})
     }
 
+    /// [`dream_kernel::Kernel::app_syscall`].
+    pub fn app_syscall(
+        &self,
+        session: u64,
+        pid: u64,
+        call: dream_kernel::sys::Call,
+    ) -> Result<dream_kernel::sys::Answer, Stop> {
+        self.call(&KernelCall::AppSyscall { session, pid, call }, |_, _| {})
+    }
+
     /// [`dream_kernel::Kernel::abort`].
     pub fn abort(&self, session: u64) -> Result<(), Stop> {
         self.call(&KernelCall::Abort { session }, |_, _| {})

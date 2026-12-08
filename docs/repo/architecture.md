@@ -456,7 +456,11 @@ target/              every build and test output (gitignored)
   - `shell.rs`: one instance of `shell.wasm` for each session. The shell
     reaches the system only through its `syscall` import, which the
     supervisor passes to the kernel as `KernelCall::Syscall`, and runs apps
-    through its `app` import on the session's QuickJS engine. Each update
+    through its `app` import on the session's QuickJS engine. An app's
+    `sys` calls go through `port.rs` to the kernel as
+    `KernelCall::AppSyscall`; `port.rs` carries out `term.*` on the
+    session's `console.rs` (keys to the app, its text to the socket at
+    once) and `app.run` on the same engine. Each update
     gets 200 billion units of fuel. The shell is sealed (decision 0009):
     the supervisor runs only the built-in `shell.wasm`. A stored
     `computers/default/kernel/shell.wasm` is refused with a warning, as
@@ -493,17 +497,19 @@ target/              every build and test output (gitignored)
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
   forbids every I/O crate, clock and workspace crate, Clippy denies
   printing, and it builds for `wasm32-unknown-unknown` (`just wasm-check`).
-  - `abi.rs`: the **syscall ABI**, version `1.0` (decision 0011). The
+  - `abi.rs`: the **syscall ABI**, version `1.1` (decision 0011; 1.1 adds
+    the apps' syscalls, `abi_versions`, `app_spawn`, `app_exit` and
+    `audit_list`). The
     `Host` trait is the syscalls (`now`, `term_size`, `shell_config`,
     `last_login`, `record_login`, `running_apps`, `fs_stat` … `fs_copy`,
     `fs_end`, `fs_resume`, `procs`, `session_id`, `kill`, `uptime_ms`,
-    `monotonic_ms`, `app_names`, `app_source`, `app_engine`) with their
+    `monotonic_ms`, `app_names`, `app_source`, `app_engine`, …) with their
     types, and `Input`, `Request` and `Effect`, what a process gets and
-    gives. `SUPPORTED` is the range the kernel serves (`1.0` to `1.0`).
+    gives. `SUPPORTED` is the range the kernel serves (`1.0` to `1.1`).
     `schemas(version)` gives each syscall's schema in a version: its name
     (`fs.read`), its params and return type, the capability it needs
     (`Cap`: `clock`, `term`, `login`, `fs.read`, `fs.write`, `proc`,
-    `app`) and what a process without it gets. A compile-time check keeps
+    `app`, `audit`) and what a process without it gets. A compile-time check keeps
     one schema per syscall.
   - `host.rs`: the **host calls**, version `1.0`, the only way the kernel
     reaches the supervisor: storage (the `Store` trait, decision 0005, and
@@ -523,6 +529,15 @@ target/              every build and test output (gitignored)
     calling process's capabilities on every syscall; a session holds them
     all (decision 0010). `vm.rs` and `wire.rs` are the calls as values
     (see "WASM modules").
+  - `sys.rs` and `session/apps.rs` (F9-03): the **apps' syscalls**, the
+    public API of [syscalls.md](syscalls.md). `sys::Call` is one call of an
+    app's `sys`, `SCHEMAS` their schemas (each `since` 1.1), `Code` the
+    error codes. `Kernel::app_syscall(session, pid, call)` checks that the
+    app's process is alive (else `ended`), counts it against `MAX_CALLS`
+    and `MAX_OUTPUT`, checks its ABI and capability, runs it, and audits
+    it (the last `MAX_AUDIT` records, `/sys/audit`). `spawn_app` starts an
+    app's process with the capabilities it declares that its caller holds,
+    at most `MAX_DEPTH` deep; a line's end ends its apps' processes.
   - `proc.rs`: the process and session table (`MAX_SESSIONS`, ids, kinds,
     capabilities, idle times, `kill`). `fs.rs`: Dream's own filesystem
     (limits and the F2-04 concurrency). `path.rs`: path resolution and its
@@ -531,8 +546,8 @@ target/              every build and test output (gitignored)
     and the history a session keeps. `audit.rs`: the journal records of
     inputs (an agent's call names its principal) and the denied
     syscalls.
-- `crates/drsh-quickjs`: the native app engine, `QuickJs`, which
-  implements `drsh::Engine`. Dependencies: drsh, serde_json, oxc 0.161
+- `crates/drsh-quickjs`: the native app engine, `QuickJs`, which the
+  supervisor runs for the shell's `app` import. Dependencies: drsh, serde_json, oxc 0.161
   (pinned; parser, semantic, transformer, codegen with source maps) and
   rquickjs 0.15 (pinned; QuickJS's C code, built with the target's C
   compiler). `compile.rs` turns `main.ts` into a plain script with
@@ -541,7 +556,10 @@ target/              every build and test output (gitignored)
   (`Deadline`), the one place this crate reads the time. `sandbox.rs` is one QuickJS runtime and
   context per load or call: an allocator with the memory limit, an
   interrupt handler with the time limit, the glue (`glue.js`) run first,
-  and values built in Rust. Each load and call runs on its own thread with
+  and values built in Rust; its one host function makes the app's
+  syscalls through a `Port` (`port.rs`) that the supervisor gives the
+  call. `Pause` keeps the time a call waits for keys out of its time
+  limit. Each load and call runs on its own thread with
   a 256 MiB stack, behind `catch_unwind`. The caller waits for it at most
   its time limit and 0.5 s, or until Ctrl-C, then leaves a thread stuck in
   a native built-in to end on its own (at most 4 in the process). See
@@ -672,7 +690,7 @@ compatibility), but the names are familiar:
 |---|---|
 | `/home` | Your files. The shell starts here. |
 | `/apps` | Userland TypeScript apps, one folder each, on the command path |
-| `/sys` | Live read-only views, made on demand and never stored: `procs`, `history`, `info`, and `apps.d.ts` (the `dream` module types, F5-02); and `src/drsh`, the source of the running shell (F9-03, decision 0009) |
+| `/sys` | Live read-only views, made on demand and never stored: `procs`, `history`, `info`, `audit` (the apps' syscalls, F9-03), and `apps.d.ts` (the `dream` module types, F5-02); and `src/drsh`, the source of the running shell (F9-03, decision 0009) |
 | `/config` | Shell and system config: `/config/shell.toml` |
 | `/tmp` | Scratch space, empty at each boot |
 

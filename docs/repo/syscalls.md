@@ -1,0 +1,222 @@
+# Syscalls for apps: the `sys` API
+
+A TypeScript app reaches the system only through `sys`, a global of its
+sandbox. Each `sys` call is a syscall of the DreamKernel, made as the app's
+process. The kernel checks it against the capabilities the app declares,
+counts it against the app's limits, and audits it. This page is the public,
+versioned API (F9-03). Its types are in `/sys/apps.d.ts`.
+
+## Versions
+
+The API is versioned with the kernel's syscall ABI, `MAJOR.MINOR`
+([decision 0011](../decisions/0011-versioned-syscall-abi.md)). This page is
+**ABI 1.1**. Every call below is `since 1.1`.
+
+| ABI | What it has |
+|---|---|
+| 1.0 | The shell's syscalls. An app had no `sys` (a pure transform). |
+| 1.1 | `sys` for apps: everything on this page. |
+
+An app declares the ABI it needs in `command({ … })`: `abi: "1.1"`. With no
+`abi`, it needs 1.0, so it may define a pure transform but make no syscall.
+
+- A kernel serves an app when their majors match and the app's minor is at
+  most the kernel's. This kernel serves 1.0 to 1.1.
+- An app that needs an ABI the kernel cannot serve fails at load, before it
+  runs, with `drsh::app::abi`, naming both versions:
+  ``the app `future` needs the syscall ABI 2.0, but this kernel serves 1.0 to 1.1``.
+- A call that is newer than the ABI the app declares fails with `abi`:
+  ``the app `olden` failed: `fs.list` is in the syscall ABI 1.1, and the app declares 1.0: declare `abi: "1.1"` in its command({ … })``.
+- A minor bump only adds calls, params and error codes. A major bump may
+  change or remove them.
+
+## Capabilities
+
+An app declares the capabilities it needs in `caps`. A call whose
+capability the app does not declare fails with `denied`, and the app's
+code can catch it.
+
+| Capability | Calls |
+|---|---|
+| `fs.read` | `fs.stat`, `fs.list`, `fs.read` |
+| `fs.write` | `fs.write`, `fs.mkdir`, `fs.remove`, `fs.move`, `fs.copy` |
+| `proc` | `proc.list`, `proc.kill` |
+| `term` | `term.size`, `term.write`, `term.read`, `term.readLine` |
+| `app` | `app.list`, `app.run` |
+| `clock` | `clock.now`, `clock.monotonic` |
+| `audit` | `audit.list` |
+| (none) | `proc.self` |
+
+An app holds only the capabilities it declares, and only those its caller
+holds too: the shell's line, or the app that ran it with `app.run`. `login`
+is the shell's and no app may declare it. An unknown name in `caps` is a
+definition error, so the app does not load. `help <app>` shows the ABI and
+the capabilities, and `sys.proc.self()` gives them at run time.
+
+```ts
+export default command({
+  name: "notes",
+  description: "Write a note and list the notes",
+  abi: "1.1",
+  caps: ["fs.read", "fs.write"],
+  params: { text: { type: "string" } },
+  run(args: { text: string }) {
+    if (sys.fs.list("~").every((e) => e.name !== "notes")) sys.fs.mkdir("~/notes");
+    const count = sys.fs.list("~/notes").length;
+    sys.fs.write(`~/notes/${count + 1}.txt`, args.text);
+    return sys.fs.list("~/notes").map((e) => e.name);
+  },
+});
+```
+
+## Calls
+
+Paths are Dream paths, as the shell takes them: absolute (`/home/x`),
+from home (`~/x`) or relative to the line's folder (`x`), with `/` only.
+`..` stops at `/`. A path is never a host path.
+
+| Call | Gives | Notes |
+|---|---|---|
+| `sys.fs.stat(path)` | `Entry` | `{ name, type, size, modified }`; `name` is the last part of the path |
+| `sys.fs.list(path = ".")` | `Entry[]` | a folder's entries, sorted by name |
+| `sys.fs.read(path)` | `string` | a file's text |
+| `sys.fs.write(path, text)` | `null` | makes or replaces a file |
+| `sys.fs.mkdir(path)` | `null` | makes one folder; its parent must exist |
+| `sys.fs.remove(path)` | `null` | a file, or a folder with all it holds |
+| `sys.fs.move(from, to)` | `null` | |
+| `sys.fs.copy(from, to)` | `null` | a folder is copied with all it holds; `to` must not exist |
+| `sys.proc.self()` | `{ pid, session, app, caps, abi }` | the app's own process |
+| `sys.proc.list()` | `Proc[]` | the sessions and the running apps: `{ id, kind, app, session, started }` |
+| `sys.proc.kill(id)` | `boolean` | ends a process, as `kill` does; `false` if there is none |
+| `sys.term.size()` | `{ cols, rows }` | |
+| `sys.term.write(text)` | `null` | written to the terminal at once |
+| `sys.term.read()` | `string` | the next keys typed; it waits for them |
+| `sys.term.readLine(prompt?)` | `string` | one line, echoed; Backspace deletes, Enter ends it |
+| `sys.app.list()` | `string[]` | the names of the apps in `/apps` |
+| `sys.app.run(name, args = {}, input = null)` | `Value` | runs another app, its params by name, and gives its value |
+| `sys.clock.now()` | `Datetime` | the kernel's time now |
+| `sys.clock.monotonic()` | `number` | milliseconds since the kernel booted |
+| `sys.audit.list()` | `AuditRecord[]` | the last 1000 audited calls, oldest first |
+
+The filesystem calls see the line's files, its own changes too: an app's
+`fs.write` is part of the line, committed when the line ends.
+
+**The terminal.** `term.read` and `term.write` need a terminal: a browser
+session. In an agent's session (MCP, RPC) they fail with `no_terminal`.
+From an app's first `term` call to the end of its call, the keys typed are
+the app's, not the shell's. Ctrl-C stays the shell's: it stops the call
+(`drsh::app::interrupted`), and a waiting `term.read` fails with
+`interrupted`. The time an app waits in `term.read` is not app time, so an
+interactive app is not stopped by the time limit while it waits for keys.
+
+**Running apps.** `app.run` loads the other app and runs it as a child
+process. The child gets the parent's time that is left, its own memory
+limit, and the capabilities it declares that the parent holds too. Its
+failure is the parent's `SysError`, with the child's code when the child
+failed in a syscall, else `app_failed`. A builtin, keyword or help topic is
+not an app: `not_an_app`.
+
+A small replacement shell:
+
+```ts
+export default command({
+  name: "mysh",
+  description: "Read a line, run the app it names",
+  abi: "1.1",
+  caps: ["term", "app"],
+  run() {
+    for (;;) {
+      const line = sys.term.readLine("mysh> ");
+      if (line === "exit") return "bye";
+      try {
+        sys.term.write(`${sys.app.run(line)}\r\n`);
+      } catch (e) {
+        if (!(e instanceof SysError)) throw e;
+        sys.term.write(`mysh: ${e.code}\r\n`);
+      }
+    }
+  },
+});
+```
+
+## Errors
+
+A failed call throws a `SysError`: `e.name` is `"SysError"`, `e.code` one
+of the codes below, and `e.message` says what failed and what to do. An
+app may catch it. Uncaught, it fails the line with one error,
+`drsh::sys::<code>`, at the call's line in `main.ts`:
+
+```text
+Error: drsh::sys::denied
+  × the app `snoop` failed: `fs.read` needs the `fs.read` capability, which the app does not declare: add "fs.read" to `caps` in its command({ … })
+```
+
+| Code | When |
+|---|---|
+| `denied` | the app does not declare the call's capability |
+| `abi` | the call is newer than the ABI the app declares; or, for `app.run`, the other app needs an ABI the kernel cannot serve |
+| `not_found` | no such file or folder |
+| `not_a_dir` | a part of the path is a file |
+| `is_a_dir` | a file call on a folder |
+| `exists` | the target is there already |
+| `too_big` | a file past its size limit |
+| `full` | the filesystem is full |
+| `too_deep` | a path nested too deep |
+| `too_long` | a path or name too long |
+| `changed` | another session changed the file first |
+| `protected` | removing or moving `/` or a top folder (`/home`, `/apps`, `/config`, `/tmp`) |
+| `read_only` | a path in `/sys` |
+| `into_itself` | a folder moved or copied into itself |
+| `bad_path` | not a Dream path: empty, a host path (`C:\x`, `\`), a URL, or control characters |
+| `bad_argument` | an argument of the wrong type, or an app's param that is wrong or missing |
+| `limit` | past a limit below |
+| `ended` | the app's call has ended (or no call runs yet, while `main.ts` loads) |
+| `no_terminal` | a `term` call in a session with no terminal |
+| `interrupted` | Ctrl-C while the call waited |
+| `not_an_app` | `app.run` of a name with no app in `/apps` |
+| `app_failed` | `app.run` of an app that failed |
+
+## Limits
+
+Each one fails the call with `limit` (the app may catch it); uncaught, it
+fails the line with one error, and the session goes on.
+
+| Limit | Value |
+|---|---|
+| Syscalls | 10,000 per app call |
+| Terminal output | 1 MiB per app call |
+| Read | 64 KiB per `term.read` |
+| Depth | apps that run apps, 8 deep |
+| Time and memory | the app call's own: 2 s per call and 10 s per line, 64 MiB ([drsh.md](drsh.md), "Limits") |
+
+## The audit
+
+The kernel audits every app syscall, allowed or not, in a log of the last
+1000: when, the session, the process, the app, the call, its subject (the
+path, the app's name, the byte count) and its result (`ok` or the code).
+`/sys/audit` is the log as a table, and `sys.audit.list()` gives it to an
+app that declares `audit`.
+
+```text
+❯ open /sys/audit | where result != ok | select app call result
+```
+
+**After the call.** The kernel ends an app's process when its call ends:
+on return, on failure, on Ctrl-C, or when its caller stops waiting for it
+(a native built-in that runs past the time limit). A syscall that the
+app's code makes after that, from a thread that still runs, fails with
+`ended` and is audited; it changes nothing.
+
+## How it works
+
+The supervisor runs the app on QuickJS. The glue gives `sys` one host
+function; it passes each call as JSON to the supervisor's port
+(`crates/dream/src/port.rs`), which makes it a kernel call,
+`KernelCall::AppSyscall { session, pid, call }`. The kernel
+(`crates/dream-kernel/src/session/apps.rs`) checks the process, the limits,
+the ABI and the capability, runs the call, and audits it. For `term.*` and
+`app.run`, the kernel checks and grants the call, and the port carries it
+out: on the session's console (`crates/dream/src/console.rs`), or by
+loading and running the other app on the session's QuickJS. The shell
+starts and ends each app's process (`app.spawn`, `app.exit`, internal
+calls an app cannot make).

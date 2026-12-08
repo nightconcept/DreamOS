@@ -27,6 +27,7 @@ use tokio::sync::Notify;
 use tokio::time::Sleep;
 
 use crate::clock;
+use crate::console::Console;
 use crate::home;
 use crate::kernel::{BootFailure, HostSide, Shared, Stop};
 use crate::shell::{ShellModule, ShellVm};
@@ -228,6 +229,7 @@ fn new_key() -> String {
 struct PageTerminal {
     size: Mutex<Size>,
     kill: Notify,
+    console: Arc<Console>,
 }
 
 impl PageTerminal {
@@ -268,6 +270,7 @@ impl Terminals for PageTerminals {
     fn hang_up(&self, session: u64) {
         if let Some(terminal) = self.get(session) {
             terminal.kill.notify_one();
+            terminal.console.close();
         }
     }
 }
@@ -320,7 +323,9 @@ impl DreamHost {
         let term = Arc::new(PageTerminal {
             size: Mutex::new(size),
             kill: Notify::new(),
+            console: Arc::new(Console::default()),
         });
+        let console = (kind == Client::Browser).then(|| term.console.clone());
         let opened = match computer.kernel.open(key, new_key(), kind) {
             Ok(Ok(opened)) => opened,
             Ok(Err(Full)) => return Err(Refusal::Full),
@@ -333,6 +338,7 @@ impl DreamHost {
                 opened.id,
                 Some(computer.kernel.clone()),
                 QuickJs::new(interrupt.clone()),
+                console,
             )
             .and_then(|mut shell| {
                 shell.start(opened.history, opened.cwd)?;
@@ -673,6 +679,7 @@ async fn update(
 ) -> Option<(DreamHost, Vec<Effect>)> {
     let interrupt = host.interrupt.clone();
     let computer = host.computer.clone();
+    let console = host.term.console.clone();
     let mut task = tokio::task::spawn_blocking(move || {
         let done = host.update(input);
         (host, done)
@@ -681,6 +688,9 @@ async fn update(
     loop {
         tokio::select! {
             done = &mut task => {
+                if open && send_app_output(socket, &console).await.is_err() {
+                    interrupt.raise();
+                }
                 return match done {
                     Ok((host, Ok(effects))) => Some((host, effects)),
                     Err(_) => {
@@ -697,16 +707,32 @@ async fn update(
             message = socket.recv(), if open => {
                 match &message {
                     Some(Ok(Message::Text(text))) if text.as_str().contains('\x03') => interrupt.raise(),
+                    Some(Ok(Message::Text(text))) if console.offer(text.as_str()) => continue,
                     Some(Err(_)) | None => {
                         interrupt.raise();
+                        console.close();
                         open = false;
                     }
                     _ => {}
                 }
                 queue.push_back(message);
             }
+            () = console.wrote.notified(), if open => {
+                if send_app_output(socket, &console).await.is_err() {
+                    interrupt.raise();
+                    console.close();
+                    open = false;
+                }
+            }
         }
     }
+}
+
+async fn send_app_output(socket: &mut WebSocket, console: &Console) -> Result<(), axum::Error> {
+    for text in console.take_output() {
+        socket.send(Message::Text(text.into())).await?;
+    }
+    Ok(())
 }
 
 #[allow(

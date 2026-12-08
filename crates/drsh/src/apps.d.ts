@@ -1,8 +1,9 @@
 // /sys/apps.d.ts: the types of the `dream` module, for agents and editors.
 // Dream {{version}} makes this file each time it is read; it is read-only.
-// A tool is /apps/<name>/main.ts, with no import: `command`, `Filesize`,
-// `Duration`, `Datetime` and `Float` are globals of its sandbox. Copy this
-// file next to main.ts to check a tool in an editor. See `help agents`.
+// A tool is /apps/<name>/main.ts, with no import: `command`, `sys`,
+// `SysError`, `Filesize`, `Duration`, `Datetime` and `Float` are globals of
+// its sandbox. Copy this file next to main.ts to check a tool in an editor.
+// See `help agents`, and docs/repo/syscalls.md for `sys`.
 
 declare module "dream" {
   /** A size in bytes, like `1kb`. It compares and adds like its bytes. */
@@ -79,6 +80,9 @@ declare module "dream" {
   /** The args `run` gets: one field per param. */
   export type Args<P extends Params> = { [K in keyof P]: ParamValues[P[K]["type"]] };
 
+  /** A capability an app declares in `caps`: the syscalls it lets the app make. */
+  export type Cap = "clock" | "term" | "fs.read" | "fs.write" | "proc" | "app" | "audit";
+
   /** A tool's definition. */
   export interface Command<P extends Params = Params> {
     /** The command's name: the name of its folder, /apps/<name>. */
@@ -86,12 +90,103 @@ declare module "dream" {
     /** One line that says what it does, shown by `apps` and `help <name>`. */
     description: string;
     params?: P;
+    /** The syscall ABI the app needs, `"MAJOR.MINOR"`; `"1.0"` when not given. `sys` needs `"1.1"`. */
+    abi?: string;
+    /** The capabilities the app needs; a syscall whose capability it does not declare fails with `denied`. */
+    caps?: Cap[];
     /**
-     * A pure transform: it gets copies of the args and of the pipeline
-     * input (`null` with no input), and returns a value. It has no files,
-     * no network and no host: {{limits}}.
+     * It gets copies of the args and of the pipeline input (`null` with no
+     * input), and returns a value. It reaches the system only through
+     * `sys`, as far as its `caps` allow; it has no network and no host:
+     * {{limits}}.
      */
     run(args: Args<P>, input: Value): Value | undefined;
+  }
+
+  /** A failed syscall. `code` says why; docs/repo/syscalls.md lists the codes. */
+  export class SysError extends Error {
+    readonly name: "SysError";
+    readonly code: SysErrorCode;
+  }
+
+  export type SysErrorCode =
+    | "denied" | "abi" | "not_found" | "not_a_dir" | "is_a_dir" | "exists" | "too_big"
+    | "full" | "too_deep" | "too_long" | "changed" | "protected" | "read_only"
+    | "into_itself" | "bad_path" | "bad_argument" | "limit" | "ended" | "no_terminal"
+    | "interrupted" | "not_an_app" | "app_failed";
+
+  /** A file or folder, as `ls` lists it. */
+  export interface Entry {
+    name: string;
+    type: "file" | "dir";
+    size: Filesize;
+    modified: Datetime;
+  }
+
+  /** A process: a session, or a running app. */
+  export interface Proc {
+    id: number;
+    kind: string;
+    app: string;
+    session: number;
+    started: Datetime;
+  }
+
+  /** One audited syscall. */
+  export interface AuditRecord {
+    at: Datetime;
+    session: number;
+    pid: number;
+    app: string;
+    call: string;
+    subject: string;
+    result: "ok" | SysErrorCode;
+  }
+
+  /** The syscalls of the DreamKernel, syscall ABI 1.1. Each throws a `SysError` when it fails. */
+  export interface Sys {
+    fs: {
+      /** "fs.read" */ stat(path: string): Entry;
+      /** "fs.read" */ list(path?: string): Entry[];
+      /** "fs.read" */ read(path: string): string;
+      /** "fs.write" */ write(path: string, text: string): null;
+      /** "fs.write" */ mkdir(path: string): null;
+      /** "fs.write" */ remove(path: string): null;
+      /** "fs.write" */ move(from: string, to: string): null;
+      /** "fs.write" */ copy(from: string, to: string): null;
+    };
+    proc: {
+      /** No capability: the app's own process. */
+      self(): { pid: number; session: number; app: string; caps: Cap[]; abi: string };
+      /** "proc" */ list(): Proc[];
+      /** "proc": whether a session with this id was killed. */
+      kill(id: number): boolean;
+    };
+    term: {
+      /** "term" */ size(): { cols: number; rows: number };
+      /** "term": write text to the terminal now. */
+      write(text: string): null;
+      /** "term": the next keys typed; it waits for them. */
+      read(): string;
+      /** "term": one line, echoed, with Backspace; Enter ends it. */
+      readLine(prompt?: string): string;
+    };
+    app: {
+      /** "app": the apps in /apps. */
+      list(): string[];
+      /** "app": run another app, with its params by name, and give its value. */
+      run(name: string, args?: Record, input?: Value): Value;
+    };
+    clock: {
+      /** "clock": the time now, from the kernel's clock. */
+      now(): Datetime;
+      /** "clock": milliseconds since the kernel booted. */
+      monotonic(): number;
+    };
+    audit: {
+      /** "audit": the last audited syscalls, oldest first. */
+      list(): AuditRecord[];
+    };
   }
 
   /** Define the tool, once, as the default export: `export default command({ name, description, params, run })`. */
@@ -99,6 +194,9 @@ declare module "dream" {
 }
 
 declare const command: typeof import("dream").command;
+declare const sys: import("dream").Sys;
+declare const SysError: typeof import("dream").SysError;
+type SysError = import("dream").SysError;
 declare const Filesize: typeof import("dream").Filesize;
 declare const Duration: typeof import("dream").Duration;
 declare const Datetime: typeof import("dream").Datetime;

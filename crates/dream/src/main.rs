@@ -9,6 +9,7 @@ mod client;
     reason = "the Host clock: the one place dream reads the time"
 )]
 mod clock;
+mod console;
 mod fault;
 mod guard;
 mod hello;
@@ -21,6 +22,7 @@ mod home;
 mod kernel;
 mod listen;
 mod mcp;
+mod port;
 mod rpc;
 mod session;
 mod shell;

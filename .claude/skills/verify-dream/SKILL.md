@@ -177,6 +177,7 @@ limits. Start from the feature that your item or finding touches.
 | [math.md](features/math.md) | Math builtins |
 | [system.md](features/system.md) | System builtins (`help`, `ps`, `kill`, `which`, `sys` ...) |
 | [apps.md](features/apps.md) | TypeScript apps in `/apps` |
+| [syscalls.md](features/syscalls.md) | `sys` for apps, `/sys/audit`, `help --source`, `/sys/src` |
 | [dream.md](features/dream.md) | Dream builtins: `new tool`, `/sys/apps.d.ts`, the build workflow in `help agents` |
 | [rpc.md](features/rpc.md) | `POST /rpc`: agents' calls, the token, `run.json` |
 | [mcp.md](features/mcp.md) | `POST /mcp`, `dream mcp` (stdio bridge), `dream run`, `.mcp.json`, `help agents` |

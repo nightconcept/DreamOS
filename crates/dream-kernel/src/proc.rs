@@ -70,6 +70,13 @@ impl ProcTable {
         Ok(id)
     }
 
+    /// A new process id, for a process that is not a session (an app
+    /// call). Ids are never reused in a run.
+    pub fn reserve(&mut self) -> u64 {
+        self.next = self.next.saturating_add(1);
+        self.next
+    }
+
     /// Put back the session `id`, open before the kernel restarted, with
     /// the same id. Later sessions get higher ids.
     pub fn adopt(&mut self, id: u64, new: NewProc) {

@@ -1,13 +1,15 @@
 //! The native app engine of drsh: TypeScript apps on QuickJS (through
-//! rquickjs), with types stripped by oxc. It implements [`drsh::Engine`].
-//! drsh itself has no JS engine, so it builds for `wasm32`; only this crate
-//! needs QuickJS's C code.
+//! rquickjs), with types stripped by oxc. The supervisor runs it for the
+//! shell's app calls ([`QuickJs::load`], [`App::call`]). drsh itself has no
+//! JS engine, so it builds for `wasm32`; only this crate needs QuickJS's C
+//! code.
 //!
 //! Each [`Engine::load`] and each [`Loaded::call`] runs on a thread of its
 //! own, with a large stack ([`STACK`]), in a fresh sandbox (`sandbox.rs`):
 //!
-//! - a QuickJS runtime and context of its own, with no host functions, no
-//!   modules and no I/O;
+//! - a QuickJS runtime and context of its own, with no modules and no I/O:
+//!   its one host function makes the app's syscalls, through the [`Port`]
+//!   the supervisor gives the call, which the kernel checks;
 //! - a memory limit, in the allocator, and a time limit, in the interrupt
 //!   handler;
 //! - the recorded clock, a seeded `Math.random`, and no `performance`.
@@ -32,6 +34,7 @@
 mod clock;
 mod compile;
 mod fault;
+mod port;
 mod sandbox;
 
 use std::any::Any;
@@ -42,10 +45,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use drsh::{AppError, AppInfo, AppSource, Engine, Env, Loaded, Value};
+use drsh::{AppError, AppInfo, AppSource, Env, Ran, Value};
 
-use crate::clock::Deadline;
+use crate::clock::{Deadline, Pause};
 use crate::compile::Compiled;
+pub use crate::port::{Caller, Port, Request};
 use crate::sandbox::Sandbox;
 
 /// The stack of the thread that compiles and runs an app. oxc recurses once
@@ -108,54 +112,72 @@ impl Interrupt {
     }
 }
 
-/// QuickJS, the native app engine, for one session.
+/// QuickJS, the native app engine, for one session. The time its calls
+/// wait for the terminal (`term.read`) is not app time.
 #[derive(Clone, Debug, Default)]
 pub struct QuickJs {
     interrupt: Interrupt,
+    pause: Pause,
 }
 
 impl QuickJs {
     /// The engine of a session whose Ctrl-C is `interrupt`.
     pub fn new(interrupt: Interrupt) -> QuickJs {
-        QuickJs { interrupt }
+        QuickJs {
+            interrupt,
+            pause: Pause::default(),
+        }
     }
-}
 
-impl Engine for QuickJs {
-    fn load(&self, app: &AppSource, env: Env) -> Result<Box<dyn Loaded>, AppError> {
+    /// Compile `main.ts` (types stripped), run it in a sandbox, and read
+    /// its definition. A syscall while it loads fails.
+    pub fn load(&self, app: &AppSource, env: Env) -> Result<App, AppError> {
         let text = app.text.clone();
-        let (compiled, info) = on_thread(&env, &self.interrupt, move |stop| {
+        let pause = self.pause.clone();
+        let (compiled, info) = on_thread(&env, &self.interrupt, &self.pause, move |stop| {
             fault::hit(&text);
             let compiled = compile::compile(&text)?;
-            let info = Sandbox::new(&env, stop)?.info(&compiled, &env)?;
+            let info = Sandbox::new(&env, stop, &pause, None)?.info(&compiled, &env)?;
             Ok((compiled, info))
         })?;
-        Ok(Box::new(App {
+        Ok(App {
             compiled: Arc::new(compiled),
             info,
             interrupt: self.interrupt.clone(),
-        }))
+            pause: self.pause.clone(),
+        })
     }
 }
 
 /// An app, compiled, and its definition.
-struct App {
+pub struct App {
     compiled: Arc<Compiled>,
     info: AppInfo,
     interrupt: Interrupt,
+    pause: Pause,
 }
 
-impl Loaded for App {
-    fn info(&self) -> &AppInfo {
+impl App {
+    pub fn info(&self) -> &AppInfo {
         &self.info
     }
 
-    fn call(&self, args: &Value, input: &Value, env: Env) -> Result<Value, AppError> {
+    /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
+    /// record, one field per param) and `input`, and give a copy of its
+    /// value. Its `sys` calls go to `port`; with none, each one fails.
+    pub fn call(&self, args: &Value, input: &Value, env: Env, port: Option<Arc<dyn Port>>) -> Ran {
         let compiled = Arc::clone(&self.compiled);
         let (args, input) = (args.clone(), input.clone());
-        on_thread(&env, &self.interrupt, move |stop| {
-            Sandbox::new(&env, stop)?.call(&compiled, &env, args, input)
-        })
+        let pause = self.pause.clone();
+        let waited_before = self.pause.total();
+        let value = on_thread(&env, &self.interrupt, &self.pause, move |stop| {
+            Sandbox::new(&env, stop, &pause, port)?.call(&compiled, &env, args, input)
+        });
+        let waited = self.pause.total().saturating_sub(waited_before);
+        Ran {
+            value,
+            waited_ms: u64::try_from(waited.as_millis()).unwrap_or(u64::MAX),
+        }
     }
 }
 
@@ -174,6 +196,7 @@ enum Fate {
 fn on_thread<T: Send + 'static>(
     env: &Env,
     interrupt: &Interrupt,
+    pause: &Pause,
     work: impl FnOnce(Arc<AtomicBool>) -> Result<T, AppError> + Send + 'static,
 ) -> Result<T, AppError> {
     if interrupt.is_raised() {
@@ -206,7 +229,7 @@ fn on_thread<T: Send + 'static>(
             *fate = Fate::Done;
         })
         .map_err(|e| AppError::Crashed(format!("cannot start the app's thread: {e}")))?;
-    let deadline = Deadline::after(env.limits.time + GRACE);
+    let deadline = Deadline::after(env.limits.time + GRACE, pause);
     loop {
         if deadline.passed() {
             return leave(&receive, &fate, &stop, AppError::TimeLimit);

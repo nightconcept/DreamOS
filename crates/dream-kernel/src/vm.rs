@@ -57,6 +57,13 @@ pub enum KernelCall {
     },
     /// [`Kernel::syscall`]; answers `Called<SysReply>`.
     Syscall { session: u64, call: SysCall },
+    /// [`Kernel::app_syscall`]: a syscall of the app process `pid` of
+    /// the session; answers `Called<sys::Answer>`.
+    AppSyscall {
+        session: u64,
+        pid: u64,
+        call: crate::sys::Call,
+    },
     /// [`Kernel::abort`]; answers `Called<()>`.
     Abort { session: u64 },
     /// [`Kernel::finish`]; answers `Called<Finished>`.
@@ -140,6 +147,9 @@ pub fn serve(
             replay,
         } => on(slot, |k| k.begin(session, &input, replay)),
         KernelCall::Syscall { session, call } => on(slot, |k| k.syscall(session, call)),
+        KernelCall::AppSyscall { session, pid, call } => {
+            on(slot, |k| k.app_syscall(session, pid, call))
+        }
         KernelCall::Abort { session } => on(slot, |k| k.abort(session)),
         KernelCall::Finish { session, left } => on(slot, |k| {
             let done = k.finish(session, &left)?;

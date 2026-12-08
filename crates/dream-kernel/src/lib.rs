@@ -16,6 +16,7 @@
 //! - [`budget`]: the work and time budgets of lines, app calls and
 //!   sessions.
 //! - [`audit`]: who asked the system to do what.
+//! - [`sys`]: the apps' syscalls, behind the `sys` API of TypeScript apps.
 //! - [`host`]: the versioned host calls, the only way the kernel reaches
 //!   the supervisor: storage, the clock, terminal I/O and the app engine.
 //! - [`version`]: `MAJOR.MINOR` versions (decision 0011,
@@ -32,6 +33,7 @@ pub mod host;
 pub mod path;
 pub mod proc;
 pub mod session;
+pub mod sys;
 pub mod version;
 pub mod vm;
 #[cfg(all(target_arch = "wasm32", feature = "module"))]

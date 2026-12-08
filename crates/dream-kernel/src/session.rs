@@ -36,7 +36,9 @@
 //! no file (`echo`, or an app from `/apps`, found in a snapshot of the
 //! committed `/apps`) never waits for another session's line.
 
-use std::collections::BTreeMap;
+mod apps;
+
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -54,6 +56,7 @@ use crate::host::{
     Terminals, Transition,
 };
 use crate::proc::{Full, NewProc, ProcTable, valid_key};
+use crate::sys;
 use crate::version::Version;
 use crate::wire::{self, SysCall, SysReply};
 
@@ -220,6 +223,8 @@ pub struct Kernel {
     apps: Apps,
     procs: ProcTable,
     denials: Denials,
+    running: BTreeMap<u64, apps::AppProc>,
+    audit_log: VecDeque<sys::Record>,
     sessions: BTreeMap<u64, Session>,
     machine_holder: Option<u64>,
     store_holder: Option<u64>,
@@ -294,6 +299,8 @@ impl Kernel {
             store,
             procs: ProcTable::default(),
             denials: Denials::default(),
+            running: BTreeMap::new(),
+            audit_log: VecDeque::new(),
             sessions: BTreeMap::new(),
             machine_holder: None,
             store_holder: None,
@@ -367,6 +374,8 @@ impl Kernel {
             store,
             procs,
             denials: Denials::default(),
+            running: BTreeMap::new(),
+            audit_log: VecDeque::new(),
             sessions: open,
             machine_holder: None,
             store_holder: None,
@@ -522,6 +531,7 @@ impl Kernel {
     /// The session `id` ended: a line that still waits is dropped with it,
     /// and so is what a running update changed.
     pub fn close(&mut self, id: u64) {
+        self.end_apps_of(id);
         self.undo_update(id);
         self.release(id);
         self.sessions.remove(&id);
@@ -666,6 +676,7 @@ impl Kernel {
         if !line_open {
             return Err(Refused::Lost);
         }
+        self.end_apps_of(id);
         self.undo_update(id);
         self.release(id);
         if let Some(session) = self.sessions.get_mut(&id)
@@ -716,6 +727,7 @@ impl Kernel {
             self.commit(id, left, new, session_changed)
         };
         self.release(id);
+        self.end_apps_of(id);
         (self.probe)(Boundary::End);
         if let Some(session) = self.sessions.get_mut(&id)
             && let Some(line) = session.line.take()
@@ -1089,6 +1101,33 @@ impl Host for Syscalls<'_> {
             path: main_of(name),
             text,
         }))
+    }
+
+    fn abi_versions(&mut self) -> Vec<Version> {
+        let _ = self.dispatch(Syscall::AbiVersions);
+        abi::SUPPORTED.0.to_vec()
+    }
+
+    fn app_spawn(&mut self, spawn: &sys::Spawn) -> Result<u64, sys::SysError> {
+        if let Err(cap) = self.dispatch(Syscall::AppSpawn) {
+            return Err(sys::SysError::new(
+                sys::Code::Denied,
+                format!("this process does not hold the `{}` capability", cap.name()),
+            ));
+        }
+        self.kernel.spawn_app(self.id, None, spawn)
+    }
+
+    fn app_exit(&mut self, pid: u64) {
+        let _ = self.dispatch(Syscall::AppExit);
+        self.kernel.exit_app(self.id, None, pid);
+    }
+
+    fn audit_list(&mut self) -> Vec<sys::Record> {
+        if self.dispatch(Syscall::AuditList).is_err() {
+            return Vec::new();
+        }
+        self.kernel.audit_log.iter().cloned().collect()
     }
 
     fn app_engine(&self) -> Option<&()> {

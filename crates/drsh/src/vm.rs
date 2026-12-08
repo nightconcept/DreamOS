@@ -47,12 +47,14 @@ pub enum AppCall {
     /// [`crate::Engine::load`]; answers `Result<AppLoaded, AppError>`.
     Load { app: AppSource, env: Env },
     /// [`crate::Loaded::call`] of the app that a load in this update gave
-    /// as `handle`; answers `Result<Value, AppError>`.
+    /// as `handle`, as the app process `process`; answers
+    /// [`crate::Ran`].
     Call {
         handle: u32,
         args: Value,
         input: Value,
         env: Env,
+        process: Option<u64>,
     },
 }
 
