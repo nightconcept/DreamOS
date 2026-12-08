@@ -8,6 +8,7 @@ use std::time::Duration;
 use dream_e2e::{Dream, Error, Stopwatch, Terminal, plain, wait_until};
 
 const WAIT: Duration = Duration::from_secs(20);
+const BURN_ROUNDS: &str = "15000000";
 
 fn session(dream: &Dream) -> Result<Terminal, Error> {
     let mut term = dream.terminal_sized(120, 40)?;
@@ -370,6 +371,58 @@ fn a_small_replacement_shell_reads_input_and_runs_other_apps() -> Result<(), Err
     still_works(&mut term)
 }
 
+const CALLS20: &str = r#"export default command({
+  name: "calls20",
+  description: "Make 20 syscalls",
+  abi: "1.1",
+  caps: ["clock"],
+  params: { who: { type: "string", default: "x" } },
+  run() {
+    let last = 0;
+    for (let i = 0; i < 20; i++) last = sys.clock.monotonic();
+    return "calls";
+  },
+});
+"#;
+
+const BURN: &str = r#"export default command({
+  name: "burn",
+  description: "Compute for a while",
+  params: { who: { type: "string", default: "x" } },
+  run() {
+    let x = 1;
+    for (let i = 0; i < BURN_ROUNDS; i++) x = (x * 31 + i) % 1000003;
+    return "burnt";
+  },
+});
+"#;
+
+#[test]
+fn a_replacement_shell_lives_for_a_session_because_the_limits_hold_per_turn() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app(
+        "mysh",
+        &MYSH.replace(r#"["term", "app"]"#, r#"["term", "app", "clock"]"#),
+    )?;
+    dream.install_app("calls20", CALLS20)?;
+    dream.install_app("burn", &BURN.replace("BURN_ROUNDS", BURN_ROUNDS))?;
+    let mut term = session(&dream)?;
+    term.send("mysh\r")?;
+    term.expect("mysh> ", WAIT)?;
+    for _ in 0..100 {
+        term.send("calls20\r")?;
+        term.expect("calls\r\nmysh> ", WAIT)?;
+    }
+    for _ in 0..10 {
+        term.send("burn\r")?;
+        term.expect("burnt\r\nmysh> ", WAIT)?;
+    }
+    term.send("exit\r")?;
+    term.expect("bye", WAIT)?;
+    term.expect("❯", WAIT)?;
+    still_works(&mut term)
+}
+
 const POKE: &str = r#"export default command({
   name: "poke",
   description: "Write a file at any path",
@@ -472,14 +525,14 @@ fn syscall_limits_stop_an_abusive_app_with_one_error() -> Result<(), Error> {
         &mut term,
         "chatty",
         "drsh::sys::limit",
-        "the app `chatty` failed: it made more than 1000 syscalls, the most one app call may make (with the apps it runs)",
+        "the app `chatty` failed: it made more than 1000 syscalls, the most one turn may make (between two reads of keys, with the apps it runs)",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(
         &mut term,
         "loud",
         "drsh::sys::limit",
-        "the app `loud` failed: it wrote more than 1048576 bytes to the terminal, the most one app call may write (with the apps it runs)",
+        "the app `loud` failed: it wrote more than 1048576 bytes to the terminal, the most one turn may write (between two reads of keys, with the apps it runs)",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(
@@ -739,14 +792,14 @@ fn the_limits_hold_for_an_app_call_with_all_the_apps_it_runs() -> Result<(), Err
         &mut term,
         "fan spew 3",
         "drsh::sys::limit",
-        "the app `fan` failed: it wrote more than 1048576 bytes to the terminal, the most one app call may write (with the apps it runs)",
+        "the app `fan` failed: it wrote more than 1048576 bytes to the terminal, the most one turn may write (between two reads of keys, with the apps it runs)",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(
         &mut term,
         "fan busy 2",
         "drsh::sys::limit",
-        "the app `fan` failed: it made more than 1000 syscalls, the most one app call may make (with the apps it runs)",
+        "the app `fan` failed: it made more than 1000 syscalls, the most one turn may make (between two reads of keys, with the apps it runs)",
     )?;
     still_works(&mut term)?;
     ok(&mut term, "fan spew 2 | str length", "7")?;

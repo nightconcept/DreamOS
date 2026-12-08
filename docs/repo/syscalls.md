@@ -202,16 +202,18 @@ Error: drsh::sys::denied
 
 ## Limits
 
+A turn is the work between two `term.read`s that got keys: a `term.read` that got keys starts a new turn for the whole app call and the apps it runs, with the syscall, output and time limits in full again. So an interactive app, such as a shell, lives for a session, and a loop that never reads still stops.
+
 Each one fails the call with `limit` (the app may catch it); uncaught, it
 fails the line with one error, and the session goes on.
 
 | Limit | Value |
 |---|---|
-| Syscalls | 1,000 per app call, with the apps it runs (`app.run`) |
-| Terminal output | 1 MiB per app call, with the apps it runs |
+| Syscalls | 1,000 per turn, with the apps it runs (`app.run`) |
+| Terminal output | 1 MiB per turn, with the apps it runs |
 | Read | 64 KiB per `term.read` |
 | Depth | apps that run apps, 8 deep |
-| Time and memory | the app call's own: 2 s per call and 10 s per line, 64 MiB ([drsh.md](drsh.md), "Limits") |
+| Time and memory | the app call's own: 2 s per turn and 10 s per line (time spent waiting for keys is not counted), 64 MiB ([drsh.md](drsh.md), "Limits") |
 
 ## The audit
 
