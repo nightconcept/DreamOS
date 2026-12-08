@@ -59,6 +59,33 @@ on only the response to the id it sent.
   is refused before the journal and the shared history, so it never
   reaches a terminal on Up.
 
+## Kernel and shell swaps (F9-04)
+
+`kernel.stage` replaces the system's rules, so the agent token is not
+enough.
+
+- **The administrator capability.** Staging and rollback through the
+  port need the header `Dream-Admin: <key>` with the key in
+  `DREAM_HOME/admin` (64 hex digits from the OS random source, made at
+  the first boot like the token, mode 0600 on Unix), compared in constant
+  time (PRD S-05). An agent's session cannot run `kernel rollback`. Every
+  attempt, refused or not, is audited with who made it (`admin`, `agent`,
+  `session <id>` or `supervisor`); no audit holds a key. A process that
+  runs as the user can read both files: the same trust as the user.
+- **Tested modules only.** A kernel or shell needs a test receipt bound
+  to its SHA-256 that shows a passing suite and the golden tests of each
+  ABI version it serves. The receipt is not signed: it stops a mistake,
+  not an administrator. It must also match the host calls and serve the
+  ABI of the shell and the installed apps, and a shadow replay of recent
+  lines on a copy in memory must give the same results.
+- **The sealed shell.** A shell runs only with an ed25519 signature by a
+  Dream release key (decision 0009): the key the build was given
+  (`DREAM_RELEASE_PUBLIC_KEY`) and, in debug builds only, the test
+  suite's key, whose secret half is public in `tests/e2e/src/swap.rs`. A
+  release build never trusts it, and never reads `DREAM_TEST_KERNEL`.
+- **Rollback.** A module that traps or fails its health check in its
+  30 s watch window goes back to the last known good one at once.
+
 ## The terminal socket (F4-04)
 
 `/ws/terminal` runs lines like the agent port, with no token, and a

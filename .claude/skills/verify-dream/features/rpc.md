@@ -15,6 +15,9 @@ files, journal and shared history as the terminal. The methods:
 | `fs.list` | `path` (default: the session's folder) | `ls [path]` |
 | `fs.remove` | `path`, `recursive` (default `false`) | `rm [--recursive] <path>` |
 | `sys.info` | none | `sys` |
+| `kernel.stage` | `wasm`, `receipt`, `module`, `signature`, `override` | the supervisor (needs `Dream-Admin`; see kernel.md) |
+| `kernel.status` | none | the supervisor, as `kernel status` |
+| `kernel.rollback` | `module` (default `kernel`) | the supervisor (needs `Dream-Admin`) |
 
 A result is `{"value": <plain JSON, as to json writes it>, "text": <the
 output, no colors>}`. A shell error is error `-32000` with

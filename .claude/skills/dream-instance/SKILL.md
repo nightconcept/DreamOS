@@ -70,6 +70,14 @@ notification gets 202. Tools:
 | `dream_write` | `path`, `text` | `fs.write` |
 | `dream_list` | `path` (optional) | `fs.list` |
 | `dream_info` | none | `sys.info` |
+| `dream_kernel_stage` | `wasm`, `receipt`, `module`, `signature`, `override` | `kernel.stage` |
+| `dream_kernel_status` | none | `kernel.status` |
+| `dream_kernel_rollback` | `module` (optional) | `kernel.rollback` |
+
+The kernel tools stage, show and roll back the kernel or the shell
+(F9-04). Staging and rollback also need the administrator capability: the
+key in `DREAM_HOME/admin` as the header `Dream-Admin: <key>`; without it
+they fail (`-32004`). `dream mcp` does not send it.
 
 A result has `content` (the rendered text) and `structuredContent`
 (`{"value", "text"}`). A failed call has `isError: true` and the error's
@@ -93,7 +101,9 @@ curl -s "$URL/mcp" -H "Authorization: Bearer $(cat "$DREAM_HOME/token")" \
 ### RPC
 
 Methods: `shell.run {line}`, `fs.read {path}`, `fs.write {path, text}`,
-`fs.list {path?}`, `fs.remove {path, recursive?}`, `sys.info`. A result is
+`fs.list {path?}`, `fs.remove {path, recursive?}`, `sys.info`, and
+`kernel.stage {wasm, receipt, module?, signature?, override?}`,
+`kernel.status`, `kernel.rollback {module?}` (see MCP above). A result is
 `{"value", "text"}`. Batches of up to 64 calls run in order.
 
 ```sh
