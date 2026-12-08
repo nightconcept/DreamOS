@@ -28,6 +28,10 @@ kernel:
     cp target/wasm/wasm32-unknown-unknown/release/drsh.wasm target/kernel/shell.wasm
     ls -l target/kernel
 
+# build kernel.wasm and shell.wasm, run the full e2e suite and the ABI golden tests against them, and write their test receipts into target/kernel/ (DREAM_RELEASE_KEY=<seed file> also signs the shell)
+kernel-release:
+    python3 scripts/kernel_release.py
+
 # check that drsh builds for wasm32-unknown-unknown (it must stay free of host I/O)
 wasm-check:
     rustup target add wasm32-unknown-unknown
