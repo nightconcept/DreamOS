@@ -71,7 +71,7 @@ pub mod name {
     pub const KERNEL_TRAP: &str = "dream::kernel::trap";
     pub const KERNEL_FUEL: &str = "dream::kernel::out_of_fuel";
     pub const KERNEL_RESTARTED: &str = "dream::kernel::restarted";
-    pub const KERNEL_SWAP: &str = "dream::kernel::swap";
+    pub const KERNEL_SWAP: &str = "drsh::kernel::swap";
     pub const NOT_FOUND: &str = "drsh::shell::not_found";
     pub const NOT_A_FOLDER: &str = "drsh::shell::not_a_folder";
     pub const IS_A_FOLDER: &str = "drsh::shell::is_a_folder";
