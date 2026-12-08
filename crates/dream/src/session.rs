@@ -8,8 +8,8 @@
 //! is unknown, or that an open socket already uses (a duplicated tab), gets
 //! a new session and a new key.
 
-use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;
+use std::collections::{BTreeMap, VecDeque};
 use std::hash::{BuildHasher, Hasher};
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -19,55 +19,24 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket};
 use dream_kernel::boot::Outcome;
-use dream_kernel::host::{Boundary, Clock, HostCalls, Terminal};
-use dream_kernel::{BootError, Kernel, Session, Version};
+use dream_kernel::host::Terminals;
 use drsh::theme::Role;
-use drsh::{Client, Drsh, Effect, Input, Reply, Request, Size, State, Time};
+use drsh::{Client, Effect, Fault, Input, Reply, Request, Size};
 use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
 
 use crate::clock;
-use crate::fault::{self, Point};
 use crate::home;
+use crate::kernel::{BootFailure, HostSide, Shared, Stop};
+use crate::shell::{ShellModule, ShellVm};
 use crate::store::{self, StoreError};
+use crate::vm;
 
 pub use dream_kernel::proc::{Full, MAX_SESSIONS};
 
-/// The version of the host calls that this supervisor implements.
-pub const HOST_CALLS: Version = Version::new(1, 0);
-
 /// Why a line that hit a bug saved nothing.
 const BUG: &str = dream_kernel::session::BUG;
-
-struct SupervisorClock;
-
-impl Clock for SupervisorClock {
-    fn now(&self) -> Time {
-        clock::now()
-    }
-
-    fn monotonic_ms(&self) -> u64 {
-        clock::monotonic_ms()
-    }
-}
-
-fn fault_at(boundary: Boundary<'_>) {
-    match boundary {
-        Boundary::Accepted { data, waiting } => {
-            fault::arm(data, waiting);
-            fault::hit(Point::Accept);
-        }
-        Boundary::Write => fault::hit(Point::PanicInLine),
-        Boundary::Change => fault::hit(Point::PanicInChange),
-        Boundary::BeforeCommit => {
-            fault::hit(Point::PanicInCommit);
-            fault::hit(Point::BeforeCommit);
-        }
-        Boundary::AfterCommit => fault::hit(Point::AfterCommit),
-        Boundary::End => fault::disarm(),
-    }
-}
 
 /// What the boot did with the old host folder of apps,
 /// `DREAM_HOME/computers/default/apps/` (F5-01), for the boot output.
@@ -117,48 +86,116 @@ impl AppsMove {
 }
 
 /// The computer that all sessions share, `DREAM_HOME/computers/default`:
-/// the DreamKernel, which holds its rules and state, and the computer's
-/// lock, held while this process runs it (one writer).
+/// the DreamKernel, which holds its rules and state, the shell module that
+/// each session runs, and the computer's lock, held while this process
+/// runs it (one writer).
 pub struct Computer {
-    kernel: Arc<Kernel>,
+    kernel: Arc<Shared>,
+    shell: ShellModule,
+    terminals: Arc<PageTerminals>,
     _lock: home::Lock,
 }
 
+/// How the computer boots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Boot {
+    /// With the stored active kernel if there is one, else the built-in
+    /// one (`dream up`).
+    Active,
+    /// With the built-in kernel and shell, whatever is stored
+    /// (`dream rescue`).
+    Rescue,
+}
+
+/// A booted computer, and what the banner says about its boot.
+pub struct Booted {
+    pub computer: Arc<Computer>,
+    /// What became of the old host folder of apps.
+    pub apps: Option<AppsMove>,
+    /// Which kernel runs, if not the built-in one in a plain boot.
+    pub kernel: Option<String>,
+}
+
 impl Computer {
-    /// Boot the computer: take its lock, open its store, and boot the
-    /// kernel on it with the supervisor's host calls. If the old host
-    /// folder of apps is there, the kernel moves its apps into `/apps`,
-    /// and then the folder is renamed (see [`AppsMove`]).
-    pub fn new(dir: PathBuf) -> Result<(Arc<Computer>, Option<AppsMove>), String> {
+    /// Boot the computer: take its lock, open its store, start the kernel
+    /// module on Wasmtime, and boot it with the supervisor's host calls.
+    /// If the old host folder of apps is there, the kernel moves its apps
+    /// into `/apps`, and then the folder is renamed (see [`AppsMove`]).
+    pub fn boot(dir: PathBuf, boot: Boot) -> Result<Booted, String> {
         let lock = home::lock_computer(&dir)?;
+        let engine = vm::engine()?;
+        let shell = ShellModule::new(&engine, vm::SHELL)
+            .map_err(|e| format!("cannot start the built-in shell: {e}"))?;
+        if let Some(path) = home::stored_shell(&dir) {
+            eprintln!(
+                "dream: the shell is sealed: {} is not a shell signed for a Dream release, so the built-in shell runs",
+                path.display()
+            );
+        }
+        let stored = match boot {
+            Boot::Active => home::active_kernel(&dir),
+            Boot::Rescue => None,
+        };
+        let (bytes, active) = match stored {
+            Some((path, bytes)) => {
+                let bytes = bytes.map_err(|why| cannot_start(&path, &why))?;
+                (bytes, Some(path))
+            }
+            None => (vm::KERNEL.to_vec(), None),
+        };
+        let fail = |why: String| match &active {
+            Some(path) => cannot_start(path, &why),
+            None => format!("cannot start the built-in kernel: {why}"),
+        };
+        let module = vm::compile(&engine, &bytes).map_err(fail)?;
         let store = store::open(&dir)?;
         let old = dir.join("apps");
         let old_apps = home::old_apps(&old, dream_kernel::fs::MAX_FILE);
-        let calls = HostCalls {
-            version: HOST_CALLS,
-            store,
-            clock: Arc::new(SupervisorClock),
-            probe: fault_at,
-        };
-        let (kernel, moved) = Kernel::boot::<Drsh>(calls, old_apps).map_err(|e| match e {
-            BootError::Store(e) | BootError::Version(e) => {
-                format!("cannot boot the computer in {}: {e}", dir.display())
-            }
-            BootError::Layout(e) => e,
-        })?;
-        let moved = moved.map(|moved| AppsMove {
+        let terminals = Arc::new(PageTerminals::default());
+        let side = HostSide::new(store, terminals.clone());
+        let (kernel, moved) =
+            Shared::boot(&engine, module, side, shell.abi(), old_apps).map_err(|e| match e {
+                BootFailure::Kernel(why) => fail(why),
+                BootFailure::Store(why) => {
+                    format!("cannot boot the computer in {}: {why}", dir.display())
+                }
+                BootFailure::Layout(why) => why,
+            })?;
+        let apps = moved.map(|moved| AppsMove {
             renamed: home::retire_old_apps(&old),
             old,
             moved,
         });
-        Ok((
-            Arc::new(Computer {
-                kernel,
+        let kernel_line = match (boot, &active) {
+            (Boot::Rescue, _) => Some(match home::active_kernel(&dir) {
+                Some((path, _)) => format!(
+                    "built-in (rescue); the active kernel {} is not started",
+                    crate::banner::tilde(&path)
+                ),
+                None => "built-in (rescue)".to_owned(),
+            }),
+            (Boot::Active, Some(path)) => Some(format!("active, {}", crate::banner::tilde(path))),
+            (Boot::Active, None) => None,
+        };
+        Ok(Booted {
+            computer: Arc::new(Computer {
+                kernel: Arc::new(kernel),
+                shell,
+                terminals,
                 _lock: lock,
             }),
-            moved,
-        ))
+            apps,
+            kernel: kernel_line,
+        })
     }
+}
+
+fn cannot_start(path: &std::path::Path, why: &str) -> String {
+    format!(
+        "cannot start the active kernel {}: {why}\n\
+         `dream rescue` starts Dream with the kernel built into this dream",
+        path.display()
+    )
 }
 
 /// What a socket gets when [`MAX_SESSIONS`] are open.
@@ -193,71 +230,198 @@ struct PageTerminal {
     kill: Notify,
 }
 
-impl Terminal for PageTerminal {
+impl PageTerminal {
     fn size(&self) -> Size {
         *self.size.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn hang_up(&self) {
-        self.kill.notify_one();
-    }
-}
-
-impl PageTerminal {
     fn resize(&self, size: Size) {
         *self.size.lock().unwrap_or_else(PoisonError::into_inner) = size;
     }
 }
 
-/// One session for the supervisor: the kernel's [`Session`], its terminal,
-/// and the app engine it lends the kernel, which Ctrl-C stops.
+#[derive(Default)]
+struct PageTerminals {
+    open: Mutex<BTreeMap<u64, Arc<PageTerminal>>>,
+}
+
+impl PageTerminals {
+    fn get(&self, session: u64) -> Option<Arc<PageTerminal>> {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.get(&session).cloned()
+    }
+
+    fn set(&self, session: u64, terminal: Option<Arc<PageTerminal>>) {
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        match terminal {
+            Some(terminal) => open.insert(session, terminal),
+            None => open.remove(&session),
+        };
+    }
+}
+
+impl Terminals for PageTerminals {
+    fn size(&self, session: u64) -> Size {
+        self.get(session).map_or_else(Size::default, |t| t.size())
+    }
+
+    fn hang_up(&self, session: u64) {
+        if let Some(terminal) = self.get(session) {
+            terminal.kill.notify_one();
+        }
+    }
+}
+
+/// One session for the supervisor: its process in the kernel, its
+/// instance of the shell, its terminal, and the interrupt of the app
+/// engine it lends the shell, which Ctrl-C raises.
 pub struct DreamHost {
-    session: Session,
-    kernel: Arc<Kernel>,
+    computer: Arc<Computer>,
+    id: u64,
+    key: String,
+    shell: ShellVm,
     term: Arc<PageTerminal>,
     /// Ctrl-C for this session's app calls.
     interrupt: Interrupt,
-    /// Runs the apps, and stops them on Ctrl-C.
-    engine: QuickJs,
+}
+
+enum Ended {
+    Store(StoreError),
+    Lost,
+}
+
+impl Ended {
+    fn why(&self) -> String {
+        match self {
+            Ended::Store(e) => e.to_string(),
+            Ended::Lost => BUG.to_owned(),
+        }
+    }
+}
+
+/// Why a session did not open.
+pub enum Refusal {
+    /// [`MAX_SESSIONS`] are open.
+    Full,
+    /// Its shell or the kernel did not start: why.
+    Failed(String),
 }
 
 impl DreamHost {
     /// Open a session of `kind` on `computer`, with a terminal of `size`.
     /// It goes on from the saved session `key`, if there is one and no open
-    /// socket uses it. [`Full`] if [`MAX_SESSIONS`] are open.
+    /// socket uses it.
     pub fn new(
         computer: Arc<Computer>,
         size: Size,
         key: Option<&str>,
         kind: Client,
-    ) -> Result<Self, Full> {
+    ) -> Result<Self, Refusal> {
         let term = Arc::new(PageTerminal {
             size: Mutex::new(size),
             kill: Notify::new(),
         });
-        let terminal: Arc<dyn Terminal> = term.clone();
-        let session = Session::open(&computer.kernel, key, new_key(), kind, terminal)?;
+        let opened = match computer.kernel.open(key, new_key(), kind) {
+            Ok(Ok(opened)) => opened,
+            Ok(Err(Full)) => return Err(Refusal::Full),
+            Err(_) => return Err(Refusal::Failed(BUG.to_owned())),
+        };
         let interrupt = Interrupt::default();
+        let started = computer
+            .shell
+            .start(
+                opened.id,
+                Some(computer.kernel.clone()),
+                QuickJs::new(interrupt.clone()),
+            )
+            .and_then(|mut shell| {
+                shell.start(opened.history, opened.cwd)?;
+                Ok(shell)
+            });
+        let shell = match started {
+            Ok(shell) => shell,
+            Err(why) => {
+                computer.kernel.close(opened.id);
+                return Err(Refusal::Failed(why));
+            }
+        };
+        computer.terminals.set(opened.id, Some(term.clone()));
         Ok(DreamHost {
-            session,
-            kernel: computer.kernel.clone(),
+            id: opened.id,
+            key: opened.key,
+            shell,
+            computer,
             term,
-            engine: QuickJs::new(interrupt.clone()),
             interrupt,
         })
     }
 
-    fn first_state(&mut self) -> State {
-        self.session.first_state::<Drsh>()
+    fn update(&mut self, input: Input) -> Result<Vec<Effect>, Ended> {
+        let kernel = self.computer.kernel.clone();
+        let id = self.id;
+        let since = match kernel.begin(id, &input, false) {
+            Ok(Ok(since)) => since,
+            Ok(Err(e)) => return Err(Ended::Store(e)),
+            Err(Stop::Lost) => return Err(Ended::Lost),
+            Err(Stop::Fault(fault)) => return self.fail(input, fault, None),
+        };
+        let fault = match self.shell.update(input.clone(), since, None) {
+            Ok(updated) => match kernel.finish(id, &updated.left) {
+                Ok(Ok(())) => return Ok(updated.effects),
+                Ok(Err(e)) => return Err(Ended::Store(e)),
+                Err(Stop::Lost) => Fault::Restarted,
+                Err(Stop::Fault(fault)) => fault,
+            },
+            Err(fault) => fault,
+        };
+        if self.shell.restore().is_err() {
+            return Err(Ended::Lost);
+        }
+        self.fail(input, fault, Some(since))
     }
 
-    fn update(&mut self, state: State, input: Input) -> Result<(State, Vec<Effect>), StoreError> {
-        let engine: &dyn drsh::Engine = &self.engine;
-        self.session.update::<Drsh>(state, input, Some(engine))
+    fn fail(
+        &mut self,
+        input: Input,
+        fault: Fault,
+        since: Option<u64>,
+    ) -> Result<Vec<Effect>, Ended> {
+        let kernel = self.computer.kernel.clone();
+        let id = self.id;
+        let kept = since.filter(|_| kernel.abort(id).is_ok());
+        let since = match kept {
+            Some(since) => since,
+            None => match kernel.begin(id, &input, true) {
+                Ok(Ok(since)) => since,
+                Ok(Err(e)) => return Err(Ended::Store(e)),
+                Err(_) => return Err(Ended::Lost),
+            },
+        };
+        let updated = self
+            .shell
+            .update(input, since, Some(fault))
+            .map_err(|_| Ended::Lost)?;
+        match kernel.finish(id, &updated.left) {
+            Ok(Ok(())) => Ok(updated.effects),
+            Ok(Err(e)) => Err(Ended::Store(e)),
+            Err(Stop::Lost) => Err(Ended::Lost),
+            Err(Stop::Fault(_)) => Err(Ended::Lost),
+        }
+    }
+
+    fn touched(&self) {
+        self.computer.kernel.touched(self.id);
     }
 
     fn killed_by(&self) -> Option<u64> {
-        self.session.killed_by()
+        self.computer.kernel.killed_by(self.id)
+    }
+}
+
+impl Drop for DreamHost {
+    fn drop(&mut self) {
+        self.computer.kernel.close(self.id);
+        self.computer.terminals.set(self.id, None);
     }
 }
 
@@ -328,6 +492,16 @@ pub async fn refuse(mut socket: WebSocket) {
     let _ = socket.send(Message::Close(Some(close))).await;
 }
 
+/// Refuse a socket because its session did not start: say why, and close
+/// it.
+pub async fn refuse_failed(mut socket: WebSocket, why: String) {
+    let note = Role::ErrorTitle.paint(&format!("Session refused: it did not start ({why})."));
+    let _ = socket
+        .send(Message::Text(format!("{note}\r\n").into()))
+        .await;
+    let _ = socket.send(Message::Close(None)).await;
+}
+
 fn start_input(client: Client) -> Input {
     let stamp = env!("DREAM_BUILD_STAMP");
     Input::Start {
@@ -351,7 +525,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     // with the keys typed before it, as a running line drops them.
     let mut drop_ctrl_c = false;
     // The page keeps the key, to go on with this session when it reconnects.
-    let key = serde_json::json!({ "session": host.session.key() }).to_string();
+    let key = serde_json::json!({ "session": host.key }).to_string();
     if socket
         .send(Message::Binary(key.into_bytes().into()))
         .await
@@ -359,11 +533,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     {
         return;
     }
-    let mut host = host;
-    let first = host.first_state();
-    let Some((mut host, mut state, effects)) =
-        update(&mut socket, host, first, start, &mut queue).await
-    else {
+    let Some((mut host, effects)) = update(&mut socket, host, start, &mut queue).await else {
         return;
     };
     if apply(&mut socket, &mut timer, effects).await.is_err() {
@@ -412,13 +582,13 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
             }
         };
         if matches!(input, Input::Keys(_)) {
-            host.session.touched();
+            host.touched();
         }
         // A Ctrl-C in the update's own keys is the editor's, not a stop.
         let own_ctrl_c = matches!(&input, Input::Keys(keys) if keys.contains('\x03'));
         let interrupt = host.interrupt.clone();
         let effects;
-        (host, state, effects) = match update(&mut socket, host, state, input, &mut queue).await {
+        (host, effects) = match update(&mut socket, host, input, &mut queue).await {
             Some(done) => done,
             None => return,
         };
@@ -488,14 +658,13 @@ fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next
 async fn update(
     socket: &mut WebSocket,
     mut host: DreamHost,
-    state: State,
     input: Input,
     queue: &mut VecDeque<Received>,
-) -> Option<(DreamHost, State, Vec<Effect>)> {
+) -> Option<(DreamHost, Vec<Effect>)> {
     let interrupt = host.interrupt.clone();
-    let kernel = host.kernel.clone();
+    let computer = host.computer.clone();
     let mut task = tokio::task::spawn_blocking(move || {
-        let done = host.update(state, input);
+        let done = host.update(input);
         (host, done)
     });
     let mut open = true;
@@ -503,14 +672,14 @@ async fn update(
         tokio::select! {
             done = &mut task => {
                 return match done {
-                    Ok((host, Ok((state, effects)))) => Some((host, state, effects)),
+                    Ok((host, Ok(effects))) => Some((host, effects)),
                     Err(_) => {
-                        let why = after_panic(kernel).await;
+                        let why = after_panic(computer).await;
                         end_session(socket, &why).await;
                         None
                     }
                     Ok((_, Err(e))) => {
-                        end_session(socket, &e.to_string()).await;
+                        end_session(socket, &e.why()).await;
                         None
                     }
                 };
@@ -534,8 +703,8 @@ async fn update(
     clippy::disallowed_methods,
     reason = "the session's update: the reload after a panic in it"
 )]
-async fn after_panic(kernel: Arc<Kernel>) -> String {
-    let reload = tokio::task::spawn_blocking(move || kernel.recover());
+async fn after_panic(computer: Arc<Computer>) -> String {
+    let reload = tokio::task::spawn_blocking(move || computer.kernel.recover());
     if matches!(reload.await, Ok(true)) {
         BUG.to_owned()
     } else {
@@ -581,7 +750,6 @@ async fn apply(
 /// starts at the first call, and again after `kill` ends it or a call fails.
 pub struct Agent {
     host: DreamHost,
-    state: State,
 }
 
 /// Why an agent's call has no reply.
@@ -593,9 +761,10 @@ pub enum AgentError {
 }
 
 impl AgentError {
-    fn store(e: &StoreError) -> AgentError {
+    fn ended(e: &Ended) -> AgentError {
         AgentError::Ended(format!(
-            "Dream could not save this call ({e}). Nothing of it was saved."
+            "Dream could not save this call ({}). Nothing of it was saved.",
+            e.why()
         ))
     }
 }
@@ -605,11 +774,17 @@ pub type AgentSlot = tokio::sync::Mutex<Option<Agent>>;
 
 impl Agent {
     async fn start(computer: Arc<Computer>) -> Result<Agent, AgentError> {
-        let mut host = DreamHost::new(computer, Size::default(), None, Client::Agent)
-            .map_err(|Full| AgentError::Full)?;
-        let first = host.first_state();
-        let (host, state, _) = step(host, first, start_input(Client::Agent)).await?;
-        Ok(Agent { host, state })
+        let host =
+            DreamHost::new(computer, Size::default(), None, Client::Agent).map_err(|refusal| {
+                match refusal {
+                    Refusal::Full => AgentError::Full,
+                    Refusal::Failed(why) => AgentError::Ended(format!(
+                        "the agents' session did not start ({why}). Nothing of this call was saved."
+                    )),
+                }
+            })?;
+        let (host, _) = step(host, start_input(Client::Agent)).await?;
+        Ok(Agent { host })
     }
 }
 
@@ -630,15 +805,12 @@ pub async fn call(
         Some(agent) if agent.host.killed_by().is_none() => agent,
         _ => Agent::start(computer.clone()).await?,
     };
-    let Agent {
-        mut host,
-        mut state,
-    } = agent;
-    host.session.touched();
+    let Agent { mut host } = agent;
+    host.touched();
     let mut input = Input::Request(request);
     loop {
         let effects;
-        (host, state, effects) = step(host, state, input).await?;
+        (host, effects) = step(host, input).await?;
         let mut timer = None;
         let mut reply = None;
         for effect in effects {
@@ -649,7 +821,7 @@ pub async fn call(
             }
         }
         if let Some(reply) = reply {
-            *slot = Some(Agent { host, state });
+            *slot = Some(Agent { host });
             return Ok(reply);
         }
         let Some((id, after_ms)) = timer else {
@@ -673,22 +845,18 @@ pub async fn call(
     clippy::disallowed_methods,
     reason = "the session's update: the one place a line runs, off the tokio workers"
 )]
-async fn step(
-    mut host: DreamHost,
-    state: State,
-    input: Input,
-) -> Result<(DreamHost, State, Vec<Effect>), AgentError> {
-    let kernel = host.kernel.clone();
+async fn step(mut host: DreamHost, input: Input) -> Result<(DreamHost, Vec<Effect>), AgentError> {
+    let computer = host.computer.clone();
     let task = tokio::task::spawn_blocking(move || {
-        let done = host.update(state, input);
+        let done = host.update(input);
         (host, done)
     });
     match task.await {
-        Ok((host, Ok((state, effects)))) => Ok((host, state, effects)),
-        Ok((_, Err(e))) => Err(AgentError::store(&e)),
+        Ok((host, Ok(effects))) => Ok((host, effects)),
+        Ok((_, Err(e))) => Err(AgentError::ended(&e)),
         Err(_) => Err(AgentError::Ended(format!(
             "Dream could not save this call ({}). Nothing of it was saved.",
-            after_panic(kernel).await
+            after_panic(computer).await
         ))),
     }
 }

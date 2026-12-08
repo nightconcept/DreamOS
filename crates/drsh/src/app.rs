@@ -28,6 +28,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use dream_kernel::budget;
+use serde::{Deserialize, Serialize};
 
 use crate::Time;
 use crate::builtins;
@@ -48,7 +49,7 @@ pub const MAX_SOURCE: usize = 64 * 1024;
 pub use dream_kernel::abi::AppSource;
 
 /// The limits of one sandbox.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Limits {
     /// The most time the sandbox may run, from its start.
     pub time: Duration,
@@ -57,7 +58,7 @@ pub struct Limits {
 }
 
 /// What one sandbox runs with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Env {
     /// The recorded clock: `Date` and `Date.now()` give this moment.
     pub now: Time,
@@ -67,7 +68,7 @@ pub struct Env {
 }
 
 /// The type a param takes, from `params: { top: { type: "int" } }`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ParamType {
     Any,
     String,
@@ -145,7 +146,7 @@ impl ParamType {
 }
 
 /// One param of an app.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Param {
     pub name: String,
     pub kind: ParamType,
@@ -156,7 +157,7 @@ pub struct Param {
 }
 
 /// An app's definition, from `command({ name, description, params, run })`.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppInfo {
     pub name: String,
     pub description: String,
@@ -165,14 +166,14 @@ pub struct AppInfo {
 }
 
 /// A place in `main.ts`: 1-based line and column (in characters).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub line: usize,
     pub column: usize,
 }
 
 /// Why an app did not give a value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AppError {
     /// `main.ts` is not valid TypeScript, or uses what an app may not
     /// (`import`).
@@ -211,7 +212,7 @@ pub trait Engine: Send + Sync {
 }
 
 /// An app that [`Engine::load`] compiled.
-pub trait Loaded {
+pub trait Loaded: Send + Sync {
     fn info(&self) -> &AppInfo;
     /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
     /// record, one field per param) and `input`, and give a copy of its

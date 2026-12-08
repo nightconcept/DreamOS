@@ -8,6 +8,8 @@
 //! Every call goes through the kernel's dispatch, which checks the
 //! calling process's capability for it ([`Schema::cap`]) first.
 
+use serde::{Deserialize, Serialize};
+
 use crate::version::{Supported, Version};
 
 /// The version of the syscall ABI that this kernel defines.
@@ -17,7 +19,7 @@ pub const VERSION: Version = Version::new(1, 0);
 pub const SUPPORTED: Supported = Supported(&[VERSION]);
 
 /// The terminal size in cells.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
@@ -31,14 +33,14 @@ impl Default for Size {
 
 /// A moment, as the host clock records it: Unix time in milliseconds, and
 /// the local offset from UTC in minutes at that moment.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Time {
     pub unix_ms: i64,
     pub offset_min: i32,
 }
 
 /// The kind of client a session runs in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Client {
     /// The web terminal (`/ws/terminal`).
     Browser,
@@ -67,21 +69,21 @@ impl Client {
 }
 
 /// One session start: when, and from which client.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Login {
     pub at: Time,
     pub client: Client,
 }
 
 /// What a filesystem entry is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FsKind {
     File,
     Dir,
 }
 
 /// One entry of Dream's filesystem.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsEntry {
     /// The last part of the path (`/` for the root).
     pub name: String,
@@ -93,7 +95,7 @@ pub struct FsEntry {
 
 /// Why a filesystem call failed. The shell turns it into a message that
 /// names the path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FsError {
     /// The path, or its folder, does not exist.
     NotFound,
@@ -130,7 +132,7 @@ pub enum FsError {
 }
 
 /// How a line that may have changed the filesystem ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LineEnd {
     /// It ran: keep its changes.
     Commit,
@@ -143,7 +145,7 @@ pub enum LineEnd {
 }
 
 /// One Dream process.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proc {
     pub id: u64,
     /// The kind of process. A session is its client: `browser`.
@@ -154,7 +156,7 @@ pub struct Proc {
 }
 
 /// An app's `main.ts`, as the kernel read it from `/apps`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSource {
     /// The app's name: its folder's name.
     pub name: String,
@@ -174,7 +176,7 @@ pub fn is_app_name(name: &str) -> bool {
 }
 
 /// What a process reacts to: the messages the kernel delivers to it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Input {
     /// A new session: print the greeting and the first prompt. `version` is
     /// the version, like `0.1.0`. `stamp` is the dev build's commit date and
@@ -198,7 +200,7 @@ pub enum Input {
 /// is the line itself, and the others are `cat`, `save --force`, `ls`,
 /// `rm` and `sys` on the path they name. A relative path starts at the
 /// session's folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Request {
     /// `shell.run`: a line, as if typed and entered. It goes in the history.
     Run(String),
@@ -218,7 +220,7 @@ pub enum Request {
 pub type Reply = Result<Answer, Failure>;
 
 /// What a request gave.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answer {
     /// The value as plain JSON (as `to json` writes it): `null` for
     /// nothing, and for a value that JSON has no form for (a float that is
@@ -230,7 +232,7 @@ pub struct Answer {
 }
 
 /// Why a request failed: a shell error.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Failure {
     /// The error's name, like `drsh::fs::not_found`.
     pub name: String,
@@ -241,7 +243,7 @@ pub struct Failure {
 }
 
 /// What a process asks the supervisor to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Effect {
     /// Write this text (with ANSI escapes) to the terminal.
     Output(String),
@@ -335,7 +337,7 @@ pub trait Host {
 
 /// A capability: the right to make one group of syscalls. The kernel
 /// checks the calling process's capabilities on every call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Cap {
     /// Read the clocks.
     Clock,

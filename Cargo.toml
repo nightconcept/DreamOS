@@ -11,3 +11,32 @@ license = "MIT OR Apache-2.0"
 # means the same in `just test` as in a release.
 [profile.dev.package.rquickjs-sys]
 opt-level = 3
+
+# Wasmtime's compiler, optimized in dev builds too, so a dev `dream` compiles
+# kernel.wasm and shell.wasm at boot in about the time a release does.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3

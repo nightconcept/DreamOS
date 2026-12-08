@@ -4,7 +4,9 @@
 # rebuilds only the workspace crates.
 
 FROM rust:1.100.1-alpine AS chef
+# wasm32: crates/dream/build.rs builds the built-in kernel.wasm and shell.wasm.
 RUN apk add --no-cache musl-dev \
+    && rustup target add wasm32-unknown-unknown \
     && cargo install cargo-chef --locked --version 0.1.78
 # Strip symbols to keep the image small. Set here so `cook` and `build` share it.
 ENV CARGO_PROFILE_RELEASE_STRIP=symbols

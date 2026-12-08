@@ -19,22 +19,11 @@
 //! `wait-mid-commit` and `wait-after-commit` are the same four points in
 //! that transition of the waiting line that holds `<text>`.
 //!
-//! Three points panic instead of killing (a test of the panic path, see
-//! "Panics" in `session.rs`):
-//!
-//! - `panic-in-line`: in the line, as it writes a file, before the
-//!   filesystem changes. drsh's per-line guard catches the panic: the line
-//!   fails with one error, and its earlier changes are undone.
-//! - `panic-in-change`: inside a change of Dream's filesystem, after the
-//!   tree changed and before the change is logged for its undo. drsh's
-//!   per-line guard catches the panic.
-//! - `panic-in-commit`: after the line's changes are staged, before the
-//!   store commit, with the computer locked. Nothing catches it: the
-//!   session's update thread ends.
-//!
 //! `DREAM_FAULT=clock-jump:<minutes>` is not a point: each reading of the
 //! wall clock is `<minutes>` later than the one before, as if the clock
 //! jumped forward (NTP, a resume from sleep) between any two readings.
+
+use dream_kernel::host::Boundary;
 
 /// A durability boundary of a transition, or a place to panic.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +35,46 @@ pub enum Point {
     PanicInLine,
     PanicInChange,
     PanicInCommit,
+    KernelTrap,
+    KernelFuel,
+    ShellFuel,
+}
+
+/// What the kernel's probe at a boundary does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    /// Go on.
+    Go,
+    /// Fail the line that runs: a host call of its syscall failed.
+    FailLine,
+    /// Trap the kernel.
+    Trap,
+}
+
+/// The probe at each boundary of a transition (`dream_kernel::host::Boundary`).
+pub fn probe(boundary: Boundary<'_>) -> Probe {
+    match boundary {
+        Boundary::Accepted { data, waiting } => {
+            arm(data, waiting);
+            hit(Point::Accept);
+        }
+        Boundary::Write => {
+            if take(Point::KernelTrap) {
+                return Probe::Trap;
+            }
+            if take(Point::PanicInLine) {
+                return Probe::FailLine;
+            }
+        }
+        Boundary::Change => hit(Point::PanicInChange),
+        Boundary::BeforeCommit => {
+            hit(Point::PanicInCommit);
+            hit(Point::BeforeCommit);
+        }
+        Boundary::AfterCommit => hit(Point::AfterCommit),
+        Boundary::End => disarm(),
+    }
+    Probe::Go
 }
 
 #[cfg(debug_assertions)]
@@ -75,6 +104,9 @@ mod imp {
                 "panic-in-line" => Point::PanicInLine,
                 "panic-in-change" => Point::PanicInChange,
                 "panic-in-commit" => Point::PanicInCommit,
+                "kernel-trap" => Point::KernelTrap,
+                "kernel-fuel" => Point::KernelFuel,
+                "shell-fuel" => Point::ShellFuel,
                 _ => return None,
             };
             (!text.is_empty()).then(|| (point, text.to_owned(), wait))
@@ -100,7 +132,7 @@ mod imp {
     pub fn hit(point: Point) {
         if ARMED.get() && plan().is_some_and(|(p, _, _)| *p == point) {
             match point {
-                Point::PanicInLine | Point::PanicInChange | Point::PanicInCommit => {
+                Point::PanicInChange | Point::PanicInCommit => {
                     // Once: the panic path itself must not panic again.
                     ARMED.set(false);
                     panic!("DREAM_FAULT: a test panic at {point:?}");
@@ -108,6 +140,15 @@ mod imp {
                 _ => kill(),
             }
         }
+    }
+
+    /// Is this transition armed for `point`? Once: it disarms.
+    pub fn take(point: Point) -> bool {
+        let hit = ARMED.get() && plan().is_some_and(|(p, _, _)| *p == point);
+        if hit {
+            ARMED.set(false);
+        }
+        hit
     }
 
     #[cfg(unix)]
@@ -126,7 +167,7 @@ mod imp {
 }
 
 #[cfg(debug_assertions)]
-pub use imp::{arm, disarm, hit};
+pub use imp::{arm, disarm, hit, take};
 
 /// How far `DREAM_FAULT=clock-jump:<minutes>` moves this reading of the
 /// wall clock, in milliseconds: one jump more than the reading before.
@@ -162,3 +203,8 @@ pub fn disarm() {}
 
 #[cfg(not(debug_assertions))]
 pub fn hit(_point: Point) {}
+
+#[cfg(not(debug_assertions))]
+pub fn take(_point: Point) -> bool {
+    false
+}

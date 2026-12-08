@@ -5,8 +5,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Build the exports and imports of shell.wasm (with --target wasm32-unknown-unknown).
+module = []
+
 [dependencies]
 dream-kernel = { path = "../dream-kernel" }
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 toml = { version = "1.2.3", features = ["preserve_order"] }
 unicode-width = "0.2.3"

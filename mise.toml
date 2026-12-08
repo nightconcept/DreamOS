@@ -1,5 +1,5 @@
 [tools]
-rust = "1.100.1"      # latest stable on 2026-12-04; pinned for reproducible builds
+rust = { version = "1.100.1", targets = "wasm32-unknown-unknown" } # latest stable on 2026-12-04; pinned for reproducible builds; wasm32 for kernel.wasm and shell.wasm
 python = "3.13.14"    # shared with other repos (ledger) to save space
 node = "24.18.0"      # Playwright browser tests only
 just = "latest"

@@ -18,11 +18,14 @@ mod hello;
     reason = "the host disk (DREAM_HOME): the one module that reads and writes it"
 )]
 mod home;
+mod kernel;
 mod listen;
 mod mcp;
 mod rpc;
 mod session;
+mod shell;
 mod store;
+mod vm;
 mod web;
 
 use std::io::Write;
@@ -72,6 +75,10 @@ enum Command {
         json: bool,
     },
     #[command(
+        about = "Start the Dream server with the kernel and shell built into this dream, even if the active kernel cannot start. Takes the flags of `up`"
+    )]
+    Rescue(UpArgs),
+    #[command(
         about = "Bridge MCP over stdio to the running Dream's /mcp, for clients that speak only stdio"
     )]
     Mcp,
@@ -116,8 +123,9 @@ fn main() -> ExitCode {
     let started = clock::monotonic();
     let cli = Cli::parse();
     let done = match cli.command {
-        Some(Command::Up(args)) => up(&args, started).map(|()| true),
-        None => up(&cli.up, started).map(|()| true),
+        Some(Command::Up(args)) => up(&args, session::Boot::Active, started).map(|()| true),
+        None => up(&cli.up, session::Boot::Active, started).map(|()| true),
+        Some(Command::Rescue(args)) => up(&args, session::Boot::Rescue, started).map(|()| true),
         Some(Command::Run { line, json }) => {
             home::resolve().and_then(|home| client::run(&home, &line, json))
         }
@@ -136,17 +144,21 @@ fn main() -> ExitCode {
     }
 }
 
-fn up(args: &UpArgs, started: Instant) -> Result<(), String> {
+fn up(args: &UpArgs, boot: session::Boot, started: Instant) -> Result<(), String> {
     let home = home::resolve()?;
     home::prepare(&home)?;
     let config = home::Config::load(&home)?;
-    let runtime = tokio::runtime::Runtime::new()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(vm::THREAD_STACK)
+        .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    runtime.block_on(serve(args, &config, &home, started))
+    runtime.block_on(serve(args, boot, &config, &home, started))
 }
 
 async fn serve(
     args: &UpArgs,
+    boot: session::Boot,
     config: &home::Config,
     home: &Path,
     started: Instant,
@@ -162,8 +174,9 @@ async fn serve(
     // The computer boots before dream listens, so a second dream on the
     // same DREAM_HOME stops before it takes a port. It boots before dream
     // says it is ready.
-    let (computer, apps_move) = session::Computer::new(home.join("computers").join("default"))?;
-    let apps_lines = apps_move.map(|m| m.lines()).unwrap_or_default();
+    let booted = session::Computer::boot(home.join("computers").join("default"), boot)?;
+    let computer = booted.computer;
+    let apps_lines = booted.apps.map(|m| m.lines()).unwrap_or_default();
     let token = home::token(home)?;
     let listen::Listeners {
         first,
@@ -202,6 +215,7 @@ async fn serve(
         &urls,
         home,
         &apps_lines,
+        booted.kernel.as_deref(),
     )
     .map_err(|e| format!("cannot write the banner: {e}"))?;
     // println! flushes on the newline only for a terminal; a pipe (the e2e
@@ -236,7 +250,10 @@ async fn serve(
                 drsh::Client::Browser,
             ) {
                 Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
-                Err(session::Full) => upgrade.on_upgrade(session::refuse),
+                Err(session::Refusal::Full) => upgrade.on_upgrade(session::refuse),
+                Err(session::Refusal::Failed(why)) => {
+                    upgrade.on_upgrade(move |socket| session::refuse_failed(socket, why))
+                }
             };
             std::future::ready::<Response>(response)
         };

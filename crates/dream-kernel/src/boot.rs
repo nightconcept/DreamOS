@@ -15,6 +15,8 @@
 //! commented `/config/shell.toml` if there is none, empties `/tmp`, and
 //! stages that as one unit. Everything else it keeps.
 
+use serde::{Deserialize, Serialize};
+
 use crate::abi::{FsError, FsKind, LineEnd, Time};
 use crate::fs::{Fs, TOP, describe};
 
@@ -82,6 +84,7 @@ fn make_layout(fs: &mut Fs, now: Time) -> Result<(), String> {
 /// An app of the old host folder of apps, `computers/default/apps/<name>/`,
 /// that the supervisor read once to move it into Dream's own `/apps`
 /// (F5-01).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OldApp {
     pub name: String,
     /// The text of its `main.ts`, or why it cannot be moved.
@@ -89,6 +92,7 @@ pub struct OldApp {
 }
 
 /// What [`move_apps`] did with one app of the old host folder.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Outcome {
     /// It is now `/apps/<name>/main.ts`.
     Moved(String),

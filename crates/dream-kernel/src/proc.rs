@@ -1,19 +1,19 @@
 //! The process and session table: the open sessions, each a process of
 //! the computer with an id (from 1 in each run), a kind, a key to its saved
-//! state, its capabilities and its terminal. `ps` lists it, and `kill` ends
+//! state and its capabilities. `ps` lists it, and `kill` ends
 //! one of them.
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
 
 use crate::abi::{Caps, Client, Proc, Time};
-use crate::host::Terminal;
 
 /// The most sessions open at once. One more is refused with [`Full`].
 pub const MAX_SESSIONS: usize = 64;
 
 /// [`MAX_SESSIONS`] are open: a new session is refused.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Full;
 
 /// Is this a session key that a supervisor could have made: 32 lowercase
@@ -28,7 +28,6 @@ struct Open {
     caps: Caps,
     started: Time,
     last_input_ms: u64,
-    terminal: Arc<dyn Terminal>,
     killed_by: Option<u64>,
 }
 
@@ -39,7 +38,6 @@ pub struct NewProc {
     pub caps: Caps,
     pub started: Time,
     pub now_ms: u64,
-    pub terminal: Arc<dyn Terminal>,
 }
 
 /// The table of open sessions.
@@ -68,6 +66,14 @@ impl ProcTable {
         }
         self.next = self.next.saturating_add(1);
         let id = self.next;
+        self.adopt(id, new);
+        Ok(id)
+    }
+
+    /// Put back the session `id`, open before the kernel restarted, with
+    /// the same id. Later sessions get higher ids.
+    pub fn adopt(&mut self, id: u64, new: NewProc) {
+        self.next = self.next.max(id);
         self.open.insert(
             id,
             Open {
@@ -76,11 +82,9 @@ impl ProcTable {
                 caps: new.caps,
                 started: new.started,
                 last_input_ms: new.now_ms,
-                terminal: new.terminal,
                 killed_by: None,
             },
         );
-        Ok(id)
     }
 
     /// The session `id` ended.
@@ -118,16 +122,22 @@ impl ProcTable {
             .collect()
     }
 
-    /// `by` ends the session `id`: it is marked, and its terminal hangs
-    /// up. `false` if there is no such session.
+    /// `by` ends the session `id`: it is marked, and the caller hangs up
+    /// its terminal. `false` if there is no such session.
     pub fn kill(&mut self, id: u64, by: u64) -> bool {
         match self.open.get_mut(&id) {
             Some(open) => {
                 open.killed_by = Some(by);
-                open.terminal.hang_up();
                 true
             }
             None => false,
         }
+    }
+
+    /// The process with this id, if it is open: its key, kind and start.
+    pub fn get(&self, id: u64) -> Option<(&str, Client, Time)> {
+        self.open
+            .get(&id)
+            .map(|o| (o.key.as_str(), o.kind, o.started))
     }
 }

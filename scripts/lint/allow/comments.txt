@@ -70,27 +70,14 @@ crates/dream/src/fault.rs	//!
 crates/dream/src/fault.rs	//!
 crates/dream/src/fault.rs	//!
 crates/dream/src/fault.rs	//!
-crates/dream/src/fault.rs	//!
-crates/dream/src/fault.rs	//!
-crates/dream/src/fault.rs	//!   fails with one error, and its earlier changes are undone.
-crates/dream/src/fault.rs	//!   filesystem changes. drsh's per-line guard catches the panic: the line
-crates/dream/src/fault.rs	//!   per-line guard catches the panic.
-crates/dream/src/fault.rs	//!   session's update thread ends.
-crates/dream/src/fault.rs	//!   store commit, with the computer locked. Nothing catches it: the
-crates/dream/src/fault.rs	//!   tree changed and before the change is logged for its undo. drsh's
-crates/dream/src/fault.rs	//! "Panics" in `session.rs`):
 crates/dream/src/fault.rs	//! - `accept`: the input is in the journal, and has not run.
 crates/dream/src/fault.rs	//! - `after-commit`: it committed; its output has not been sent.
 crates/dream/src/fault.rs	//! - `before-commit`: it ran in memory; its transaction has not begun.
 crates/dream/src/fault.rs	//! - `mid-commit`: its transaction holds every write, but has not committed.
-crates/dream/src/fault.rs	//! - `panic-in-change`: inside a change of Dream's filesystem, after the
-crates/dream/src/fault.rs	//! - `panic-in-commit`: after the line's changes are staged, before the
-crates/dream/src/fault.rs	//! - `panic-in-line`: in the line, as it writes a file, before the
 crates/dream/src/fault.rs	//! A line that waits (`sleep`) commits its files in a later transition,
 crates/dream/src/fault.rs	//! A30): kill the process at one durability boundary of one transition, or
 crates/dream/src/fault.rs	//! Fault injection for the store conformance suite (PRD R-07, A08–A10,
 crates/dream/src/fault.rs	//! Only debug builds have it. In a release build every function here is
-crates/dream/src/fault.rs	//! Three points panic instead of killing (a test of the panic path, see
 crates/dream/src/fault.rs	//! `<text>`. The points, in the order a transition meets them:
 crates/dream/src/fault.rs	//! `DREAM_FAULT=<point>:<text>` kills the process (SIGKILL on Unix, an abort
 crates/dream/src/fault.rs	//! `DREAM_FAULT=clock-jump:<minutes>` is not a point: each reading of the
@@ -187,7 +174,6 @@ crates/dream/src/session.rs	/// A socket message, as `socket.recv()` gives it.
 crates/dream/src/session.rs	/// Ctrl-C for this session's app calls.
 crates/dream/src/session.rs	/// End the session because its update saved nothing, and say why.
 crates/dream/src/session.rs	/// Run one update on a blocking thread, and read the socket while it runs:
-crates/dream/src/session.rs	/// Runs the apps, and stops them on Ctrl-C.
 crates/dream/src/session.rs	/// Tell the page that another session ended this one, and close the socket.
 crates/dream/src/session.rs	/// The close code of a refused socket: 1013, "try again later".
 crates/dream/src/session.rs	/// The meaning of a socket message. After a Ctrl-C that stopped an app

@@ -9,8 +9,10 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+
 /// One version of an interface.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Version {
     pub major: u16,
     pub minor: u16,
