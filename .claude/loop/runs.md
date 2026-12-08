@@ -324,3 +324,9 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 02:49 | F9-02 | implementer | opus | item/F9-02 | done 9e32af6 (just ready READY; fuel caps unmeasured)
 - 2026-12-08 02:49 | F9-02 | reviewer | opus | item/F9-02 | started r1; pushed item/F9-02 and started CI on 9e32af6
 - 2026-12-08 02:50 | F9-02 | reviewer | opus | item/F9-02 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 03:12 | F9-02 | orchestrator | - | item/F9-02 | CI red on 9e32af6: Windows cannot start the built-in shell (all fuel consumed); kept for the r1 merge as P0
+- 2026-12-08 03:14 | F9-02 | reviewer | sonnet | item/F9-02 | seat sonnet r1: PASS (boot 0.15s -> 1.3s dev P2)
+- 2026-12-08 03:28 | F9-02 | reviewer | opus | item/F9-02 | seat opus r1: CHANGES_REQUESTED (P1: a kernel trap fails a waiting line in another session as files_changed)
+- 2026-12-08 03:29 | F9-02 | reviewer | fable | item/F9-02 | seat fable r1: CHANGES_REQUESTED (P1: fault fails whole paste; silent loss of waiting line; rescue reads stored kernel; docs)
+- 2026-12-08 03:31 | F9-02 | reviewer | opus | item/F9-02 | CHANGES_REQUESTED r1 (panel + CI: Windows cannot boot (fuel); trap breaks other sessions' waiting lines; paste; rescue reads stored kernel)
+- 2026-12-08 03:31 | F9-02 | fixer | opus | item/F9-02 | started r1
