@@ -476,9 +476,10 @@ tested outside Dream. Only the artifact and its test receipt pass in through
 the port (decision 0008).
 
 ### F9-01 · Extract the DreamKernel and the syscall ABI
-- status: todo
+- status: implementing
 - deps: F5-02
 - model: opus
+- review: panel
 - done when:
   - A pure crate, `crates/dream-kernel`, holds the system's rules. They move there from the supervisor and drsh:
     - syscall dispatch, with a capability check on every call

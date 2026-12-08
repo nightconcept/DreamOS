@@ -301,3 +301,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-07 23:25 | F5-02 | reviewer | opus | item/F5-02 | started r1; pushed item/F5-02 and started CI on 3ea85a7
 - 2026-12-07 23:30 | F5-02 | reviewer | opus | item/F5-02 | PASS r1
 - 2026-12-07 23:56 | F5-02 | merge | - | item/F5-02 | PASS r1, merged da3eb34; 4 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F5-02-20261207-235307.log; flaky kept: ci-2026-12-06-02.md
+- 2026-12-07 23:56 | F9-01 | implementer | opus | item/F9-01 | started
+- 2026-12-07 23:56 | F6-01 | implementer | opus | item/F6-01 | started
+- 2026-12-07 23:56 | F6-01 | orchestrator | - | item/F6-01 | start undone: held to todo until F9-01 lands (same code)
