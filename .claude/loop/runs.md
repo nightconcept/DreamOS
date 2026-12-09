@@ -380,3 +380,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 22:13 | F9-04 | reviewer | opus | item/F9-04 | r4 started: opus reviewer + codex seat (gpt-6.2-sol, medium)
 - 2026-12-08 22:58 | F9-04 | reviewer | opus | item/F9-04 | PASS r4
 - 2026-12-09 05:10 | F9-08 | implementer | opus | item/F9-08 | started
+- 2026-12-09 06:56 | F9-08 | implementer | opus | item/F9-08 | done 0e3a91b (cause: kernel/shell compiled at every boot; now precompiled at build; Windows e2e 990s->293s; CI green)
+- 2026-12-09 06:56 | F9-08 | reviewer | opus | item/F9-08 | started r1; CI already success on 0e3a91b: https://github.com/nightconcept/DreamOS/actions/runs/48327289907
