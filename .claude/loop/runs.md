@@ -371,3 +371,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 18:11 | F9-04 | orchestrator | - | item/F9-04 | CI red on dad9c72: Windows a_kernel_that_traps_in_its_watch_window_is_rolled_back_automatically (still staged); held for the r2 verdict
 - 2026-12-08 18:31 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r2 (P1 kernel rollback lets the next line run on the old kernel; + Windows CI auto-rollback still staged)
 - 2026-12-08 18:31 | F9-04 | fixer | sonnet | item/F9-04 | started r2
+- 2026-12-08 19:36 | F9-04 | fixer | opus | item/F9-04 | done r2 71574da (rollback holds next input; trap updates record on its thread; Windows blocked by known apps.rs flakes x4)
+- 2026-12-08 19:37 | F9-04 | reviewer | opus | item/F9-04 | started r3; pushed item/F9-04 and started CI on 71574da
