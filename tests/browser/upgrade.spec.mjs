@@ -24,7 +24,19 @@ test.afterEach(async () => {
   dream = undefined;
   if (supervisor) await expect.poll(() => alive(supervisor), { timeout: 15_000 }).toBe(false);
   supervisor = undefined;
-  removeHome(home);
+  await expect
+    .poll(
+      () => {
+        try {
+          removeHome(home);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
 });
 
 function alive(pid) {
