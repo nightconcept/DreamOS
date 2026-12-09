@@ -9,12 +9,14 @@ use wasmtime::{
 pub const KERNEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kernel.wasm"));
 /// The shell built into this binary: the sealed drsh of this release.
 pub const SHELL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.wasm"));
-const COMPILED: [(&[u8], &[u8]); 2] = [
+const COMPILED: [(&str, &[u8], &[u8]); 2] = [
     (
+        "kernel",
         KERNEL,
         include_bytes!(concat!(env!("OUT_DIR"), "/kernel.cwasm")),
     ),
     (
+        "shell",
         SHELL,
         include_bytes!(concat!(env!("OUT_DIR"), "/shell.cwasm")),
     ),
@@ -57,9 +59,9 @@ pub fn compile(engine: &Engine, bytes: &[u8]) -> Result<Module, String> {
 }
 
 fn compiled_by_the_build(engine: &Engine, bytes: &[u8]) -> Option<Module> {
-    let (_, code) = COMPILED
+    let (name, _, code) = COMPILED
         .iter()
-        .find(|(wasm, code)| *wasm == bytes && !code.is_empty())?;
+        .find(|(_, wasm, code)| *wasm == bytes && !code.is_empty())?;
     // SAFETY: `code` is what `Engine::precompile_module` of this same
     // Wasmtime made from these exact bytes in the build script, and it is
     // part of this binary; Wasmtime checks that its settings fit `engine`.
@@ -67,7 +69,7 @@ fn compiled_by_the_build(engine: &Engine, bytes: &[u8]) -> Option<Module> {
         Ok(module) => Some(module),
         Err(e) => {
             eprintln!(
-                "dream: the built-in module's compiled code does not fit this Wasmtime ({e}); compiling it now"
+                "dream: the {name} module's compiled code does not fit this Wasmtime ({e}); compiling it now"
             );
             None
         }
