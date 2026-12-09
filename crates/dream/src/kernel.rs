@@ -196,8 +196,34 @@ struct Slot {
 }
 
 /// What became of a watched kernel that stopped: the supervisor went back
-/// to the last known good kernel, and why.
-pub type OnRollback = Box<dyn Fn(String) + Send + Sync>;
+/// to the last known good kernel, why, and what runs now. It is called
+/// while the kernel is locked, so it must not call the kernel.
+pub type OnRollback = Box<dyn Fn(String, Runs) + Send + Sync>;
+
+/// Which kernel modules run and are kept, read in one go.
+pub struct Runs {
+    /// The kernel that runs.
+    pub active: Module,
+    /// The kernel a rollback goes back to.
+    pub good: Option<Module>,
+    /// The kernel that is good after a rollback in the watch window.
+    pub fallback: Option<Module>,
+    /// Is the kernel that runs in its watch window?
+    pub watching: bool,
+}
+
+/// A reservation of the kernel ([`Shared::reserve`]): new updates wait
+/// until it is dropped, also when the thread that holds it panics.
+pub struct Reservation {
+    kernel: Arc<Shared>,
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        self.kernel.lock().swapping = false;
+        self.kernel.turn.notify_all();
+    }
+}
 
 /// The DreamKernel of one computer, shared by its sessions.
 pub struct Shared {
@@ -326,6 +352,20 @@ impl Shared {
                 .is_some_and(|until| clock::monotonic_ms() < until)
     }
 
+    fn runs(slot: &Slot) -> Runs {
+        Runs {
+            active: slot.active.clone(),
+            good: slot.good.clone(),
+            fallback: slot.fallback.clone(),
+            watching: Self::watching(slot),
+        }
+    }
+
+    /// Which kernel runs, and which are kept for a rollback, now.
+    pub fn what_runs(&self) -> Runs {
+        Self::runs(&self.lock())
+    }
+
     fn take_over(&self, slot: &mut Slot) {
         let Some(old) = slot.instance.take() else {
             return;
@@ -377,7 +417,10 @@ impl Shared {
                         "dream: the new DreamKernel stopped in its watch window; Dream went back to the last known good kernel"
                     );
                     if let Some(hook) = self.on_rollback.get() {
-                        hook("it stopped in its watch window".to_owned());
+                        hook(
+                            "it stopped in its watch window".to_owned(),
+                            Self::runs(slot),
+                        );
                     }
                 }
             }
@@ -449,15 +492,17 @@ impl Shared {
     }
 
     /// Hold back every new update (a session's next input, a new session)
-    /// until [`Shared::release`], so that the kernel reaches an event
-    /// boundary. `false` if a swap is already under way.
-    pub fn reserve(&self) -> bool {
+    /// until the [`Reservation`] is dropped, so that the kernel reaches an
+    /// event boundary. `None` if a swap is already under way.
+    pub fn reserve(self: &Arc<Self>) -> Option<Reservation> {
         let mut slot = self.lock();
         if slot.swapping {
-            return false;
+            return None;
         }
         slot.swapping = true;
-        true
+        Some(Reservation {
+            kernel: self.clone(),
+        })
     }
 
     /// Swap the kernel for `module` at an event boundary (after
@@ -469,10 +514,11 @@ impl Shared {
     /// kernel takes over again, and nothing changed. `watch` is how long
     /// a trap rolls back to the old kernel; `None` drops the old kernel
     /// (a rollback, to the kernel a swap replaced). New updates are still
-    /// held back after it: [`Shared::release`] lets them run, once the
-    /// supervisor has recorded what the swap did.
+    /// held back after it: dropping the [`Reservation`] lets them run, once
+    /// the supervisor has recorded what the swap did.
     pub fn swap(
         &self,
+        _reserved: &Reservation,
         module: &Module,
         within: std::time::Duration,
         watch: Option<std::time::Duration>,
@@ -487,10 +533,35 @@ impl Shared {
         swapped
     }
 
-    /// End a reservation ([`Shared::reserve`]): the updates held back run.
-    pub fn release(&self) {
-        self.lock().swapping = false;
+    /// Roll back from `from` to the good kernel at an event boundary (after
+    /// [`Shared::reserve`]), if `from` still runs then: the good kernel is
+    /// the one kept at that moment. `Some` is the kernel that runs after
+    /// it; `None` means nothing changed, because `from` no longer runs or
+    /// there is no good kernel.
+    pub fn roll_back(
+        &self,
+        _reserved: &Reservation,
+        from: &Module,
+        within: std::time::Duration,
+    ) -> Result<Option<Module>, String> {
+        let deadline = clock::monotonic_ms()
+            .saturating_add(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        let guard = self.lock();
+        if !Module::same(&guard.active, from) || guard.good.is_none() {
+            return Ok(None);
+        }
+        let (mut guard, handover) = self.at_boundary(guard, deadline);
+        let rolled = handover.and_then(|handover| {
+            let good = match &guard.good {
+                Some(good) if Module::same(&guard.active, from) => good.clone(),
+                _ => return Ok(None),
+            };
+            self.hand_over(&mut guard, &good, &handover, None)
+                .map(|()| Some(good))
+        });
+        drop(guard);
         self.turn.notify_all();
+        rolled
     }
 
     fn at_boundary<'a>(
@@ -667,12 +738,16 @@ impl Shared {
             .flatten()
     }
 
-    /// End the watch window: the kernel that runs stays, and a trap only
-    /// restarts it.
-    pub fn end_watch(&self) {
+    /// End the watch window of `module`, if it still runs: it stays, and
+    /// a trap only restarts it. `false` if it no longer runs.
+    pub fn end_watch_of(&self, module: &Module) -> bool {
         let mut slot = self.lock();
+        if !Module::same(&slot.active, module) {
+            return false;
+        }
         slot.watched_until_ms = None;
         slot.fallback = None;
+        true
     }
 
     /// Watch the kernel that runs again for `window`, as a kernel just
@@ -685,11 +760,6 @@ impl Shared {
             slot.fallback = fallback;
             slot.watched_until_ms = Some(until(window));
         }
-    }
-
-    /// The kernel a rollback in the watch window leaves as the good one.
-    pub fn fallback(&self) -> Option<Module> {
-        self.lock().fallback.clone()
     }
 
     /// The kernel module a rollback goes back to, if there is one.
