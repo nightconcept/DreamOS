@@ -504,11 +504,12 @@ fn owner_only(_path: &Path) -> Result<(), String> {
 const RUN: &str = "run.json";
 
 /// Write `<home>/run.json`: `{"url": ..., "pid": ...}`, in one step (a temp
-/// file, then a rename), so a reader never sees half of it.
-pub fn write_run(home: &Path, url: &str) -> std::io::Result<()> {
-    let pid = std::process::id();
+/// file, then a rename), so a reader never sees half of it. `pid` is the
+/// process the user started: this one, or the launcher that runs this
+/// supervisor after an upgrade.
+pub fn write_run(home: &Path, url: &str, pid: u32) -> std::io::Result<()> {
     let text = serde_json::json!({ "url": url, "pid": pid }).to_string();
-    let temp = home.join(format!("{RUN}.{pid}.tmp"));
+    let temp = home.join(format!("{RUN}.{}.tmp", std::process::id()));
     let result =
         fs::write(&temp, format!("{text}\n")).and_then(|()| fs::rename(&temp, home.join(RUN)));
     if result.is_err() {
@@ -609,6 +610,174 @@ pub fn read_admin_key(home: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// The most bytes a supervisor binary may have (F9-06).
+pub const MAX_BINARY: u64 = 1 << 30;
+
+fn supervisor_dir(computer: &Path) -> PathBuf {
+    computer.join("supervisor")
+}
+
+/// The bytes of the supervisor binary at `path`: a regular file of at most
+/// [`MAX_BINARY`] bytes.
+pub fn read_binary(path: &Path) -> Result<Vec<u8>, String> {
+    let fail = |e: std::io::Error| format!("cannot read {}: {e}", path.display());
+    let meta = fs::metadata(path).map_err(fail)?;
+    if !meta.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    if meta.len() > MAX_BINARY {
+        return Err(format!(
+            "{} has more than {} MiB, the most a dream binary may have",
+            path.display(),
+            MAX_BINARY >> 20
+        ));
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|file| file.take(MAX_BINARY).read_to_end(&mut bytes))
+        .map_err(fail)?;
+    Ok(bytes)
+}
+
+/// Keep the supervisor binary `bytes`, whose SHA-256 is `sha256`, where
+/// an upgrade starts it: `supervisor/<first 12 hex digits>/dream[.exe]`,
+/// written whole (a temp file, then a rename) and executable. A binary
+/// already kept there with the same bytes stays as it is.
+pub fn stage_binary(computer: &Path, sha256: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let dir = supervisor_dir(computer).join(sha256.get(..12).unwrap_or(sha256));
+    let path = dir.join(format!("dream{}", std::env::consts::EXE_SUFFIX));
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    if fs::read(&path).is_ok_and(|kept| kept == bytes) {
+        return Ok(path);
+    }
+    fs::create_dir_all(&dir).map_err(fail)?;
+    let temp = dir.join(format!("dream.{}.tmp", std::process::id()));
+    let written = File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            executable(&file)
+        })
+        .and_then(|()| fs::rename(&temp, &path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(fail(e));
+    }
+    Ok(path)
+}
+
+#[cfg(unix)]
+fn executable(file: &File) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Unix, where it sets the mode"
+)]
+fn executable(_file: &File) -> std::io::Result<()> {
+    Ok(())
+}
+
+/// Drop the staged supervisor binaries but those in `keep` (the one that
+/// runs and the one before it). One that cannot go (Windows keeps a
+/// running binary) stays until a later upgrade.
+pub fn prune_binaries(computer: &Path, keep: &[&Path]) {
+    let Ok(entries) = fs::read_dir(supervisor_dir(computer)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_dir()) && !keep.iter().any(|k| k.starts_with(&dir))
+        {
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+const UPGRADE_REQUEST: &str = "upgrade.json";
+
+/// Write the upgrade request `text` for the launcher, whole.
+pub fn write_upgrade(computer: &Path, text: &str) -> Result<(), String> {
+    write_whole(&supervisor_dir(computer).join(UPGRADE_REQUEST), text)
+}
+
+/// Take the upgrade request: read it and remove it. `None` if there is
+/// none.
+pub fn take_upgrade(computer: &Path) -> Option<String> {
+    let path = supervisor_dir(computer).join(UPGRADE_REQUEST);
+    let text = fs::read_to_string(&path).ok()?;
+    let _ = fs::remove_file(&path);
+    Some(text)
+}
+
+const UPGRADE_LOG: &str = "log.jsonl";
+
+/// The most records the upgrade log keeps.
+pub const MAX_UPGRADE_LOG: usize = 20;
+
+/// The record of supervisor upgrades, oldest first: one JSON object a
+/// line.
+pub fn upgrade_log(computer: &Path) -> Vec<String> {
+    fs::read_to_string(supervisor_dir(computer).join(UPGRADE_LOG))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Add `record` (one line of JSON) to the upgrade log, which keeps the
+/// newest [`MAX_UPGRADE_LOG`].
+pub fn log_upgrade(computer: &Path, record: &str) {
+    let mut lines = upgrade_log(computer);
+    lines.push(record.to_owned());
+    let start = lines.len().saturating_sub(MAX_UPGRADE_LOG);
+    let text: String = lines
+        .get(start..)
+        .unwrap_or_default()
+        .iter()
+        .map(|line| format!("{line}\n"))
+        .collect();
+    if let Err(e) = write_whole(&supervisor_dir(computer).join(UPGRADE_LOG), &text) {
+        eprintln!("dream: cannot record the upgrade: {e}");
+    }
+}
+
+fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
+    let dir = path.parent().unwrap_or(path);
+    fs::create_dir_all(dir).map_err(fail)?;
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let temp = dir.join(format!("{name}.{}.tmp", std::process::id()));
+    let written = File::create(&temp)
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&temp, path));
+    if let Err(e) = written {
+        let _ = fs::remove_file(&temp);
+        return Err(fail(e));
+    }
+    Ok(())
+}
+
+/// The computer's folder in `home`: `computers/default`.
+pub fn computer_dir(home: &Path) -> PathBuf {
+    home.join("computers").join("default")
+}
+
+/// The test receipt at `path`, if there is a file there.
+pub fn read_receipt(path: &Path) -> Result<Option<String>, String> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
 /// A module for `dream stage`, with what lies beside it.
 pub struct Staged {
     /// The module's bytes.
@@ -646,4 +815,9 @@ pub fn read_staged(module: &Path) -> Result<Staged, String> {
         receipt,
         signature,
     })
+}
+
+/// The supervisor binary that runs.
+pub fn current_binary() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| format!("cannot find this dream binary: {e}"))
 }

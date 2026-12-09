@@ -5,6 +5,11 @@
   kernel_release.py receipts --kernel K --shell S --suite OUT
       [--golden 1.0=OUT ...] [--out DIR]
       write the receipts from saved test output, with no build and no run
+  just supervisor-release        (kernel_release.py supervisor)
+      build dream, run the e2e suite on a copy of it, and write
+      target/supervisor/dream[.exe] and dream[.exe].receipt.json
+  kernel_release.py supervisor-receipt --binary B --suite OUT
+      write the receipt of the dream binary B from saved test output
 
 It builds the DreamKernel and drsh as wasm, runs the full e2e suite with
 the candidate kernel as the built-in one (DREAM_TEST_KERNEL, read by a
@@ -178,9 +183,62 @@ def receipts(args):
     return 0 if result == "pass" else 1
 
 
+SUPERVISOR = ROOT / "target" / "supervisor"
+
+
+def write_supervisor_receipt(binary, suite):
+    """Write `<binary>.receipt.json`, the receipt of a dream binary that a
+    supervisor upgrade (F9-06, `dream upgrade`) checks; give `pass` or `fail`."""
+    passed, failed = suite
+    result = outcome(passed, failed)
+    receipt = {
+        "format": FORMAT,
+        "module": "supervisor",
+        "sha256": sha256(binary),
+        "suite": {"result": result, "passed": passed, "failed": failed},
+    }
+    written = binary.with_name(binary.name + ".receipt.json")
+    written.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+    print(f"wrote {written}; suite: {result} ({passed} passed, {failed} failed)")
+    return result
+
+
+def supervisor(args):
+    """`supervisor`: build dream, run the suite on a copy of it, and write its receipt."""
+    if args:
+        raise SystemExit("kernel_release.py supervisor takes no arguments")
+    if run(["cargo", "build", "--workspace", "--locked"]).returncode != 0:
+        return 1
+    SUPERVISOR.mkdir(parents=True, exist_ok=True)
+    name = "dream.exe" if os.name == "nt" else "dream"
+    binary = SUPERVISOR / name
+    shutil.copy2(ROOT / "target" / "debug" / name, binary)
+    env = dict(os.environ, DREAM_BIN=str(binary))
+    if shutil.which("cargo-nextest"):
+        suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
+    else:
+        suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
+    passed, failed, _ = run_tests(suite, env, SUPERVISOR / "suite.log")
+    return 0 if write_supervisor_receipt(binary, (passed, failed)) == "pass" else 1
+
+
+def supervisor_receipt(args):
+    """`supervisor-receipt`: the receipt of a dream binary from saved test output."""
+    parser = argparse.ArgumentParser(prog="kernel_release.py supervisor-receipt")
+    parser.add_argument("--binary", required=True, type=Path)
+    parser.add_argument("--suite", required=True, type=Path, help="the output of the e2e suite")
+    given = parser.parse_args(args)
+    suite = counts(given.suite.read_text(encoding="utf-8").splitlines())
+    return 0 if write_supervisor_receipt(given.binary, suite) == "pass" else 1
+
+
 def main():
     if sys.argv[1:2] == ["receipts"]:
         return receipts(sys.argv[2:])
+    if sys.argv[1:2] == ["supervisor"]:
+        return supervisor(sys.argv[2:])
+    if sys.argv[1:2] == ["supervisor-receipt"]:
+        return supervisor_receipt(sys.argv[2:])
     if run(["rustup", "target", "add", "wasm32-unknown-unknown"]).returncode != 0:
         return 1
     if run(["cargo", "build", "--workspace", "--locked"]).returncode != 0:

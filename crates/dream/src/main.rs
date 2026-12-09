@@ -21,14 +21,17 @@ mod hello;
 mod home;
 mod inert;
 mod kernel;
+mod launcher;
 mod listen;
 mod mcp;
+mod park;
 mod port;
 mod rpc;
 mod session;
 mod shell;
 mod store;
 mod swap;
+mod upgrade;
 mod vm;
 mod wasm_config;
 mod web;
@@ -120,6 +123,19 @@ enum Command {
         )]
         shell: bool,
     },
+    #[command(
+        about = "Upgrade the running Dream's supervisor to another dream binary without losing state: its sessions park, the new binary takes over the same port, and the old one comes back if the new one fails its health check. Needs the binary's test receipt"
+    )]
+    Upgrade {
+        #[arg(help = "The new dream binary")]
+        binary: std::path::PathBuf,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Its test receipt (default: <binary>.receipt.json)"
+        )]
+        receipt: Option<std::path::PathBuf>,
+    },
 }
 
 #[derive(Args)]
@@ -149,9 +165,12 @@ fn main() -> ExitCode {
     let started = clock::monotonic();
     let cli = Cli::parse();
     let done = match cli.command {
-        Some(Command::Up(args)) => up(&args, session::Boot::Active, started).map(|()| true),
-        None => up(&cli.up, session::Boot::Active, started).map(|()| true),
-        Some(Command::Rescue(args)) => up(&args, session::Boot::Rescue, started).map(|()| true),
+        Some(Command::Up(args)) => return exit(up(&args, session::Boot::Active, started)),
+        None => return exit(up(&cli.up, session::Boot::Active, started)),
+        Some(Command::Rescue(args)) => return exit(up(&args, session::Boot::Rescue, started)),
+        Some(Command::Upgrade { binary, receipt }) => {
+            home::resolve().and_then(|home| client::upgrade(&home, &binary, receipt.as_deref()))
+        }
         Some(Command::Run { line, json }) => {
             home::resolve().and_then(|home| client::run(&home, &line, json))
         }
@@ -173,17 +192,88 @@ fn main() -> ExitCode {
     }
 }
 
-fn up(args: &UpArgs, boot: session::Boot, started: Instant) -> Result<(), String> {
+fn exit(done: Result<u8, String>) -> ExitCode {
+    match done {
+        Ok(code) => ExitCode::from(code),
+        Err(message) => {
+            eprintln!("dream: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+struct Launched {
+    pid: u32,
+    handed: serde_json::Value,
+    said: tokio::sync::mpsc::UnboundedReceiver<String>,
+}
+
+fn launched() -> Result<Option<Launched>, String> {
+    let Some(pid) = std::env::var(launcher::ENV)
+        .ok()
+        .and_then(|pid| pid.parse::<u32>().ok())
+    else {
+        return Ok(None);
+    };
+    let mut stdin = std::io::BufReader::new(std::io::stdin());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut stdin, &mut first)
+        .map_err(|e| format!("cannot read what the launcher handed over: {e}"))?;
+    let handed = serde_json::from_str(&first)
+        .map_err(|e| format!("the launcher handed over no sockets ({e})"))?;
+    let (tell, said) = tokio::sync::mpsc::unbounded_channel();
+    std::thread::Builder::new()
+        .name("dream-launcher".to_owned())
+        .spawn(move || {
+            for line in std::io::BufRead::lines(stdin) {
+                match line {
+                    Ok(line) => {
+                        let _ = tell.send(line);
+                    }
+                    Err(_) => break,
+                }
+            }
+            let _ = writeln!(
+                std::io::stderr(),
+                "dream: the launcher (process {pid}) is gone; this supervisor stops"
+            );
+            std::process::exit(1);
+        })
+        .map_err(|e| format!("cannot listen to the launcher: {e}"))?;
+    Ok(Some(Launched { pid, handed, said }))
+}
+
+fn up(args: &UpArgs, boot: session::Boot, started: Instant) -> Result<u8, String> {
     let home = home::resolve()?;
     home::prepare(&home)?;
     let config = home::Config::load(&home)?;
+    let launched = launched()?;
+    let is_child = launched.is_some();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(vm::THREAD_STACK)
         .build()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    runtime.block_on(serve(args, boot, &config, &home, started))
+    let served = runtime.block_on(serve(args, boot, &config, &home, started, launched))?;
+    let Served::Upgrade(launcher) = served else {
+        return Ok(0);
+    };
+    runtime.shutdown_background();
+    match launcher {
+        Some(launcher) => Ok(launcher::run(&launcher)),
+        None if is_child => Ok(launcher::UPGRADE_EXIT),
+        None => Err("the supervisor parked its sessions for an upgrade, but kept no listening sockets to hand over".to_owned()),
+    }
 }
+
+enum Served {
+    Stopped,
+    Upgrade(Option<launcher::Launcher>),
+}
+
+const DRAIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+const UNCLAIMED: std::time::Duration = std::time::Duration::from_secs(60);
 
 async fn serve(
     args: &UpArgs,
@@ -191,7 +281,8 @@ async fn serve(
     config: &home::Config,
     home: &Path,
     started: Instant,
-) -> Result<(), String> {
+    launched: Option<Launched>,
+) -> Result<Served, String> {
     let assets = if args.dev {
         web::Assets::dev()?
     } else {
@@ -204,18 +295,27 @@ async fn serve(
     // same DREAM_HOME stops before it takes a port. It boots before dream
     // says it is ready.
     let admin = home::admin_key(home)?;
-    let booted = session::Computer::boot(home.join("computers").join("default"), boot, admin)?;
+    let booted =
+        session::Computer::boot(home::computer_dir(home), boot, admin, launched.is_some())?;
     let computer = booted.computer;
     let apps_lines = booted.apps.map(|m| m.lines()).unwrap_or_default();
     let token = home::token(home)?;
+    let (listeners, kept) = match &launched {
+        Some(launched) => (listen::Listeners::adopt(&launched.handed)?, None),
+        None => {
+            let listeners = match args.host {
+                Some(host) => listen::bind_host(host, wanted).await?,
+                None => listen::bind(wanted).await?,
+            };
+            let (listeners, kept) = listeners.keep()?;
+            (listeners, Some(kept))
+        }
+    };
     let listen::Listeners {
         first,
         second,
         port,
-    } = match args.host {
-        Some(host) => listen::bind_host(host, wanted).await?,
-        None => listen::bind(wanted).await?,
-    };
+    } = listeners;
     let (ready, urls) = addresses(args.host, port);
     // The container healthcheck reads the port from here, whatever chose it
     // (`--port`, `port` in config.toml, or the next free port). Dream runs
@@ -227,7 +327,8 @@ async fn serve(
         );
     }
 
-    if let Err(e) = home::write_run(home, &ready) {
+    let pid = launched.as_ref().map_or_else(std::process::id, |l| l.pid);
+    if let Err(e) = home::write_run(home, &ready, pid) {
         eprintln!(
             "dream: cannot write the run file {}: {e}",
             home.join("run.json").display()
@@ -255,7 +356,10 @@ async fn serve(
     drop(out);
 
     let (banner::Url::Local(first_url) | banner::Url::Network(first_url)) = &urls[0];
-    if open_browser && let Err(e) = open::that_detached(first_url) {
+    if open_browser
+        && launched.is_none()
+        && let Err(e) = open::that_detached(first_url)
+    {
         eprintln!("dream: cannot open a browser: {e}");
     }
 
@@ -264,29 +368,32 @@ async fn serve(
         "theme": config.theme.unwrap_or_default().name(),
         "screen_reader": config.screen_reader.unwrap_or(false),
     });
+    let (stop, stopped) = watch::channel(upgrade::Stop::Serving);
     let chat = chat::router(token.clone());
-    let rpc = rpc::router(computer.clone(), token);
-    let terminal =
-        move |headers: HeaderMap, upgrade: WebSocketUpgrade, RawQuery(query): RawQuery| {
-            if let Err(why) = guard::own_page(&headers) {
-                return std::future::ready((StatusCode::FORBIDDEN, why).into_response());
+    let upgrades = upgrade::Upgrades::new(computer.clone(), stop.clone());
+    let rpc = rpc::router(computer.clone(), token.clone(), upgrades);
+    let terminal_computer = computer.clone();
+    let terminal = move |headers: HeaderMap,
+                         upgrade: WebSocketUpgrade,
+                         RawQuery(query): RawQuery| {
+        if let Err(why) = guard::own_page(&headers) {
+            return std::future::ready((StatusCode::FORBIDDEN, why).into_response());
+        }
+        let size = session::size_from_query(query.as_deref());
+        let key = session::session_from_query(query.as_deref());
+        let response = match session::open_terminal(terminal_computer.clone(), size, key.as_deref())
+        {
+            Ok((host, resumed)) => {
+                upgrade.on_upgrade(move |socket| session::run(socket, host, resumed))
             }
-            let size = session::size_from_query(query.as_deref());
-            let key = session::session_from_query(query.as_deref());
-            let response = match session::DreamHost::new(
-                computer.clone(),
-                size,
-                key.as_deref(),
-                drsh::Client::Browser,
-            ) {
-                Ok(host) => upgrade.on_upgrade(move |socket| session::run(socket, host)),
-                Err(session::Refusal::Full) => upgrade.on_upgrade(session::refuse),
-                Err(session::Refusal::Failed(why)) => {
-                    upgrade.on_upgrade(move |socket| session::refuse_failed(socket, why))
-                }
-            };
-            std::future::ready::<Response>(response)
+            Err(session::Refusal::Full) => upgrade.on_upgrade(session::refuse),
+            Err(session::Refusal::Upgrading) => upgrade.on_upgrade(session::refuse_upgrading),
+            Err(session::Refusal::Failed(why)) => {
+                upgrade.on_upgrade(move |socket| session::refuse_failed(socket, why))
+            }
         };
+        std::future::ready::<Response>(response)
+    };
     let app = Router::new()
         .route("/ws/terminal", get(terminal))
         .route(
@@ -297,15 +404,20 @@ async fn serve(
         .merge(chat)
         .merge(assets.router())
         .layer(axum::middleware::map_response(web::refuse_framing));
-    let (stop, stopped) = watch::channel(false);
+    let quit = stop.clone();
     #[allow(clippy::disallowed_methods, reason = "the stop watcher runs no line")]
     tokio::spawn(async move {
         stop_signal().await;
-        let _ = stop.send(true);
+        quit.send_replace(upgrade::Stop::Quit);
     });
-    let wait = |mut stopped: watch::Receiver<bool>| async move {
-        let _ = stopped.wait_for(|stop| *stop).await;
+    watch_parked(&computer, launched);
+    let wait = |mut stopped: watch::Receiver<upgrade::Stop>| async move {
+        let _ = stopped
+            .wait_for(|stop| *stop != upgrade::Stop::Serving)
+            .await;
     };
+    let mut upgrading = stopped.clone();
+    let ended = stopped.clone();
     let on_first = axum::serve(first, app.clone()).with_graceful_shutdown(wait(stopped.clone()));
     let on_second = async {
         match second {
@@ -317,16 +429,69 @@ async fn serve(
             None => Ok(()),
         }
     };
-    let served = tokio::try_join!(on_first, on_second)
-        .map(|_| ())
-        .map_err(|e| format!("server stopped: {e}"));
+    let served = async {
+        tokio::try_join!(on_first, on_second)
+            .map(|_| ())
+            .map_err(|e| format!("server stopped: {e}"))
+    };
+    let handed_over = async {
+        let _ = upgrading
+            .wait_for(|stop| *stop == upgrade::Stop::Upgrade)
+            .await;
+        tokio::time::sleep(DRAIN).await;
+    };
+    let served = tokio::select! {
+        served = served => served,
+        () = handed_over => Ok(()),
+    };
+    if *ended.borrow() == upgrade::Stop::Upgrade {
+        return Ok(Served::Upgrade(kept.map(|kept| launcher::Launcher {
+            kept,
+            computer: home::computer_dir(home),
+            url: ready,
+            token,
+        })));
+    }
     if let Err(e) = home::remove_run(home) {
         eprintln!(
             "dream: cannot remove the run file {}: {e}",
             home.join("run.json").display()
         );
     }
-    served
+    served.map(|()| Served::Stopped)
+}
+
+fn watch_parked(computer: &std::sync::Arc<session::Computer>, launched: Option<Launched>) {
+    let settle = |computer: &session::Computer| {
+        if let Err(e) = computer.settle_parked() {
+            eprintln!("dream: {e}");
+        }
+    };
+    let ending = computer.clone();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "ends the parked sessions no tab took back; runs no line"
+    )]
+    tokio::spawn(async move {
+        tokio::time::sleep(UNCLAIMED).await;
+        ending.end_unclaimed();
+    });
+    let Some(mut launched) = launched else {
+        settle(computer);
+        return;
+    };
+    let settling = computer.clone();
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "hears the launcher; runs no line"
+    )]
+    tokio::spawn(async move {
+        while let Some(line) = launched.said.recv().await {
+            if line.trim() == launcher::HEALTHY {
+                settle(&settling);
+            }
+        }
+    });
 }
 
 fn addresses(host: Option<IpAddr>, port: u16) -> (String, Vec<banner::Url>) {

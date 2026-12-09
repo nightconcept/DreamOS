@@ -36,6 +36,10 @@ kernel-release:
 kernel-stage:
     cargo run --quiet -p dream --locked -- stage target/kernel/kernel.wasm
 
+# build dream, run the e2e suite on a copy of it, and write it with its test receipt to target/supervisor/ (for `dream upgrade`)
+supervisor-release:
+    python3 scripts/kernel_release.py supervisor
+
 # check that drsh builds for wasm32-unknown-unknown (it must stay free of host I/O)
 wasm-check:
     rustup target add wasm32-unknown-unknown

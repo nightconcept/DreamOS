@@ -32,10 +32,22 @@ pub fn monotonic() -> Instant {
     Instant::now()
 }
 
+static CARRIED_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Milliseconds on the monotonic clock since its first reading in this
-/// process.
+/// process, plus what [`carry_on_from`] carried over.
 pub fn monotonic_ms() -> u64 {
     static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let origin = *ORIGIN.get_or_init(Instant::now);
-    u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+    u64::try_from(origin.elapsed().as_millis())
+        .unwrap_or(u64::MAX)
+        .saturating_add(CARRIED_MS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Go on from `ms`, the monotonic clock of the supervisor that a
+/// supervisor upgrade replaced (F9-06), so uptimes and idle times go on.
+/// Called once, at boot, before the kernel reads the clock.
+pub fn carry_on_from(ms: u64) {
+    let now = monotonic_ms();
+    CARRIED_MS.store(ms.saturating_sub(now), std::sync::atomic::Ordering::Relaxed);
 }

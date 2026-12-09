@@ -626,6 +626,58 @@ target/              every build and test output (gitignored)
     kernel-release`).
   - `DREAM_TEST_KERNEL=<path>` (debug builds only) replaces the built-in
     kernel, so `just kernel-release` runs the suite against the candidate.
+- **Supervisor upgrade by re-exec** (F9-06, PRD §10). `dream upgrade
+  <binary> [--receipt FILE]` on the host (the receipt defaults to
+  `<binary>.receipt.json`) and `supervisor.upgrade` on `/rpc` (params
+  `binary`, an absolute host path, and `receipt`, JSON; needs the
+  `Dream-Admin` header) replace the running `dream` with another build
+  without losing state. `supervisor.status` gives the pid, the binary and
+  the newest upgrade records. `just supervisor-release` builds dream, runs
+  the suite on a copy (`DREAM_BIN`) and writes
+  `target/supervisor/dream[.exe]` with its receipt (`dream-receipt/1`,
+  module `supervisor`, the binary's sha256, the suite passed;
+  `swap::check_bound_receipt`, shared with kernel swaps).
+  - Refusals: not the administrator (-32004); no receipt, a receipt for
+    another artifact or a failed suite, a binary that is not a regular
+    file, an upgrade or a kernel swap under way (-32005). A refusal is
+    logged and changes nothing.
+  - `upgrade.rs` drains: every terminal session finishes the update it is
+    in and parks (`park.rs`: its drsh state through `ShellCall::Park`,
+    including a line that waits on a timer and the keys typed ahead), the
+    agent session parks too, and at an event boundary the kernel is
+    exported (`KernelCall::Export`). The `Parked` record (kernel, sessions,
+    the monotonic clock) is committed to the store's `meta` table with the
+    journal's last input id; the request goes to
+    `computers/default/supervisor/upgrade.json`. Sockets close with code
+    1012 and the note "Dream is upgrading its supervisor; this tab
+    reconnects in a moment." The kernel is fenced and the computer lock
+    released, then the process leaves its server, keeping the listening
+    sockets.
+  - `launcher.rs`: the process the user started becomes the launcher (so
+    its pid, in `run.json`, stays) and runs each supervisor as a child with
+    `DREAM_LAUNCHER=<pid>` and its own arguments. It hands the listening
+    sockets over on the child's stdin, one JSON line (Unix: the fd numbers,
+    kept open across exec; Windows: `WSADuplicateSocketW` protocol info,
+    which the child opens with `WSASocketW`), so the URL and port never go
+    away. A child that upgrades exits with 75 and the launcher starts the
+    requested binary. The child must pass the `/hello` proof within 30 s;
+    if it exits or times out first, the launcher starts the previous binary
+    (which resumes the same parked record) and logs `rolled back: <why>`
+    with the child's last stderr lines; it also says so on its stderr. On
+    success it writes `healthy` to the child, which drops the parked record,
+    and logs `upgraded` with the pause. A child whose stdin ends (the
+    launcher is gone) exits.
+  - Boot: a parked record whose input id still matches the journal is
+    resumed (`KernelCall::Migrate`, the clock carried on): every session
+    keeps its id, variables, folder, history and waiting line, and is
+    claimed by its tab's key (`/ws/terminal?session=<key>`) or the agent's
+    first call; one not claimed in 60 s ends. A child that cannot resume
+    fails its boot, so the launcher rolls back. `terminal.js` and
+    `chat.js` reconnect on any close but 1013.
+  - The new binaries are kept as
+    `computers/default/supervisor/<sha256[..12]>/dream[.exe]` (the last
+    few), and `log.jsonl` there keeps the newest 20 records (`at_ms`, `id`,
+    `by`, `binary`, `sha256`, `outcome`, `paused_ms`).
 - `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
   Dependencies: serde (derive) and serde_json (`unbounded_depth`: the
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
@@ -873,7 +925,11 @@ compatibility), but the names are familiar:
 - `admin`: the administrator key (F9-04, PRD S-05), made and kept like
   `token`: staging a kernel or shell and rolling one back through the port
   need it as the header `Dream-Admin`, besides the token.
-- `run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}`, written
+- `computers/default/supervisor/`: the supervisor upgrades (F9-06):
+  `upgrade.json` (a request in flight), `log.jsonl` (the newest 20
+  records) and `<sha12>/dream[.exe]` (the kept binaries).
+- `run.json`: `{"url": "http://127.0.0.1:<port>", "pid": <n>}` (after an
+  upgrade, the pid is still the launcher's, the process the user started), written
   (temp file and rename) once `dream up` listens, and removed on a clean
   exit: Ctrl-C or SIGTERM on Unix; Ctrl-C, Ctrl-Break, closing the console,
   logoff or shutdown on Windows. A crash or SIGKILL leaves it; the next

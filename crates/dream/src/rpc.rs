@@ -11,6 +11,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::session::{self, AgentError, AgentSlot, Computer};
 use crate::swap::{Refused, Staged};
+use crate::upgrade::Upgrades;
 use dream_kernel::swap::Part;
 
 /// The largest request body: a file at the filesystem's limit, with every
@@ -46,6 +47,12 @@ pub const KERNEL_METHODS: [(&str, &[&str]); 3] = [
     ("kernel.rollback", &["module"]),
 ];
 
+/// The port's supervisor operations (F9-06), each with its params.
+pub const SUPERVISOR_METHODS: [(&str, &[&str]); 2] = [
+    ("supervisor.upgrade", &["binary", "receipt"]),
+    ("supervisor.status", &[]),
+];
+
 const METHODS: [(&str, &[&str]); 6] = [
     ("shell.run", &["line"]),
     ("fs.read", &["path"]),
@@ -61,15 +68,18 @@ pub struct Rpc {
     computer: Arc<Computer>,
     token: String,
     agent: AgentSlot,
+    upgrades: Upgrades,
 }
 
 /// The agent port: `/rpc` (JSON-RPC 2.0) and `/mcp` (MCP Streamable HTTP),
 /// for `computer`, with the bearer `token`.
-pub fn router(computer: Arc<Computer>, token: String) -> Router {
+/// `upgrades` carries out `supervisor.upgrade`.
+pub fn router(computer: Arc<Computer>, token: String, upgrades: Upgrades) -> Router {
     let rpc = Arc::new(Rpc {
         computer,
         token,
         agent: AgentSlot::default(),
+        upgrades,
     });
     Router::new()
         .route("/rpc", post(handle))
@@ -256,12 +266,12 @@ impl Rpc {
                 "`method` must be a string",
             ));
         };
-        let answer = match kernel_op(method, method, call.get("params")) {
-            Ok(Some(op)) => self.kernel(op, admin).await,
-            Ok(None) => match request(method, method, call.get("params")) {
-                Ok(request) => self.run(request).await,
-                Err((code, message)) => Err(error(&shown_id, code, &message)),
-            },
+        let answer = match supervisor_op(method, call.get("params")) {
+            Ok(Some(op)) => self.supervisor(op, admin).await,
+            Ok(None) => {
+                self.call(method, call.get("params"), admin, &shown_id)
+                    .await
+            }
             Err((code, message)) => Err(error(&shown_id, code, &message)),
         };
         id.map(|id| match answer {
@@ -271,6 +281,39 @@ impl Rpc {
                 e
             }
         })
+    }
+
+    async fn call(
+        &self,
+        method: &str,
+        params: Option<&Json>,
+        admin: bool,
+        shown_id: &Json,
+    ) -> Result<Json, Json> {
+        match kernel_op(method, method, params) {
+            Ok(Some(op)) => self.kernel(op, admin).await,
+            Ok(None) => match request(method, method, params) {
+                Ok(request) => self.run(request).await,
+                Err((code, message)) => Err(error(shown_id, code, &message)),
+            },
+            Err((code, message)) => Err(error(shown_id, code, &message)),
+        }
+    }
+
+    async fn supervisor(&self, op: SupervisorOp, admin: bool) -> Result<Json, Json> {
+        let done = match op {
+            SupervisorOp::Status => Ok(self.upgrades.status()),
+            SupervisorOp::Upgrade { binary, receipt } => {
+                self.upgrades
+                    .upgrade(admin, &binary, receipt, &self.agent)
+                    .await
+            }
+        };
+        match done {
+            Ok((text, value)) => Ok(json!({ "value": value, "text": text })),
+            Err(Refused::NotAdmin(why)) => Err(error(&Json::Null, NOT_ADMIN, &why)),
+            Err(Refused::Checks(why)) => Err(error(&Json::Null, REFUSED, &why)),
+        }
     }
 
     /// Run `request` in the agents' session: `{value, text}`, or a
@@ -294,6 +337,58 @@ impl Rpc {
             Err(AgentError::Ended(why)) => Err(error(&Json::Null, INTERNAL_ERROR, &why)),
         }
     }
+}
+
+/// A supervisor operation of the port.
+pub enum SupervisorOp {
+    Upgrade {
+        binary: String,
+        receipt: Option<Json>,
+    },
+    Status,
+}
+
+fn receipt_of(called: &str, value: Option<&Json>) -> Result<Option<Json>, (i64, String)> {
+    match value {
+        None | Some(Json::Null) => Ok(None),
+        Some(Json::String(text)) => serde_json::from_str(text).map(Some).map_err(|e| {
+            (
+                INVALID_PARAMS,
+                format!("`receipt` of `{called}` is not JSON: {e}"),
+            )
+        }),
+        Some(receipt) => Ok(Some(receipt.clone())),
+    }
+}
+
+/// The supervisor operation of the RPC `method` with `params`; `None` if
+/// the method is not one of [`SUPERVISOR_METHODS`].
+pub fn supervisor_op(
+    method: &str,
+    params: Option<&Json>,
+) -> Result<Option<SupervisorOp>, (i64, String)> {
+    let Some((_, names)) = SUPERVISOR_METHODS.iter().find(|(name, _)| *name == method) else {
+        return Ok(None);
+    };
+    let params = by_name(method, names, params)?;
+    if method == "supervisor.status" {
+        return Ok(Some(SupervisorOp::Status));
+    }
+    let binary = match params.get("binary") {
+        Some(Json::String(path)) if !path.is_empty() => path.clone(),
+        _ => {
+            return Err((
+                INVALID_PARAMS,
+                format!(
+                    "`{method}` needs the param `binary`, the absolute path of the new dream binary on the host"
+                ),
+            ));
+        }
+    };
+    Ok(Some(SupervisorOp::Upgrade {
+        binary,
+        receipt: receipt_of(method, params.get("receipt"))?,
+    }))
 }
 
 /// A kernel or shell operation of the port.
@@ -358,16 +453,7 @@ pub fn kernel_op(
                     format!("`{called}` needs the param `wasm`, the module's bytes in base64"),
                 )
             })?;
-            let receipt = match params.get("receipt") {
-                None | Some(Json::Null) => None,
-                Some(Json::String(text)) => Some(serde_json::from_str(text).map_err(|e| {
-                    (
-                        INVALID_PARAMS,
-                        format!("`receipt` of `{called}` is not JSON: {e}"),
-                    )
-                })?),
-                Some(receipt) => Some(receipt.clone()),
-            };
+            let receipt = receipt_of(called, params.get("receipt"))?;
             let override_apps = match params.get("override") {
                 None | Some(Json::Null) => None,
                 Some(Json::String(text)) => Some(

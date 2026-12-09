@@ -116,6 +116,10 @@ fn serve(request: ShellCall) -> Json {
             let handover = STATE.with(|state| state.borrow().as_ref().and_then(State::handover));
             serde_json::to_value(handover).unwrap_or(Json::Null)
         }
+        ShellCall::Park => {
+            let parked = STATE.with(|state| state.borrow().as_ref().and_then(State::park));
+            serde_json::to_value(parked).unwrap_or(Json::Null)
+        }
         ShellCall::Adopt { handover } => {
             STATE.with(|state| *state.borrow_mut() = Some(Drsh::adopt(handover)));
             Json::Null

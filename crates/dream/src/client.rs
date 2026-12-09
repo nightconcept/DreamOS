@@ -186,6 +186,19 @@ fn hello(agent: &ureq::Agent, url: &str, token: &str) -> Hello {
     }
 }
 
+/// Does the port at `url` serve, and prove that it holds `token`? The
+/// launcher's health check of a new supervisor (F9-06).
+pub fn proves(url: &str, token: &str) -> bool {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .proxy(None)
+        .max_redirects(0)
+        .timeout_connect(Some(CONNECT))
+        .build()
+        .into();
+    matches!(hello(&agent, url, token), Hello::Proved)
+}
+
 fn on_this_machine(ip: IpAddr) -> bool {
     ip.is_loopback() || (!ip.is_unspecified() && UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok())
 }
@@ -385,5 +398,98 @@ fn forward(home: &Path, line: &str) -> Option<String> {
             Some(Json::Object(response).to_string())
         }
         _ => failed("Dream's reply is not the response to this request".to_owned()),
+    }
+}
+
+const UPGRADE_WAIT: Duration = Duration::from_secs(120);
+
+const UPGRADE_POLL: Duration = Duration::from_millis(100);
+
+/// `dream upgrade <binary> [--receipt <file>]`: ask the running Dream, as
+/// the administrator (the key in `DREAM_HOME/admin`), to upgrade its
+/// supervisor to `binary`, with the test receipt in `receipt` (by default
+/// `<binary>.receipt.json`, if there is one), and wait for the outcome.
+/// `Ok(false)` if it was refused or rolled back: why is on stderr.
+pub fn upgrade(home: &Path, binary: &Path, receipt: Option<&Path>) -> Result<bool, String> {
+    let binary = std::path::absolute(binary)
+        .map_err(|e| format!("cannot find {}: {e}", binary.display()))?;
+    let default_receipt = {
+        let mut name = binary.clone().into_os_string();
+        name.push(".receipt.json");
+        std::path::PathBuf::from(name)
+    };
+    let receipt = match receipt {
+        Some(path) => Some(
+            home::read_receipt(path)?
+                .ok_or_else(|| format!("there is no receipt at {}", path.display()))?,
+        ),
+        None => home::read_receipt(&default_receipt)?,
+    };
+    let receipt = receipt
+        .map(|text| {
+            serde_json::from_str::<Json>(&text)
+                .map_err(|e| format!("the test receipt is not JSON: {e}"))
+        })
+        .transpose()?;
+    let admin = home::admin_key(home)?;
+    let instance = Instance::find(home)?;
+    let call = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "supervisor.upgrade",
+        "params": { "binary": binary.display().to_string(), "receipt": receipt },
+    });
+    let (status, body) = instance.post_as("/rpc", &call.to_string(), Some(&admin))?;
+    let reply: Json = serde_json::from_str(&body).map_err(|_| {
+        format!(
+            "Dream answered HTTP {status}, not JSON-RPC: {}",
+            crate::rpc::shown(&body)
+        )
+    })?;
+    if let Some(error) = reply.get("error") {
+        eprintln!(
+            "dream: the upgrade was refused: {}",
+            terminal_safe(error["message"].as_str().unwrap_or_default())
+        );
+        return Ok(false);
+    }
+    let id = reply["result"]["value"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    println!(
+        "{}",
+        terminal_safe(reply["result"]["text"].as_str().unwrap_or_default())
+    );
+    let started = crate::clock::monotonic();
+    let timer = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| format!("cannot wait for the upgrade: {e}"))?;
+    loop {
+        let ended = crate::upgrade::outcome(&crate::home::computer_dir(home), &id);
+        if let Some(record) = ended {
+            let shown = terminal_safe(&record.outcome);
+            return Ok(match record.paused_ms {
+                Some(ms) => {
+                    println!(
+                        "dream: {shown}: the supervisor is now {} (after a pause of {ms} ms)",
+                        record.binary
+                    );
+                    true
+                }
+                None => {
+                    eprintln!("dream: {shown}");
+                    false
+                }
+            });
+        }
+        if started.elapsed() > UPGRADE_WAIT {
+            return Err(format!(
+                "the upgrade did not end within {} s; the output of `dream up` says why",
+                UPGRADE_WAIT.as_secs()
+            ));
+        }
+        timer.block_on(async { tokio::time::sleep(UPGRADE_POLL).await });
     }
 }

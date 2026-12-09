@@ -232,12 +232,18 @@ struct Receipt {
     host_calls: String,
 }
 
-fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receipt, String> {
+/// Check the test receipt of the artifact `module` (`kernel`, `shell` or
+/// `supervisor`) whose SHA-256 is `sha`: it is a receipt, for that
+/// module, bound to those bytes, and its e2e suite passed (at least one
+/// test ran, none failed). `how` says how to get one.
+pub fn check_bound_receipt<'a>(
+    receipt: Option<&'a Json>,
+    module: &str,
+    sha: &str,
+    how: &str,
+) -> Result<&'a Json, String> {
     let Some(receipt) = receipt else {
-        return Err(format!(
-            "it has no test receipt; `just kernel-release` builds the {} and writes one",
-            part.name()
-        ));
+        return Err(format!("it has no test receipt; {how}"));
     };
     let text = |key: &str| receipt.get(key).and_then(Json::as_str);
     if text("format") != Some(RECEIPT_FORMAT) {
@@ -245,11 +251,10 @@ fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receip
             "its test receipt is not a receipt (`format` is not \"{RECEIPT_FORMAT}\")"
         ));
     }
-    if text("module") != Some(part.name()) {
+    if text("module") != Some(module) {
         return Err(format!(
-            "its test receipt is for a {}, not a {}",
+            "its test receipt is for a {}, not a {module}",
             text("module").unwrap_or("nothing"),
-            part.name()
         ));
     }
     match text("sha256") {
@@ -271,6 +276,20 @@ fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receip
     if !passed {
         return Err("its test receipt does not show a passing e2e suite".to_owned());
     }
+    Ok(receipt)
+}
+
+fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receipt, String> {
+    let receipt = check_bound_receipt(
+        receipt,
+        part.name(),
+        sha,
+        &format!(
+            "`just kernel-release` builds the {} and writes one",
+            part.name()
+        ),
+    )?;
+    let text = |key: &str| receipt.get(key).and_then(Json::as_str);
     let Some(host_calls) = text("host_calls") else {
         return Err("its test receipt names no host calls version (`host_calls`)".to_owned());
     };
@@ -359,7 +378,7 @@ pub enum Refused {
     Checks(String),
 }
 
-const NOT_ADMIN: &str = "it needs the administrator capability: send the key in DREAM_HOME/admin as the header `Dream-Admin: <key>` (the agent token is not enough)";
+pub const NOT_ADMIN: &str = "it needs the administrator capability: send the key in DREAM_HOME/admin as the header `Dream-Admin: <key>` (the agent token is not enough)";
 
 /// What one part, the kernel or the shell, is at boot.
 pub struct BootPart {
@@ -1680,6 +1699,20 @@ impl Manager {
 
 struct OneAtATime<M: std::ops::Deref<Target = Manager>> {
     manager: M,
+}
+
+/// Kernel and shell swaps held off while the supervisor upgrades
+/// ([`Manager::hold`]). Dropping it lets them go on.
+pub struct Hold {
+    _held: OneAtATime<Arc<Manager>>,
+}
+
+impl Manager {
+    /// Hold every stage, rollback and end of a watch window off, for a
+    /// supervisor upgrade (F9-06). `None` if one is under way.
+    pub fn hold(self: &Arc<Self>) -> Option<Hold> {
+        OneAtATime::try_hold(self.clone()).map(|held| Hold { _held: held })
+    }
 }
 
 impl<M: std::ops::Deref<Target = Manager>> OneAtATime<M> {

@@ -288,3 +288,222 @@ fn exclusive_addr_use(socket: &Socket) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+
+/// The listening sockets that a launcher keeps across supervisor upgrades
+/// (F9-06), so the URL and the port never go away: each new supervisor
+/// serves on copies of them.
+pub struct Kept {
+    sockets: Vec<std::net::TcpListener>,
+}
+
+impl Listeners {
+    /// These sockets, to serve on, and a copy of each for the launcher.
+    pub fn keep(self) -> Result<(Listeners, Kept), String> {
+        let fail = |e: io::Error| format!("cannot keep the listening sockets: {e}");
+        let split =
+            |listener: TcpListener| -> Result<(TcpListener, std::net::TcpListener), String> {
+                let listener = listener.into_std().map_err(fail)?;
+                let kept = listener.try_clone().map_err(fail)?;
+                Ok((TcpListener::from_std(listener).map_err(fail)?, kept))
+            };
+        let (first, first_kept) = split(self.first)?;
+        let mut sockets = vec![first_kept];
+        let second = match self.second {
+            Some(second) => {
+                let (second, kept) = split(second)?;
+                sockets.push(kept);
+                Some(second)
+            }
+            None => None,
+        };
+        Ok((
+            Listeners {
+                first,
+                second,
+                port: self.port,
+            },
+            Kept { sockets },
+        ))
+    }
+
+    /// The sockets a launcher handed this supervisor ([`Kept::describe`]).
+    pub fn adopt(handed: &serde_json::Value) -> Result<Listeners, String> {
+        let bad = || "the launcher handed no listening sockets".to_owned();
+        let sockets = handed["listen"].as_array().ok_or_else(bad)?;
+        let mut adopted = Vec::new();
+        for socket in sockets {
+            let listener = adopt_one(socket)?;
+            listener
+                .set_nonblocking(true)
+                .map_err(|e| format!("cannot use a handed listening socket: {e}"))?;
+            adopted.push(
+                TcpListener::from_std(listener)
+                    .map_err(|e| format!("cannot use a handed listening socket: {e}"))?,
+            );
+        }
+        let mut adopted = adopted.into_iter();
+        let first = adopted.next().ok_or_else(bad)?;
+        let port = first
+            .local_addr()
+            .map_err(|e| format!("cannot read the listening address: {e}"))?
+            .port();
+        Ok(Listeners {
+            first,
+            second: adopted.next(),
+            port,
+        })
+    }
+}
+
+impl Kept {
+    /// What a new supervisor, the process `child`, needs to serve on these
+    /// sockets: their file descriptors, which it inherits (Unix), or each
+    /// socket duplicated for it (`WSADuplicateSocketW`, Windows).
+    pub fn describe(&self, child: u32) -> Result<serde_json::Value, String> {
+        let listen = self
+            .sockets
+            .iter()
+            .map(|socket| describe_one(socket, child))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(serde_json::json!({ "listen": listen }))
+    }
+
+    /// Let the next process this launcher starts inherit the sockets
+    /// (Unix); on Windows each one is duplicated for it instead.
+    pub fn inheritable(&self) -> Result<(), String> {
+        self.sockets.iter().try_for_each(inheritable_one)
+    }
+}
+
+#[cfg(unix)]
+fn inheritable_one(socket: &std::net::TcpListener) -> Result<(), String> {
+    use std::os::fd::AsRawFd;
+    let fd = socket.as_raw_fd();
+    // SAFETY: `fd` is a socket this process owns for as long as `socket`
+    // lives; F_SETFD only changes its close-on-exec flag.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, 0) } == -1 {
+        return Err(format!(
+            "cannot hand the listening socket on: {}",
+            io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Unix, where the call can fail"
+)]
+fn inheritable_one(_socket: &std::net::TcpListener) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(unix)]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as on Windows, where the call can fail"
+)]
+fn describe_one(socket: &std::net::TcpListener, _child: u32) -> Result<serde_json::Value, String> {
+    use std::os::fd::AsRawFd;
+    Ok(serde_json::json!({ "fd": socket.as_raw_fd() }))
+}
+
+#[cfg(unix)]
+fn adopt_one(socket: &serde_json::Value) -> Result<std::net::TcpListener, String> {
+    use std::os::fd::{FromRawFd, RawFd};
+    let fd = socket["fd"]
+        .as_i64()
+        .and_then(|fd| RawFd::try_from(fd).ok())
+        .filter(|fd| *fd > 2)
+        .ok_or_else(|| "the launcher handed a socket with no file descriptor".to_owned())?;
+    // SAFETY: the launcher made `fd` inheritable for this process and
+    // handed it over; nothing else in this process owns it.
+    let listener = unsafe { std::net::TcpListener::from_raw_fd(fd) };
+    listener
+        .local_addr()
+        .map_err(|e| format!("the handed file descriptor {fd} is not a listening socket: {e}"))?;
+    Ok(listener)
+}
+
+#[cfg(windows)]
+fn describe_one(socket: &std::net::TcpListener, child: u32) -> Result<serde_json::Value, String> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW,
+    };
+    let mut info = WSAPROTOCOL_INFOW::default();
+    let raw = usize::try_from(socket.as_raw_socket())
+        .map_err(|e| format!("cannot hand the listening socket on: {e}"))?;
+    // SAFETY: `raw` is a socket this process owns for as long as `socket`
+    // lives, and `info` outlives the call that fills it.
+    if unsafe { WSADuplicateSocketW(raw, child, &mut info) } != 0 {
+        // SAFETY: WSAGetLastError takes nothing and reads this thread's error.
+        let code = unsafe { WSAGetLastError() };
+        return Err(format!(
+            "cannot hand the listening socket to process {child}: WSADuplicateSocketW failed ({code})"
+        ));
+    }
+    let size = std::mem::size_of::<WSAPROTOCOL_INFOW>();
+    // SAFETY: `info` is a plain C struct of `size` bytes, read as bytes
+    // while it lives.
+    let bytes = unsafe { std::slice::from_raw_parts(std::ptr::from_ref(&info).cast::<u8>(), size) };
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(serde_json::json!({ "wsa": hex }))
+}
+
+#[cfg(windows)]
+fn adopt_one(socket: &serde_json::Value) -> Result<std::net::TcpListener, String> {
+    use std::os::windows::io::{FromRawSocket, RawSocket};
+    use windows_sys::Win32::Networking::WinSock::{
+        FROM_PROTOCOL_INFO, INVALID_SOCKET, WSA_FLAG_NO_HANDLE_INHERIT, WSA_FLAG_OVERLAPPED,
+        WSADATA, WSAGetLastError, WSAPROTOCOL_INFOW, WSASocketW, WSAStartup,
+    };
+    let bad = || "the launcher handed a socket with no protocol info".to_owned();
+    let hex = socket["wsa"].as_str().ok_or_else(bad)?;
+    let bytes: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| {
+            hex.get(i..i.saturating_add(2))
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    if bytes.len() != std::mem::size_of::<WSAPROTOCOL_INFOW>() {
+        return Err(bad());
+    }
+    let raw = bytes.as_ptr().cast::<WSAPROTOCOL_INFOW>();
+    // SAFETY: `raw` points at exactly one WSAPROTOCOL_INFOW that the
+    // launcher filled in for this process; the read is unaligned.
+    let info: WSAPROTOCOL_INFOW = unsafe { std::ptr::read_unaligned(raw) };
+    let mut data = WSADATA::default();
+    // SAFETY: WSAStartup only fills `data`, which outlives the call; the
+    // start is counted, and std's own start shares it.
+    if unsafe { WSAStartup(0x0202, &mut data) } != 0 {
+        return Err("cannot start Windows Sockets".to_owned());
+    }
+    // SAFETY: `info` describes a socket duplicated for this process, and
+    // outlives the call.
+    let raw = unsafe {
+        WSASocketW(
+            FROM_PROTOCOL_INFO,
+            FROM_PROTOCOL_INFO,
+            FROM_PROTOCOL_INFO,
+            &info,
+            0,
+            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
+    if raw == INVALID_SOCKET {
+        // SAFETY: WSAGetLastError takes nothing and reads this thread's error.
+        let code = unsafe { WSAGetLastError() };
+        return Err(format!(
+            "cannot take over the handed listening socket: WSASocketW failed ({code})"
+        ));
+    }
+    let raw = RawSocket::try_from(raw)
+        .map_err(|e| format!("cannot take over the handed listening socket: {e}"))?;
+    // SAFETY: `raw` is a new socket that this process owns and that
+    // nothing else holds.
+    Ok(unsafe { std::net::TcpListener::from_raw_socket(raw) })
+}
