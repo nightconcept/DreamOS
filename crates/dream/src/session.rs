@@ -702,12 +702,12 @@ impl DreamHost {
         if self.shell.restore().is_err() {
             return Err(Ended::Lost);
         }
+        let generation = self.shell_generation;
+        let failed = self.fail(input, fault, Some(since));
         if fault == Fault::Shell {
-            self.computer
-                .swaps
-                .shell_trapped(self.shell_generation, self.id);
+            self.computer.swaps.shell_trapped(generation, self.id);
         }
-        self.fail(input, fault, Some(since))
+        failed
     }
 
     fn fail(

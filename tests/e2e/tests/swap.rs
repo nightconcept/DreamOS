@@ -441,6 +441,69 @@ fn lines_typed_ahead_of_kernel_rollback_run_on_the_good_kernel() -> Result<(), E
 }
 
 #[test]
+fn a_trap_in_the_line_that_runs_kernel_rollback_rolls_back_once() -> Result<(), Error> {
+    let dream = Dream::launch()?
+        .env("DREAM_FAULT", "kernel-trap:boom")
+        .start()?;
+    let mut term = session(&dream)?;
+    let built_in = dream.kernel_status()?["kernel"]["sha256"].clone();
+    let small = fs::read(fixture_kernel("small-files")?)?;
+    activated(&stage_kernel(&dream, &small)?);
+    wait_until(
+        "the small-files kernel is proven",
+        Duration::from_secs(90),
+        || {
+            dream
+                .kernel_status()
+                .is_ok_and(|s| s["kernel"]["watched_until"].is_null())
+        },
+    )?;
+    let built = fs::read(built_kernel())?;
+    activated(&stage_kernel(&dream, &built)?);
+    let got = out(&mut term, "kernel rollback; \"x\" | save boom.txt")?;
+    assert!(got.contains("dream::kernel::trap"), "{got}");
+    wait_until("one rollback is recorded", WAIT, || {
+        dream
+            .kernel_status()
+            .is_ok_and(|s| s["kernel"]["sha256"] == sha256(&small))
+    })?;
+    ok(&mut term, "\"y\" | save after.txt; open after.txt", "y")?;
+    let status = dream.kernel_status()?;
+    assert_eq!(status["kernel"]["sha256"], sha256(&small), "{status}");
+    assert_eq!(status["kernel"]["source"], "stored", "{status}");
+    assert_eq!(status["kernel"]["known_good"], built_in, "{status}");
+    let rolled_back = status["log"]
+        .as_array()
+        .map(|log| {
+            log.iter()
+                .filter(|e| {
+                    e["op"] == "rollback"
+                        && e["outcome"]
+                            .as_str()
+                            .is_some_and(|o| o.starts_with("rolled back"))
+                })
+                .count()
+        })
+        .unwrap_or_default();
+    assert_eq!(rolled_back, 1, "{status}");
+    let got = out(&mut term, &big_line())?;
+    assert!(got.contains("filesystem_limit"), "{got}");
+    let files = kernel_files(&dream);
+    assert_eq!(
+        sha256(&fs::read(files.join("kernel.wasm"))?),
+        sha256(&small)
+    );
+    assert!(!files.join("staged").join("kernel.wasm").exists());
+    let dream = dream.restart()?;
+    let mut term = session(&dream)?;
+    let status = dream.kernel_status()?;
+    assert_eq!(status["kernel"]["sha256"], sha256(&small), "{status}");
+    let got = out(&mut term, &big_line())?;
+    assert!(got.contains("filesystem_limit"), "{got}");
+    Ok(())
+}
+
+#[test]
 fn a_signed_shell_swaps_live_and_sessions_keep_their_state() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut first = session(&dream)?;

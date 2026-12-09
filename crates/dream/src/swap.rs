@@ -308,6 +308,15 @@ struct Build {
     sha256: String,
     stored: bool,
     info: Option<Info>,
+    module: Option<Module>,
+}
+
+impl Build {
+    fn is(&self, module: &Module) -> bool {
+        self.module
+            .as_ref()
+            .is_some_and(|m| Module::same(m, module))
+    }
 }
 
 struct Side {
@@ -404,6 +413,14 @@ pub struct Manager {
     me: Weak<Manager>,
 }
 
+fn no_good(part: Part) -> String {
+    format!(
+        "there is no known good {} to go back to: the {} that runs is the one this Dream booted with",
+        part.name(),
+        part.name()
+    )
+}
+
 fn now() -> Time {
     clock::now()
 }
@@ -424,6 +441,9 @@ fn source(stored: bool) -> &'static str {
     if stored { "stored" } else { "built-in" }
 }
 
+const TRAPPED: &str = "it stopped in its watch window";
+const GONE: &str = "the kernel it would roll back from no longer runs: Dream went back already";
+const UNDER_WAY: &str = "another swap is under way; roll back when it ends";
 const STAGED: &str = "staged/";
 const GOOD: &str = "good/";
 
@@ -438,42 +458,51 @@ impl Manager {
         boot: Boot,
     ) -> Result<Arc<Manager>, String> {
         let journal = crate::store::journal(&dir)?;
-        let info_of = |module: Option<Module>| module.and_then(|m| kernel::info(&engine, &m).ok());
-        let running_info = kernel::info(&engine, &kernel.active())
+        let runs = kernel.what_runs();
+        let running_info = kernel::info(&engine, &runs.active)
             .map_err(|e| format!("the kernel does not say what it serves: {e}"))?;
-        let build = |(sha256, stored): (String, bool), info: Option<Info>| Build {
+        let kernel_build = |(sha256, stored): (String, bool), module: Option<Module>| Build {
             sha256,
             stored,
-            info,
+            info: module.as_ref().and_then(|m| kernel::info(&engine, m).ok()),
+            module,
+        };
+        let shell_build = |(sha256, stored): (String, bool)| Build {
+            sha256,
+            stored,
+            info: None,
+            module: None,
         };
         let kernel_side = Side {
             source: source(boot.kernel.running.1),
-            running: build(boot.kernel.running, Some(running_info)),
+            running: Build {
+                sha256: boot.kernel.running.0,
+                stored: boot.kernel.running.1,
+                info: Some(running_info),
+                module: Some(runs.active.clone()),
+            },
             activated: None,
             good: boot
                 .kernel
                 .good
-                .map(|good| build(good, info_of(kernel.good()))),
+                .map(|good| kernel_build(good, runs.good.clone())),
             watch: boot
                 .kernel
                 .watched
-                .map(|fallback| fallback.map(|f| build(f, info_of(kernel.fallback())))),
+                .map(|fallback| fallback.map(|f| kernel_build(f, runs.fallback.clone()))),
         };
         let shell_side = Side {
             source: source(boot.shell.running.1),
-            running: build(boot.shell.running, None),
+            running: shell_build(boot.shell.running),
             activated: None,
-            good: boot.shell.good.map(|good| build(good, None)),
-            watch: boot
-                .shell
-                .watched
-                .map(|fallback| fallback.map(|f| build(f, None))),
+            good: boot.shell.good.map(shell_build),
+            watch: boot.shell.watched.map(|fallback| fallback.map(shell_build)),
         };
         let watched = [
             kernel_side
                 .watch
                 .is_some()
-                .then(|| Watching::Kernel(kernel.active())),
+                .then(|| Watching::Kernel(runs.active.clone())),
             shell_side
                 .watch
                 .is_some()
@@ -497,9 +526,9 @@ impl Manager {
             me: me.clone(),
         });
         let me = Arc::downgrade(&manager);
-        kernel.on_rollback(Box::new(move |why| {
+        kernel.on_rollback(Box::new(move |why, runs| {
             if let Some(manager) = me.upgrade() {
-                manager.settle_the_rollback(why);
+                manager.settle_the_rollback(why, runs);
             }
         }));
         for watching in watched.into_iter().flatten() {
@@ -513,24 +542,76 @@ impl Manager {
         Ok(manager)
     }
 
-    fn settle_the_rollback(&self, why: String) {
+    fn settle_the_rollback(&self, why: String, runs: kernel::Runs) {
         *self
             .unsettled
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(why);
         self.wake.1.notify_all();
-        drop(OneAtATime::try_hold(self));
+        {
+            let mut busy = self.busy();
+            if *busy {
+                return;
+            }
+            *busy = true;
+        }
+        self.record_the_kernel(runs, "supervisor", TRAPPED);
+        *self.busy() = false;
+        self.free.notify_all();
     }
 
     fn settle(&self) {
-        let why = self
+        self.record_the_kernel(self.kernel.what_runs(), "supervisor", TRAPPED);
+    }
+
+    fn record_the_kernel(&self, runs: kernel::Runs, by: &str, why: &str) -> Option<String> {
+        let trapped = self
             .unsettled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        if let Some(why) = why {
-            self.rolled_back(Part::Kernel, "supervisor", &why);
+        let (by, why) = match &trapped {
+            Some(trapped) => ("supervisor", trapped.as_str()),
+            None => (by, why),
+        };
+        let (from, to, in_its_window) = {
+            let mut parts = self.parts();
+            let side = &mut parts.kernel;
+            if side.running.is(&runs.active) {
+                return None;
+            }
+            let known: Vec<Build> = [
+                Some(side.running.clone()),
+                side.good.clone(),
+                side.watch.clone().flatten(),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
+            let find = |module: &Module| known.iter().find(|b| b.is(module)).cloned();
+            let Some(running) = find(&runs.active) else {
+                eprintln!("dream: the kernel that runs is none the supervisor kept a record of");
+                return None;
+            };
+            let in_its_window = side.watch.is_some();
+            side.source = source(running.stored);
+            side.activated = None;
+            let from = std::mem::replace(&mut side.running, running);
+            side.good = runs.good.as_ref().and_then(find);
+            side.watch = runs.watching.then(|| runs.fallback.as_ref().and_then(find));
+            (from.sha256, side.running.sha256.clone(), in_its_window)
+        };
+        if let Err(e) = self.keep_rollback(Part::Kernel, in_its_window) {
+            eprintln!("dream: the kernel rolled back, but {e}");
         }
+        self.audit(
+            by,
+            "rollback",
+            Part::Kernel,
+            &from,
+            &format!("rolled back to {}: {why}", short(&to)),
+        );
+        Some(to)
     }
 
     fn has_unsettled(&self) -> bool {
@@ -648,9 +729,9 @@ impl Manager {
             );
             return Err(Refused::NotAdmin(NOT_ADMIN.to_owned()));
         }
-        let _one_at_a_time = self.one_at_a_time();
+        let held = self.one_at_a_time();
         let done = self.still_watched(part).and_then(|()| match part {
-            Part::Kernel => self.stage_kernel(&staged, &sha),
+            Part::Kernel => self.stage_kernel(&held, &staged, &sha),
             Part::Shell => self.stage_shell(&staged, &sha),
         });
         match done {
@@ -721,7 +802,12 @@ impl Manager {
         Ok((saved, window))
     }
 
-    fn stage_kernel(&self, staged: &Staged, sha: &str) -> Result<(String, String), String> {
+    fn stage_kernel<M: std::ops::Deref<Target = Manager>>(
+        &self,
+        held: &OneAtATime<M>,
+        staged: &Staged,
+        sha: &str,
+    ) -> Result<(String, String), String> {
         let module = vm::compile(&self.engine, &staged.wasm)?;
         let info = kernel::info(&self.engine, &module)?;
         let receipt = check_receipt(staged.receipt.as_ref(), Part::Kernel, sha)?;
@@ -786,23 +872,22 @@ impl Manager {
         let before = self.replay(&active, &shell, &window)?;
         let after = self.replay(&module, &shell, &window)?;
         compare(&before, &after, &window.lines)?;
-        if !self.kernel.reserve() {
+        let Some(reserved) = self.kernel.reserve() else {
             return Err("another swap is under way".to_owned());
-        }
-        let swapped = self.kernel.swap(&module, BOUNDARY_WAIT, Some(WATCH));
-        if let Err(why) = swapped {
-            self.kernel.release();
-            return Err(format!("it did not activate: {why}"));
-        }
+        };
+        self.kernel
+            .swap(&reserved, &module, BOUNDARY_WAIT, Some(WATCH))
+            .map_err(|why| format!("it did not activate: {why}"))?;
         self.activated(
             Part::Kernel,
             Build {
                 sha256: sha.to_owned(),
                 stored: true,
                 info: Some(info),
+                module: Some(module.clone()),
             },
         );
-        self.kernel.release();
+        drop(reserved);
         let still_runs = || Module::same(&self.kernel.active(), &module);
         if crate::fault::hold_keep() {
             eprintln!("dream: test: the stage holds before it keeps the new kernel's files");
@@ -831,14 +916,20 @@ impl Manager {
                 ));
             }
             return Err(
-                match self.roll_back_kernel_now(
+                match self.roll_back_kernel_once_from_what_runs(
+                    held,
+                    None,
+                    (&module, sha),
                     "supervisor",
                     &format!("it failed its health check ({why})"),
                 ) {
-                    Some(_) => format!(
+                    Ok(_) => format!(
                         "it was activated, then failed its health check ({why}), so Dream rolled back to the last known good kernel"
                     ),
-                    None => {
+                    Err(_) if !still_runs() => format!(
+                        "it was activated, then stopped in its health check ({why}), so Dream went back to the last known good kernel"
+                    ),
+                    Err(_) => {
                         self.watch(Watching::Kernel(module));
                         format!(
                             "it was activated, then failed its health check ({why}); the rollback did not happen yet (`kernel status` shows why), and the watch goes on"
@@ -899,6 +990,7 @@ impl Manager {
                 sha256: sha.to_owned(),
                 stored: true,
                 info: None,
+                module: None,
             },
         );
         let receipt_text = staged
@@ -1038,32 +1130,40 @@ impl Manager {
         );
     }
 
-    fn roll_back_kernel_now(&self, by: &str, why: &str) -> Option<String> {
-        if self.kernel.good().is_none() || !self.kernel.reserve() {
-            return None;
+    fn roll_back_kernel_once_from_what_runs<M: std::ops::Deref<Target = Manager>>(
+        &self,
+        _held: &OneAtATime<M>,
+        reserved: Option<kernel::Reservation>,
+        (from, sha): (&Module, &str),
+        by: &str,
+        why: &str,
+    ) -> Result<String, String> {
+        self.settle();
+        let refuse = |why: &str| {
+            self.audit(
+                by,
+                "rollback",
+                Part::Kernel,
+                sha,
+                &format!("refused: {why}"),
+            );
+            Err(why.to_owned())
+        };
+        if !Module::same(&self.kernel.active(), from) {
+            return refuse(GONE);
         }
-        self.roll_back_reserved_kernel(by, why)
-    }
-
-    fn roll_back_reserved_kernel(&self, by: &str, why: &str) -> Option<String> {
-        let Some(good) = self.kernel.good() else {
-            self.kernel.release();
-            return None;
+        let Some(reserved) = reserved.or_else(|| self.kernel.reserve()) else {
+            return refuse(UNDER_WAY);
         };
-        let swapped = self.kernel.swap(&good, BOUNDARY_WAIT, None);
-        let to = match swapped {
-            Ok(()) => {
-                self.rolled_back(Part::Kernel, by, why);
-                Some(self.parts().kernel.running.sha256.clone())
-            }
-            Err(e) => {
-                let sha = self.parts().kernel.running.sha256.clone();
-                self.audit(by, "rollback", Part::Kernel, &sha, &format!("refused: {e}"));
-                None
-            }
-        };
-        self.kernel.release();
-        to
+        let rolled = self.kernel.roll_back(&reserved, from, BOUNDARY_WAIT);
+        self.record_the_kernel(self.kernel.what_runs(), by, why);
+        drop(reserved);
+        match rolled {
+            Ok(Some(_)) => Ok(self.running_sha(Part::Kernel)),
+            Ok(None) if !Module::same(&self.kernel.active(), from) => refuse(GONE),
+            Ok(None) => refuse(&no_good(Part::Kernel)),
+            Err(e) => refuse(&e),
+        }
     }
 
     fn roll_back_shell_now(&self, by: &str, why: &str) -> Option<String> {
@@ -1092,27 +1192,45 @@ impl Manager {
             );
             return Err(Refused::NotAdmin(NOT_ADMIN.to_owned()));
         }
-        let _one_at_a_time = self.one_at_a_time();
-        self.rollback_by("admin", part, &sha)
+        let held = self.one_at_a_time();
+        self.rollback_by(&held, "admin", part)
             .map_err(Refused::Checks)
     }
 
-    fn rollback_by(&self, by: &str, part: Part, sha: &str) -> Result<String, String> {
+    fn rollback_by<M: std::ops::Deref<Target = Manager>>(
+        &self,
+        held: &OneAtATime<M>,
+        by: &str,
+        part: Part,
+    ) -> Result<String, String> {
+        let sha = self.running_sha(part);
         let has_good = match part {
             Part::Kernel => self.kernel.good().is_some(),
             Part::Shell => self.shells.good().is_some(),
         };
         if !has_good {
-            let why = format!(
-                "there is no known good {} to go back to: the {} that runs is the one this Dream booted with",
-                part.name(),
-                part.name()
-            );
-            self.audit(by, "rollback", part, sha, &format!("refused: {why}"));
+            let why = no_good(part);
+            self.audit(by, "rollback", part, &sha, &format!("refused: {why}"));
             return Err(why);
         }
         let to = match part {
-            Part::Kernel => self.roll_back_kernel_now(by, "asked for"),
+            Part::Kernel => {
+                let from = self.kernel.active();
+                return self
+                    .roll_back_kernel_once_from_what_runs(
+                        held,
+                        None,
+                        (&from, &sha),
+                        by,
+                        "asked for",
+                    )
+                    .map(|to| {
+                        format!(
+                            "rolled the kernel back to the last known good one, {}",
+                            short(&to)
+                        )
+                    });
+            }
             Part::Shell => self.roll_back_shell_now(by, "asked for"),
         };
         match to {
@@ -1194,10 +1312,8 @@ impl Manager {
                 return;
             }
             if !self.in_its_window(part) {
-                let _one_at_a_time = self.one_at_a_time();
-                if self.still_runs(watching) {
-                    self.proven(part);
-                }
+                let _held = self.one_at_a_time();
+                self.proven(watching);
                 return;
             }
             let health = match part {
@@ -1207,25 +1323,43 @@ impl Manager {
             let Err(why) = health else {
                 continue;
             };
-            let _one_at_a_time = self.one_at_a_time();
+            let held = self.one_at_a_time();
             if !self.still_runs(watching) || !self.in_its_window(part) {
                 continue;
             }
             let why = format!("it failed its health check ({why})");
-            let rolled = match part {
-                Part::Kernel => self.roll_back_kernel_now("supervisor", &why),
-                Part::Shell => self.roll_back_shell_now("supervisor", &why),
+            let rolled = match watching {
+                Watching::Kernel(module) => self
+                    .roll_back_kernel_once_from_what_runs(
+                        &held,
+                        None,
+                        (module, &self.running_sha(Part::Kernel)),
+                        "supervisor",
+                        &why,
+                    )
+                    .is_ok(),
+                Watching::Shell(_) => self.roll_back_shell_now("supervisor", &why).is_some(),
             };
-            if rolled.is_some() {
+            if rolled {
                 return;
             }
         }
     }
 
-    fn proven(&self, part: Part) {
-        match part {
-            Part::Kernel => self.kernel.end_watch(),
-            Part::Shell => self.shells.end_watch(),
+    fn proven(&self, watching: &Watching) {
+        let part = watching.part();
+        match watching {
+            Watching::Kernel(module) => {
+                if !self.kernel.end_watch_of(module) {
+                    return;
+                }
+            }
+            Watching::Shell(_) => {
+                if !self.still_runs(watching) {
+                    return;
+                }
+                self.shells.end_watch();
+            }
         }
         let active_stored = {
             let mut parts = self.parts();
@@ -1463,8 +1597,17 @@ impl Supervisor for Manager {
                 }
                 match part {
                     Part::Shell => {
-                        let _one_at_a_time = self.one_at_a_time();
-                        self.rollback_by(&by, Part::Shell, &sha)
+                        let Some(held) = OneAtATime::try_hold(self) else {
+                            self.audit(
+                                &by,
+                                "rollback",
+                                Part::Shell,
+                                &sha,
+                                &format!("refused: {UNDER_WAY}"),
+                            );
+                            return Err(UNDER_WAY.to_owned());
+                        };
+                        self.rollback_by(&held, &by, Part::Shell)
                             .map(Supervised::Done)
                     }
                     Part::Kernel => self.roll_back_kernel_after_the_line(by, sha),
@@ -1505,33 +1648,32 @@ impl Manager {
             Err(why.to_owned())
         };
         let Some(held) = OneAtATime::try_hold(me) else {
-            return refuse("another swap is under way; roll back when it ends");
+            return refuse(UNDER_WAY);
         };
-        if !self.kernel.reserve() {
-            return refuse("another swap is under way; roll back when it ends");
-        }
+        let Some(reserved) = self.kernel.reserve() else {
+            return refuse(UNDER_WAY);
+        };
         let from = self.kernel.active();
         let roller = std::thread::Builder::new()
             .name("dream-rollback".to_owned())
             .stack_size(vm::THREAD_STACK)
             .spawn(move || {
                 let me = &*held.manager;
-                if !Module::same(&me.kernel.active(), &from) {
-                    me.kernel.release();
-                    return;
-                }
-                if me.roll_back_reserved_kernel(&by, "asked for").is_none() {
-                    eprintln!("dream: the kernel did not roll back; `kernel status` shows why");
+                if let Err(why) = me.roll_back_kernel_once_from_what_runs(
+                    &held,
+                    Some(reserved),
+                    (&from, &sha),
+                    &by,
+                    "asked for",
+                ) {
+                    eprintln!("dream: the kernel did not roll back: {why}");
                 }
             });
         match roller {
             Ok(_) => Ok(Supervised::Done(
                 "the kernel rolls back to the last known good one when this line ends".to_owned(),
             )),
-            Err(e) => {
-                self.kernel.release();
-                Err(format!("cannot start the rollback: {e}"))
-            }
+            Err(e) => Err(format!("cannot start the rollback: {e}")),
         }
     }
 }
