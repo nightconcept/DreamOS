@@ -21,13 +21,32 @@ const TOOL_PREFIX: &str = "mcp__dream__";
 
 const HOST_TOOLS: &str = "Bash,BashOutput,KillShell,PowerShell,Edit,MultiEdit,Write,Read,NotebookEdit,Glob,Grep,LS,WebFetch,WebSearch,Task,Agent,Skill,TodoWrite";
 
+const REPO_TOOLS: &str = "Bash,Edit,Write,Read,Glob,Grep";
+
+const REPO_ALLOWED: &str =
+    "mcp__dream,Edit,Write,Read,Glob,Grep,Bash(just *),Bash(mise exec -- just *)";
+
+const OTHER_HOST_TOOLS: &str = "BashOutput,KillShell,PowerShell,MultiEdit,NotebookEdit,LS,WebFetch,WebSearch,Task,Agent,Skill,TodoWrite";
+
+/// The handshake header in which `dream chat --repo` names its checkout,
+/// so the box marks the session as in repo mode.
+pub const REPO_HEADER: &str = "dream-chat-repo";
+
 const BRIEF: &str = "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer. You act on Dream only through the dream_* MCP tools: dream_run runs one line of drsh, Dream's Nushell-style shell (run `help` for its commands), and dream_read, dream_write, dream_list and dream_info work on Dream's own files. You have no tools on the host computer. Keep replies short.";
 
 /// The arguments `dream chat` starts Claude Code with: print mode with
-/// stream-json in and out, no built-in tool, only the `dream` MCP server
-/// from `mcp_config`, and a permission mode that refuses every tool that is
-/// not a `dream` tool, without asking anyone.
-pub fn arguments(mcp_config: &str) -> Vec<OsString> {
+/// stream-json in and out, the `dream` MCP server from `mcp_config` only,
+/// and a permission mode that refuses, without asking anyone, every tool
+/// that is not allowed. With no `repo`, no built-in tool at all; with a
+/// `repo` checkout (repo mode), the file tools, which `--restricted`
+/// confines to the working directory (the checkout), and `Bash` for `just`
+/// and `mise exec -- just` commands only.
+pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
+    let repo_brief = repo.map(repo_brief);
+    let (tools, allowed, disallowed, brief) = match &repo_brief {
+        None => ("", "mcp__dream", HOST_TOOLS, BRIEF),
+        Some(brief) => (REPO_TOOLS, REPO_ALLOWED, OTHER_HOST_TOOLS, brief.as_str()),
+    };
     [
         "--print",
         "--input-format",
@@ -36,34 +55,46 @@ pub fn arguments(mcp_config: &str) -> Vec<OsString> {
         "stream-json",
         "--verbose",
         "--tools",
-        "",
+        tools,
         "--restricted",
         "--strict-mcp-config",
         "--mcp-config",
         mcp_config,
         "--allowedTools",
-        "mcp__dream",
+        allowed,
         "--disallowedTools",
-        HOST_TOOLS,
+        disallowed,
         "--permission-mode",
         "dontAsk",
         "--permission-prompts",
         "none",
         "--disable-slash-commands",
         "--append-system-prompt",
-        BRIEF,
+        brief,
     ]
     .into_iter()
     .map(OsString::from)
     .collect()
 }
 
-/// `dream chat [--claude <program>]`: attach one Claude Code session to the
-/// running Dream's chat box until Ctrl-C, Dream or Claude Code stops.
-/// `Ok(true)` on Ctrl-C.
-pub fn chat(home: &Path, program: &OsStr) -> Result<bool, String> {
+fn repo_brief(repo: &Path) -> String {
+    format!(
+        "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer, in repo mode: you work on Dream's source, the checkout at {}, which is your working directory. You may read and edit files in it, and run `just <recipe>` or `mise exec -- just <recipe>` there, and nothing else on the host. To change the kernel: edit it, `just kernel-release` builds it and runs the tests, and `just kernel-stage` stages it into the running Dream through its port. You act on the running Dream only through the dream_* MCP tools: dream_run runs one line of drsh (run `help` for its commands). The person watching the box sees every tool you use. Keep replies short.",
+        repo.display()
+    )
+}
+
+/// `dream chat [--claude <program>] [--repo <path>]`: attach one Claude
+/// Code session to the running Dream's chat box until Ctrl-C, Dream or
+/// Claude Code stops. With `repo`, the session is in repo mode on that
+/// checkout. `Ok(true)` on Ctrl-C.
+pub fn chat(home: &Path, program: &OsStr, repo: Option<&Path>) -> Result<bool, String> {
+    let repo = repo.map(checkout).transpose()?;
     let instance = Instance::find(home)?;
-    let dir = crate::home::chat_dir(home)?;
+    let dir = match &repo {
+        Some(repo) => repo.path.clone(),
+        None => crate::home::chat_dir(home)?,
+    };
     let home =
         std::path::absolute(home).map_err(|e| format!("cannot resolve {}: {e}", home.display()))?;
     let dream = std::env::current_exe()
@@ -92,7 +123,40 @@ pub fn chat(home: &Path, program: &OsStr) -> Result<bool, String> {
     end_children_with_me();
     let runtime = tokio::runtime::Runtime::new()
         .map_err(|e| format!("cannot start the async runtime: {e}"))?;
-    runtime.block_on(relay(&instance, &program, &arguments(&config), &dir))
+    let session = Session {
+        program: &program,
+        args: arguments(&config, repo.as_ref().map(|repo| repo.path.as_path())),
+        dir: &dir,
+        repo: repo.as_ref(),
+        home: &home,
+    };
+    runtime.block_on(relay(&instance, &session))
+}
+
+struct Checkout {
+    path: std::path::PathBuf,
+    shown: String,
+}
+
+fn checkout(path: &Path) -> Result<Checkout, String> {
+    let named = path.display();
+    let path = crate::home::folder(path).map_err(|why| format!("--repo {named} {why}"))?;
+    let shown = path
+        .to_str()
+        .filter(|text| !text.chars().any(char::is_control))
+        .ok_or_else(|| {
+            format!("--repo {named} cannot be shown in the chat box (it is not plain text)")
+        })?
+        .to_owned();
+    Ok(Checkout { path, shown })
+}
+
+struct Session<'a> {
+    program: &'a OsStr,
+    args: Vec<OsString>,
+    dir: &'a Path,
+    repo: Option<&'a Checkout>,
+    home: &'a Path,
 }
 
 #[cfg(windows)]
@@ -132,12 +196,7 @@ fn end_children_with_me() {
 #[cfg(not(windows))]
 fn end_children_with_me() {}
 
-async fn relay(
-    instance: &Instance,
-    program: &OsStr,
-    args: &[OsString],
-    dir: &Path,
-) -> Result<bool, String> {
+async fn relay(instance: &Instance, session: &Session<'_>) -> Result<bool, String> {
     let url = instance.url();
     let addr = url
         .strip_prefix("http://")
@@ -151,6 +210,15 @@ async fn relay(
     let bearer = HeaderValue::from_str(&format!("Bearer {}", instance.token()))
         .map_err(|_| "the token in DREAM_HOME/token is not plain text".to_owned())?;
     request.headers_mut().insert(header::AUTHORIZATION, bearer);
+    if let Some(repo) = session.repo {
+        let named = HeaderValue::from_bytes(repo.shown.as_bytes()).map_err(|_| {
+            format!(
+                "--repo {} cannot be shown in the chat box (it is not plain text)",
+                repo.shown
+            )
+        })?;
+        request.headers_mut().insert(REPO_HEADER, named);
+    }
     let mut socket = match tokio_tungstenite::client_async(request, stream).await {
         Ok((socket, _)) => socket,
         Err(tungstenite::Error::Http(response)) => {
@@ -164,10 +232,14 @@ async fn relay(
         }
         Err(e) => return Err(format!("cannot open Dream's chat at {url}: {e}")),
     };
+    let program = session.program;
     let shown = program.to_string_lossy();
-    let started = Command::new(program)
-        .args(args)
-        .current_dir(dir)
+    let mut command = Command::new(program);
+    command.args(&session.args).current_dir(session.dir);
+    if session.repo.is_some() {
+        command.env("DREAM_HOME", session.home);
+    }
+    let started = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -195,9 +267,15 @@ async fn relay(
     let mut output = BufReader::new(output).lines();
     let mut errors = BufReader::new(errors).lines();
     let mut errors_open = true;
-    println!(
-        "dream chat: Claude Code is attached to Dream at {url}. On the page, Ctrl+` opens the chat box. Ctrl-C here ends the session."
-    );
+    match session.repo {
+        None => println!(
+            "dream chat: Claude Code is attached to Dream at {url}. On the page, Ctrl+` opens the chat box. Ctrl-C here ends the session."
+        ),
+        Some(repo) => println!(
+            "dream chat: Claude Code is attached to Dream at {url} in repo mode on {}: it can edit that checkout and run `just` there. On the page, Ctrl+` opens the chat box. Ctrl-C here ends the session.",
+            repo.shown
+        ),
+    }
     let stop = crate::stop_signal();
     tokio::pin!(stop);
     let ended = loop {

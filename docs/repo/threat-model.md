@@ -178,6 +178,56 @@ network. A prompt that reaches the box can spend the user's Claude usage and
 make Claude Code change Dream, as the user could from the terminal. Managed
 (policy) settings of Claude Code still apply.
 
+## Chat repo mode (F9-07)
+
+`dream chat --repo <path>` gives the chat box's Claude Code session tools
+on the host, so it can change Dream's source, build it, test it and stage
+it (decision 0007). That is a different trust level from the Dream-only
+session, so it is set where the person sits, not where the page is.
+
+- **What it grants.** Claude Code runs in the checkout, with the file
+  tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`) that `--restricted`
+  confines to it, and `Bash` allowed only for `just ...` and `mise exec
+  -- just ...` (`--allowedTools` rules; every other command, and
+  `PowerShell`, web and agent tools, are refused with no prompt).
+  `--restricted` also ignores the checkout's own Claude Code settings,
+  and lets only a person approve writes to git and tool settings files.
+  `just kernel-stage` runs `dream stage`, which reads `DREAM_HOME/admin`
+  and stages through the port as `admin`, audited like any stage. The
+  scope is a convenience, not a sandbox: a recipe runs code from the
+  checkout, which the session can edit, as the user, with the user's
+  network. So repo mode is the user's own authority on the host, and is
+  treated as such: only the user starts it, and the box always says so.
+- **Who can start it.** Only a person who runs `dream chat --repo` on the
+  host, as the user. Dream never starts Claude Code: the `dream chat`
+  process does, and repo mode is in that process's arguments alone. The
+  bridge socket needs the token and no browser headers, and takes one
+  bridge at a time (409), so a second bridge cannot take over a running
+  session.
+- **Why the page cannot escalate.** The page sends only `{"type":
+  "say", "text"}`; other types and fields are refused or dropped, and
+  `dream chat` turns a `say` into a stream-json user line itself. No RPC
+  method, MCP tool or drsh line starts, stops or changes a session. A
+  token holder can open the bridge socket and send `Dream-Chat-Repo`, but
+  that only labels the transcript: it starts no Claude Code and grants
+  no tool. The tests try each way in:
+  `a_page_or_the_port_cannot_start_a_session_and_dream_never_starts_claude_code`
+  (with a `claude` on Dream's `PATH` that would log a start) and
+  `a_dream_only_session_keeps_no_host_tools_whatever_the_page_or_the_port_sends`
+  (`tests/e2e/tests/chat_repo.rs`).
+- **The marker.** While a bridge in repo mode is attached, `status` and
+  `joined` carry `repo` (the checkout), and the box shows `repo mode
+  <path>` above its log, where it never scrolls away; the corner button
+  has a warning border and dot and names the checkout. It goes when the
+  bridge leaves.
+- **What is left.** Whoever can type into the box drives a session with
+  host authority: that is Dream's own page on a local `Host` (the
+  `/ws/chat` guards), and any program that runs as the user. Text that
+  the session reads from Dream (files, app output) can steer it, as any
+  agent's input can; Claude Code's tool rules are the limit, and the
+  person watches every tool call in the box. A Dream-only session keeps
+  no host tool, whatever the page sends.
+
 ## Severity
 
 | Level | Means | Examples |

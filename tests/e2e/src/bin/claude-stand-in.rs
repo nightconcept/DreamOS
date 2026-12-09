@@ -3,13 +3,17 @@
 //! stream-json --verbose` speaks, starts the MCP servers of `--mcp-config`
 //! and calls their tools over stdio, and applies Claude Code's tool rules:
 //! `--tools`, `--restricted`, `--allowedTools`, `--disallowedTools` and
-//! `--permission-mode`. A host tool that those rules let through really
-//! acts on the host, so a test sees a bridge that grants one.
+//! `--permission-mode`, with `Bash(<command> *)` rules, and `--restricted`
+//! confining the file tools to the working directory. A host tool that
+//! those rules let through really acts on the host, so a test sees a
+//! bridge that grants one.
 //!
 //! The script, by the user's message:
 //! - `run <line>`: call `mcp__dream__dream_run` with the line, then reply.
 //! - `write <path>`: use the host tool `Write` on `path`.
 //! - `bash <path>`: use the host tool `Bash` to `touch` `path`.
+//! - `sh <command>`: use the host tool `Bash` to run `command` (a program
+//!   and its arguments, split at spaces) in the working directory.
 //! - `fail`: end the turn with an error.
 //! - `quit`: exit at once with status 3, as a crash.
 //! - anything else: reply `You said: <message>`.
@@ -55,11 +59,71 @@ struct Options {
 }
 
 fn names(value: &str) -> Vec<String> {
-    value
-        .split([',', ' '])
-        .filter(|name| !name.is_empty())
-        .map(str::to_owned)
-        .collect()
+    let mut names = Vec::new();
+    let mut name = String::new();
+    let mut depth = 0_u32;
+    for c in value.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (c == ',' || c == ' ') {
+            if !name.is_empty() {
+                names.push(std::mem::take(&mut name));
+            }
+        } else {
+            name.push(c);
+        }
+    }
+    if !name.is_empty() {
+        names.push(name);
+    }
+    names
+}
+
+const SHELL_OPERATORS: [char; 9] = ['&', ';', '|', '<', '>', '`', '$', '\n', '\r'];
+
+fn rule_matches(rule: &str, tool: &str, command: Option<&str>) -> bool {
+    if rule == tool {
+        return true;
+    }
+    let Some(spec) = rule
+        .strip_prefix(tool)
+        .and_then(|rest| rest.strip_prefix('('))
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let Some(command) = command.filter(|_| tool == "Bash") else {
+        return false;
+    };
+    if command.contains(SHELL_OPERATORS) {
+        return false;
+    }
+    match spec.strip_suffix(":*").or_else(|| spec.strip_suffix(" *")) {
+        Some(prefix) => command == prefix || command.starts_with(&format!("{prefix} ")),
+        None => command == spec,
+    }
+}
+
+const FILE_TOOLS: [&str; 6] = ["Edit", "Write", "Read", "Glob", "Grep", "NotebookEdit"];
+
+fn inside_working_directory(path: &str) -> bool {
+    let Ok(cwd) = std::env::current_dir().and_then(std::fs::canonicalize) else {
+        return false;
+    };
+    let path = cwd.join(path);
+    if path
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        return false;
+    }
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return false;
+    };
+    std::fs::canonicalize(parent).is_ok_and(|parent| parent.join(name).starts_with(&cwd))
 }
 
 fn parse(args: &[String]) -> Result<Options, String> {
@@ -111,15 +175,20 @@ impl Options {
         tools
     }
 
-    fn permits(&self, tool: &str) -> bool {
-        if self.disallowed.iter().any(|rule| rule == tool) {
+    fn permits(&self, tool: &str, input: &Json) -> bool {
+        let command = input["command"].as_str();
+        if self
+            .disallowed
+            .iter()
+            .any(|rule| rule_matches(rule, tool, command))
+        {
             return false;
         }
         if self.mode.as_deref() == Some("bypassPermissions") {
             return true;
         }
         self.allowed.iter().any(|rule| {
-            rule == tool
+            rule_matches(rule, tool, command)
                 || (rule.starts_with("mcp__")
                     && (tool.starts_with(&format!("{rule}__"))
                         || rule
@@ -284,6 +353,8 @@ impl Session {
         } else if let Some(path) = said.strip_prefix("write ") {
             let input = json!({ "file_path": path, "content": "written by the stand-in" });
             self.host_reply("Write", &input)
+        } else if let Some(command) = said.strip_prefix("sh ") {
+            self.host_reply("Bash", &json!({ "command": command }))
         } else if let Some(path) = said.strip_prefix("bash ") {
             let input = json!({ "command": format!("touch {path}"), "path": path });
             self.host_reply("Bash", &input)
@@ -333,7 +404,7 @@ impl Session {
                 true,
             );
         }
-        if !self.options.permits(tool) {
+        if !self.options.permits(tool, input) {
             self.denials
                 .push(json!({ "tool_name": tool, "tool_input": input }));
             return (
@@ -365,10 +436,35 @@ impl Session {
             .as_str()
             .or(input["path"].as_str())
             .unwrap_or_default();
+        if tool == "Bash" && path.is_empty() {
+            return run(input["command"].as_str().unwrap_or_default());
+        }
+        if self.options.restricted && FILE_TOOLS.contains(&tool) && !inside_working_directory(path)
+        {
+            return (
+                format!("{path} is outside the working directories (restricted mode)"),
+                true,
+            );
+        }
         match std::fs::write(path, "written by the stand-in") {
             Ok(()) => (format!("File created successfully at: {path}"), false),
             Err(e) => (format!("cannot write {path}: {e}"), true),
         }
+    }
+}
+
+fn run(command: &str) -> (String, bool) {
+    let mut words = command.split(' ').filter(|word| !word.is_empty());
+    let Some(program) = words.next() else {
+        return ("no command".to_owned(), true);
+    };
+    match Command::new(program).args(words).output() {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+            text.push_str(&String::from_utf8_lossy(&out.stderr));
+            (text, !out.status.success())
+        }
+        Err(e) => (format!("cannot run {program}: {e}"), true),
     }
 }
 

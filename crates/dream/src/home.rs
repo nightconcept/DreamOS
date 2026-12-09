@@ -574,3 +574,64 @@ pub fn chat_dir(home: &Path) -> Result<PathBuf, String> {
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     Ok(dir)
 }
+
+/// `path` made absolute, or why it is not a folder: `dream chat --repo`
+/// runs Claude Code in it.
+pub fn folder(path: &Path) -> Result<PathBuf, String> {
+    let path = std::path::absolute(path).map_err(|e| format!("is not a folder ({e})"))?;
+    match fs::metadata(&path) {
+        Ok(meta) if meta.is_dir() => Ok(path),
+        Ok(_) => Err("is not a folder".to_owned()),
+        Err(e) => Err(format!("is not a folder ({e})")),
+    }
+}
+
+/// Read the administrator key of a running `dream`, `<home>/admin`,
+/// without making one. `Ok(None)` when there is no such file.
+pub fn read_admin_key(home: &Path) -> Result<Option<String>, String> {
+    let path = home.join(ADMIN);
+    match fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text.trim().to_owned()).filter(|k| !k.is_empty())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("cannot read {}: {e}", path.display())),
+    }
+}
+
+/// A module for `dream stage`, with what lies beside it.
+pub struct Staged {
+    /// The module's bytes.
+    pub wasm: Vec<u8>,
+    /// The text of its test receipt, `<name>.receipt.json`, if there is one.
+    pub receipt: Option<String>,
+    /// Its release signature, `<module>.sig`, if there is one.
+    pub signature: Option<Vec<u8>>,
+}
+
+/// The module at `module` for `dream stage`, its receipt and signature.
+pub fn read_staged(module: &Path) -> Result<Staged, String> {
+    let wasm =
+        read_kernel(module).map_err(|why| format!("cannot stage {}: {why}", module.display()))?;
+    let stem = module
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let receipt_path = module.with_file_name(format!("{stem}.receipt.json"));
+    let receipt = match fs::read_to_string(&receipt_path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read {}: {e}", receipt_path.display())),
+    };
+    let mut signature_path = module.as_os_str().to_owned();
+    signature_path.push(".sig");
+    let signature_path = PathBuf::from(signature_path);
+    let signature = match fs::read(&signature_path) {
+        Ok(bytes) => Some(bytes),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("cannot read {}: {e}", signature_path.display())),
+    };
+    Ok(Staged {
+        wasm,
+        receipt,
+        signature,
+    })
+}

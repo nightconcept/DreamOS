@@ -50,6 +50,7 @@ struct Shared {
     bridge: Option<mpsc::Sender<String>>,
     model: Option<String>,
     busy: bool,
+    repo: Option<String>,
 }
 
 /// The chat routes, with the bearer `token` that the bridge must send.
@@ -62,6 +63,7 @@ pub fn router(token: String) -> Router {
             bridge: None,
             model: None,
             busy: false,
+            repo: None,
         }),
         live,
     });
@@ -99,7 +101,11 @@ async fn bridge(
         )
             .into_response();
     }
-    let Some(attached) = Attached::new(&chat) else {
+    let repo = match repo_of(&headers) {
+        Ok(repo) => repo,
+        Err(why) => return (StatusCode::BAD_REQUEST, why).into_response(),
+    };
+    let Some(attached) = Attached::new(&chat, repo) else {
         return (
             StatusCode::CONFLICT,
             "a Claude Code session is already attached to this Dream (another `dream chat`)",
@@ -203,12 +209,31 @@ impl Chat {
     }
 }
 
+const MAX_REPO: usize = 4096;
+
+fn repo_of(headers: &HeaderMap) -> Result<Option<String>, &'static str> {
+    let Some(value) = headers.get(crate::claude::REPO_HEADER) else {
+        return Ok(None);
+    };
+    match std::str::from_utf8(value.as_bytes()) {
+        Ok(repo)
+            if !repo.is_empty()
+                && repo.len() <= MAX_REPO
+                && !repo.chars().any(char::is_control) =>
+        {
+            Ok(Some(repo.to_owned()))
+        }
+        _ => Err("Dream-Chat-Repo must name the checkout in plain text"),
+    }
+}
+
 fn status(shared: &Shared) -> Json {
     json!({
         "type": "status",
         "attached": shared.bridge.is_some(),
         "model": shared.model,
         "busy": shared.busy,
+        "repo": shared.repo,
     })
 }
 
@@ -219,13 +244,14 @@ struct Attached {
 }
 
 impl Attached {
-    fn new(chat: &Arc<Chat>) -> Option<Attached> {
+    fn new(chat: &Arc<Chat>, repo: Option<String>) -> Option<Attached> {
         let mut shared = chat.shared();
         if shared.bridge.is_some() {
             return None;
         }
         let (send, says) = mpsc::channel(SAYS_WAITING);
         shared.bridge = Some(send);
+        shared.repo = repo;
         Some(Attached {
             chat: Arc::clone(chat),
             says,
@@ -236,7 +262,8 @@ impl Attached {
     async fn serve(mut self, mut socket: WebSocket) {
         {
             let mut shared = self.chat.shared();
-            self.chat.record(&mut shared, &json!({ "type": "joined" }));
+            let joined = json!({ "type": "joined", "repo": shared.repo });
+            self.chat.record(&mut shared, &joined);
             self.chat.announce(&shared);
         }
         self.joined = true;
@@ -288,6 +315,7 @@ impl Drop for Attached {
         shared.bridge = None;
         shared.model = None;
         shared.busy = false;
+        shared.repo = None;
         if self.joined {
             self.chat.record(&mut shared, &json!({ "type": "left" }));
         }
