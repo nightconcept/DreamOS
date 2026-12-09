@@ -8,6 +8,10 @@ license.workspace = true
 [features]
 # Build the exports and imports of shell.wasm (with --target wasm32-unknown-unknown).
 module = []
+# A test fixture (F9-04): a shell that differs from this one only in what
+# `version` gives, for the e2e tests of shell swaps. No product build
+# enables it.
+fixture-marked = ["module"]
 
 [dependencies]
 dream-kernel = { path = "../dream-kernel" }

@@ -208,6 +208,15 @@ pub fn clock_jump_ms() -> i64 {
     0
 }
 
+/// Does a kernel stage hold before it keeps its files? `DREAM_HOLD=keep`,
+/// in a debug build: once the new kernel is active, the stage waits before
+/// it keeps the kernel's files until that kernel was rolled back (at most
+/// 30 s), so that a test can roll it back while the stage is under way
+/// (F9-04).
+pub fn hold_keep() -> bool {
+    cfg!(debug_assertions) && std::env::var("DREAM_HOLD").is_ok_and(|hold| hold == "keep")
+}
+
 /// Release builds have no fault injection.
 #[cfg(not(debug_assertions))]
 pub fn arm(_input: &str, _wait: bool) {}

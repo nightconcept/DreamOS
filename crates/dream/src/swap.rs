@@ -20,7 +20,7 @@ use crate::clock;
 use crate::home;
 use crate::kernel::{self, HOST_CALLS, HostSide, Shared, Stop};
 use crate::shell::{Reach, ShellModule, Shells, Supervisor};
-use crate::store::Journal;
+use crate::store::{Journal, Window};
 use crate::vm;
 
 /// How long a module just activated is watched: a trap or a failed health
@@ -28,8 +28,9 @@ use crate::vm;
 pub const WATCH: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const BOUNDARY_WAIT: Duration = Duration::from_secs(10);
+const HOLD: Duration = Duration::from_secs(30);
 /// The most recent lines a shadow replay runs.
-pub const MAX_REPLAY: usize = 64;
+pub const MAX_REPLAY: usize = crate::store::REPLAY_LINES;
 const MAX_LOG: usize = 20;
 /// The format of a test receipt.
 pub const RECEIPT_FORMAT: &str = "dream-receipt/1";
@@ -228,7 +229,7 @@ struct Transcript {
 
 struct Receipt {
     golden: BTreeMap<String, String>,
-    host_calls: Option<String>,
+    host_calls: String,
 }
 
 fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receipt, String> {
@@ -263,11 +264,16 @@ fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receip
         None => return Err("its test receipt names no artifact (`sha256`)".to_owned()),
     }
     let suite = receipt.get("suite");
+    let count = |key: &str| suite.and_then(|s| s.get(key)).and_then(Json::as_u64);
     let passed = suite.and_then(|s| s.get("result")).and_then(Json::as_str) == Some("pass")
-        && suite.and_then(|s| s.get("failed")).and_then(Json::as_u64) == Some(0);
+        && count("failed") == Some(0)
+        && count("passed").is_some_and(|n| n > 0);
     if !passed {
         return Err("its test receipt does not show a passing e2e suite".to_owned());
     }
+    let Some(host_calls) = text("host_calls") else {
+        return Err("its test receipt names no host calls version (`host_calls`)".to_owned());
+    };
     let golden = receipt
         .get("golden")
         .and_then(Json::as_object)
@@ -279,7 +285,7 @@ fn check_receipt(receipt: Option<&Json>, part: Part, sha: &str) -> Result<Receip
         .unwrap_or_default();
     Ok(Receipt {
         golden,
-        host_calls: text("host_calls").map(str::to_owned),
+        host_calls: host_calls.to_owned(),
     })
 }
 
@@ -298,24 +304,32 @@ fn served_text(served: &[Version]) -> String {
 }
 
 #[derive(Clone)]
-struct Good {
+struct Build {
     sha256: String,
     stored: bool,
+    info: Option<Info>,
 }
 
-struct Running {
-    sha256: String,
+struct Side {
+    running: Build,
     source: &'static str,
     activated: Option<Time>,
+    good: Option<Build>,
+    watch: Option<Option<Build>>,
 }
 
 struct Parts {
-    kernel: Running,
-    kernel_info: Info,
-    kernel_good: Option<Good>,
-    kernel_good_info: Option<Info>,
-    shell: Running,
-    shell_good: Option<Good>,
+    kernel: Side,
+    shell: Side,
+}
+
+impl Parts {
+    fn side(&mut self, part: Part) -> &mut Side {
+        match part {
+            Part::Kernel => &mut self.kernel,
+            Part::Shell => &mut self.shell,
+        }
+    }
 }
 
 /// A module staged through the port.
@@ -338,16 +352,43 @@ pub enum Refused {
 
 const NOT_ADMIN: &str = "it needs the administrator capability: send the key in DREAM_HOME/admin as the header `Dream-Admin: <key>` (the agent token is not enough)";
 
+/// What one part, the kernel or the shell, is at boot.
+pub struct BootPart {
+    /// The SHA-256 of the build that runs, and whether it is stored.
+    pub running: (String, bool),
+    /// The build a rollback goes back to, if any.
+    pub good: Option<(String, bool)>,
+    /// `Some` if the build that runs had not finished its watch window
+    /// when Dream stopped, so it is watched again: the build that is good
+    /// after a rollback in the window.
+    pub watched: Option<Option<(String, bool)>>,
+}
+
 /// What the computer's kernel and shell are at boot, for the [`Manager`].
 pub struct Boot {
-    pub kernel_sha256: String,
-    pub kernel_stored: bool,
-    pub kernel_good: Option<(String, bool)>,
-    pub shell_stored: bool,
-    pub shell_good: Option<(String, bool)>,
+    pub kernel: BootPart,
+    pub shell: BootPart,
+}
+
+enum Watching {
+    Kernel(Module),
+    Shell(u64),
+}
+
+impl Watching {
+    fn part(&self) -> Part {
+        match self {
+            Watching::Kernel(_) => Part::Kernel,
+            Watching::Shell(_) => Part::Shell,
+        }
+    }
 }
 
 /// The supervisor's side of kernel and shell swaps for one computer.
+///
+/// `busy` orders every change of the modules and of their files in
+/// `DREAM_HOME`: a stage, a rollback (also an automatic one), and the end
+/// of a watch window each hold it.
 pub struct Manager {
     dir: PathBuf,
     admin: String,
@@ -357,6 +398,7 @@ pub struct Manager {
     journal: Mutex<Box<dyn Journal>>,
     parts: Mutex<Parts>,
     busy: Mutex<()>,
+    unsettled: Mutex<Option<String>>,
     wake: (Mutex<()>, Condvar),
     me: Weak<Manager>,
 }
@@ -377,6 +419,13 @@ fn later(ms: Option<u64>) -> Option<Time> {
     })
 }
 
+fn source(stored: bool) -> &'static str {
+    if stored { "stored" } else { "built-in" }
+}
+
+const STAGED: &str = "staged/";
+const GOOD: &str = "good/";
+
 impl Manager {
     /// The manager of the computer in `dir`, whose kernel and shells run.
     pub fn new(
@@ -388,36 +437,47 @@ impl Manager {
         boot: Boot,
     ) -> Result<Arc<Manager>, String> {
         let journal = crate::store::journal(&dir)?;
-        let kernel_info = kernel::info(&engine, &kernel.active())
+        let info_of = |module: Option<Module>| module.and_then(|m| kernel::info(&engine, &m).ok());
+        let running_info = kernel::info(&engine, &kernel.active())
             .map_err(|e| format!("the kernel does not say what it serves: {e}"))?;
-        let shell_sha = shells.current().1.sha256().to_owned();
-        let good = |g: Option<(String, bool)>| g.map(|(sha256, stored)| Good { sha256, stored });
-        let parts = Parts {
-            kernel: Running {
-                sha256: boot.kernel_sha256,
-                source: if boot.kernel_stored {
-                    "stored"
-                } else {
-                    "built-in"
-                },
-                activated: None,
-            },
-            kernel_info,
-            kernel_good: good(boot.kernel_good),
-            kernel_good_info: kernel
-                .good()
-                .and_then(|good| kernel::info(&engine, &good).ok()),
-            shell: Running {
-                sha256: shell_sha,
-                source: if boot.shell_stored {
-                    "stored"
-                } else {
-                    "built-in"
-                },
-                activated: None,
-            },
-            shell_good: good(boot.shell_good),
+        let build = |(sha256, stored): (String, bool), info: Option<Info>| Build {
+            sha256,
+            stored,
+            info,
         };
+        let kernel_side = Side {
+            source: source(boot.kernel.running.1),
+            running: build(boot.kernel.running, Some(running_info)),
+            activated: None,
+            good: boot
+                .kernel
+                .good
+                .map(|good| build(good, info_of(kernel.good()))),
+            watch: boot
+                .kernel
+                .watched
+                .map(|fallback| fallback.map(|f| build(f, info_of(kernel.fallback())))),
+        };
+        let shell_side = Side {
+            source: source(boot.shell.running.1),
+            running: build(boot.shell.running, None),
+            activated: None,
+            good: boot.shell.good.map(|good| build(good, None)),
+            watch: boot
+                .shell
+                .watched
+                .map(|fallback| fallback.map(|f| build(f, None))),
+        };
+        let watched = [
+            kernel_side
+                .watch
+                .is_some()
+                .then(|| Watching::Kernel(kernel.active())),
+            shell_side
+                .watch
+                .is_some()
+                .then(|| Watching::Shell(shells.current().0)),
+        ];
         let manager = Arc::new_cyclic(|me| Manager {
             dir,
             admin,
@@ -425,18 +485,63 @@ impl Manager {
             kernel: kernel.clone(),
             shells,
             journal: Mutex::new(journal),
-            parts: Mutex::new(parts),
+            parts: Mutex::new(Parts {
+                kernel: kernel_side,
+                shell: shell_side,
+            }),
             busy: Mutex::new(()),
+            unsettled: Mutex::new(None),
             wake: (Mutex::new(()), Condvar::new()),
             me: me.clone(),
         });
         let me = Arc::downgrade(&manager);
         kernel.on_rollback(Box::new(move |why| {
             if let Some(manager) = me.upgrade() {
-                manager.rolled_back(Part::Kernel, "supervisor", &why);
+                manager.settle_the_rollback(why);
             }
         }));
+        for watching in watched.into_iter().flatten() {
+            eprintln!(
+                "dream: the {} that runs had not finished its watch window when Dream stopped; it is watched again for {} s",
+                watching.part().name(),
+                WATCH.as_secs()
+            );
+            manager.watch(watching);
+        }
         Ok(manager)
+    }
+
+    fn settle_the_rollback(&self, why: String) {
+        *self
+            .unsettled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(why);
+        self.wake.1.notify_all();
+        let Some(me) = self.me.upgrade() else {
+            return;
+        };
+        let settler = std::thread::Builder::new()
+            .name("dream-rolled-back".to_owned())
+            .stack_size(vm::THREAD_STACK)
+            .spawn(move || drop(me.one_at_a_time()));
+        if let Err(e) = settler {
+            eprintln!(
+                "dream: the kernel rolled back; its records are settled at the next swap, as {e}"
+            );
+        }
+    }
+
+    fn one_at_a_time(&self) -> MutexGuard<'_, ()> {
+        let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let why = self
+            .unsettled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(why) = why {
+            self.rolled_back(Part::Kernel, "supervisor", &why);
+        }
+        busy
     }
 
     /// Is `key` the administrator key? Compared in constant time.
@@ -456,10 +561,20 @@ impl Manager {
             part,
             sha256: sha256.to_owned(),
             outcome: outcome.to_owned(),
+            times: 1,
         };
+        let merge =
+            (outcome.starts_with("refused: ") && by != "admin" && by != "supervisor").then(|| {
+                let who = if by.starts_with("session ") {
+                    "session"
+                } else {
+                    by
+                };
+                format!("{who}\u{1f}{op}\u{1f}{}\u{1f}{outcome}", part.name())
+            });
         let data = serde_json::to_string(&event).unwrap_or_default();
         let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Err(e) = journal.audit(&data, event.at.unix_ms) {
+        if let Err(e) = journal.audit(&data, event.at.unix_ms, merge.as_deref()) {
             eprintln!("dream: cannot audit a {} {op}: {e}", part.name());
         }
     }
@@ -474,28 +589,34 @@ impl Manager {
             journal.audits(MAX_LOG).unwrap_or_default()
         };
         let parts = self.parts();
+        let shown = |side: &Side, abi: Vec<Version>, host_calls, until| Shown {
+            sha256: side.running.sha256.clone(),
+            source: side.source.to_owned(),
+            abi,
+            host_calls,
+            activated: side.activated,
+            watched_until: until,
+            known_good: side.good.as_ref().map(|g| g.sha256.clone()),
+        };
+        let kernel_info = parts.kernel.running.info.clone();
         Status {
-            kernel: Shown {
-                sha256: parts.kernel.sha256.clone(),
-                source: parts.kernel.source.to_owned(),
-                abi: parts.kernel_info.abi.clone(),
-                host_calls: Some(parts.kernel_info.host_calls),
-                activated: parts.kernel.activated,
-                watched_until: kernel_until,
-                known_good: parts.kernel_good.as_ref().map(|g| g.sha256.clone()),
-            },
-            shell: Shown {
-                sha256: parts.shell.sha256.clone(),
-                source: parts.shell.source.to_owned(),
-                abi: vec![shell_abi],
-                host_calls: None,
-                activated: parts.shell.activated,
-                watched_until: shell_until,
-                known_good: parts.shell_good.as_ref().map(|g| g.sha256.clone()),
-            },
+            kernel: shown(
+                &parts.kernel,
+                kernel_info
+                    .as_ref()
+                    .map(|i| i.abi.clone())
+                    .unwrap_or_default(),
+                kernel_info.map(|i| i.host_calls),
+                kernel_until,
+            ),
+            shell: shown(&parts.shell, vec![shell_abi], None, shell_until),
             log: log
                 .iter()
-                .filter_map(|data| serde_json::from_str(data).ok())
+                .filter_map(|(data, times)| {
+                    let mut event: Event = serde_json::from_str(data).ok()?;
+                    event.times = *times;
+                    Some(event)
+                })
                 .collect(),
         }
     }
@@ -516,11 +637,11 @@ impl Manager {
             );
             return Err(Refused::NotAdmin(NOT_ADMIN.to_owned()));
         }
-        let _one_at_a_time = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
-        let done = match part {
+        let _one_at_a_time = self.one_at_a_time();
+        let done = self.still_watched(part).and_then(|()| match part {
             Part::Kernel => self.stage_kernel(&staged, &sha),
             Part::Shell => self.stage_shell(&staged, &sha),
-        };
+        });
         match done {
             Ok((text, outcome)) => {
                 self.audit("admin", "stage", part, &sha, &outcome);
@@ -531,6 +652,22 @@ impl Manager {
                 Err(Refused::Checks(why))
             }
         }
+    }
+
+    fn still_watched(&self, part: Part) -> Result<(), String> {
+        let until = match part {
+            Part::Kernel => self.kernel.watched_until_ms(),
+            Part::Shell => self.shells.watched_until_ms(),
+        };
+        let unsettled = self.parts().side(part).watch.is_some();
+        let Some(until) = until.or(unsettled.then_some(0)) else {
+            return Ok(());
+        };
+        let left = until.saturating_sub(clock::monotonic_ms()).div_ceil(1000);
+        Err(format!(
+            "the {} that runs is still in its watch window ({left} s left), so it is not known good yet; stage again when the window ends",
+            part.name()
+        ))
     }
 
     fn installed_apps(saved: &Saved) -> Vec<(String, Version)> {
@@ -562,15 +699,15 @@ impl Manager {
             .collect()
     }
 
-    fn snapshot(&self) -> Result<(Saved, Vec<(String, String)>), String> {
+    fn snapshot(&self) -> Result<(Saved, Window), String> {
         let mut journal = self.journal.lock().unwrap_or_else(PoisonError::into_inner);
         let saved = journal
             .snapshot()
             .map_err(|e| format!("cannot read the computer for the checks: {e}"))?;
-        let lines = journal
-            .recent_lines(MAX_REPLAY)
+        let window = journal
+            .replay_window(MAX_REPLAY)
             .map_err(|e| format!("cannot read the journal for the shadow replay: {e}"))?;
-        Ok((saved, lines))
+        Ok((saved, window))
     }
 
     fn stage_kernel(&self, staged: &Staged, sha: &str) -> Result<(String, String), String> {
@@ -582,15 +719,10 @@ impl Manager {
                 "its host calls do not match the supervisor ({why}, decision 0011)"
             ));
         }
-        if receipt
-            .host_calls
-            .as_deref()
-            .is_some_and(|tested| tested != info.host_calls.to_string())
-        {
+        if receipt.host_calls != info.host_calls.to_string() {
             return Err(format!(
                 "its test receipt is for host calls {}, and it needs {}",
-                receipt.host_calls.unwrap_or_default(),
-                info.host_calls
+                receipt.host_calls, info.host_calls
             ));
         }
         let shell = self.shells.current().1;
@@ -601,7 +733,7 @@ impl Manager {
                 served_text(&info.abi)
             ));
         }
-        let (saved, lines) = self.snapshot()?;
+        let (saved, window) = self.snapshot()?;
         let stopping: Vec<(String, Version)> = Self::installed_apps(&saved)
             .into_iter()
             .filter(|(_, need)| !serves(&info.abi, *need))
@@ -640,55 +772,68 @@ impl Manager {
             }
         }
         let active = self.kernel.active();
-        let before = self.replay(&active, &shell, &saved, &lines)?;
-        let after = self.replay(&module, &shell, &saved, &lines)?;
-        compare(&before, &after, &lines)?;
+        let before = self.replay(&active, &shell, &window)?;
+        let after = self.replay(&module, &shell, &window)?;
+        compare(&before, &after, &window.lines)?;
         if !self.kernel.reserve() {
             return Err("another swap is under way".to_owned());
         }
         self.kernel
             .swap(&module, BOUNDARY_WAIT, Some(WATCH))
             .map_err(|why| format!("it did not activate: {why}"))?;
-        let previous = {
-            let mut parts = self.parts();
-            let previous = Good {
-                sha256: parts.kernel.sha256.clone(),
-                stored: parts.kernel.source != "built-in",
-            };
-            parts.kernel = Running {
+        self.activated(
+            Part::Kernel,
+            Build {
                 sha256: sha.to_owned(),
-                source: "staged",
-                activated: Some(now()),
-            };
-            parts.kernel_good_info = Some(std::mem::replace(&mut parts.kernel_info, info));
-            parts.kernel_good = Some(previous.clone());
-            previous
-        };
+                stored: true,
+                info: Some(info),
+            },
+        );
+        let still_runs = || Module::same(&self.kernel.active(), &module);
+        if crate::fault::hold_keep() {
+            eprintln!("dream: test: the stage holds before it keeps the new kernel's files");
+            self.hold_while(still_runs, HOLD);
+        }
         let receipt_text = staged
             .receipt
             .as_ref()
             .map(Json::to_string)
             .unwrap_or_default();
-        if let Err(e) = self.keep(
+        if let Err(e) = Self::keep_staged(
+            &self.dir,
             Part::Kernel,
-            &previous,
             &staged.wasm,
             &[("kernel.receipt.json", receipt_text.as_bytes())],
         ) {
             eprintln!("dream: the new kernel runs, but {e}");
         }
+        if !still_runs() {
+            return Err("it was activated, then stopped in its watch window, so Dream went back to the last known good kernel".to_owned());
+        }
         if let Err(why) = self.kernel.health() {
-            if self.kernel.watched_until_ms().is_some() {
-                self.roll_back_kernel_now(
+            if !still_runs() {
+                return Err(format!(
+                    "it was activated, then stopped in its health check ({why}), so Dream went back to the last known good kernel"
+                ));
+            }
+            return Err(
+                match self.roll_back_kernel_now(
                     "supervisor",
                     &format!("it failed its health check ({why})"),
-                );
-            }
-            return Err(format!(
-                "it was activated, then failed its health check ({why}), so Dream rolled back to the last known good kernel"
-            ));
+                ) {
+                    Some(_) => format!(
+                        "it was activated, then failed its health check ({why}), so Dream rolled back to the last known good kernel"
+                    ),
+                    None => {
+                        self.watch(Watching::Kernel(module));
+                        format!(
+                            "it was activated, then failed its health check ({why}); the rollback did not happen yet (`kernel status` shows why), and the watch goes on"
+                        )
+                    }
+                },
+            );
         }
-        self.watch(Part::Kernel);
+        self.watch(Watching::Kernel(module));
         Ok((
             format!(
                 "activated the kernel {}; it is watched for {} s, and a trap or a failed health check in that time rolls it back",
@@ -711,7 +856,14 @@ impl Manager {
         }
         let candidate = Arc::new(ShellModule::new(&self.engine, &staged.wasm)?);
         check_receipt(staged.receipt.as_ref(), Part::Shell, sha)?;
-        let served = self.parts().kernel_info.abi.clone();
+        let served = self
+            .parts()
+            .kernel
+            .running
+            .info
+            .as_ref()
+            .map(|i| i.abi.clone())
+            .unwrap_or_default();
         if !serves(&served, candidate.abi()) {
             return Err(format!(
                 "it needs syscall ABI {}, and the kernel serves {}",
@@ -719,36 +871,31 @@ impl Manager {
                 served_text(&served)
             ));
         }
-        let (saved, lines) = self.snapshot()?;
+        let (_, window) = self.snapshot()?;
         let kernel = self.kernel.active();
         let shell = self.shells.current().1;
-        let before = self.replay(&kernel, &shell, &saved, &lines)?;
-        let after = self.replay(&kernel, &candidate, &saved, &lines)?;
-        compare(&before, &after, &lines)?;
+        let before = self.replay(&kernel, &shell, &window)?;
+        let after = self.replay(&kernel, &candidate, &window)?;
+        compare(&before, &after, &window.lines)?;
         self.shells.swap(candidate, Some(WATCH));
-        let previous = {
-            let mut parts = self.parts();
-            let previous = Good {
-                sha256: parts.shell.sha256.clone(),
-                stored: parts.shell.source != "built-in",
-            };
-            parts.shell = Running {
+        let generation = self.shells.current().0;
+        self.activated(
+            Part::Shell,
+            Build {
                 sha256: sha.to_owned(),
-                source: "staged",
-                activated: Some(now()),
-            };
-            parts.shell_good = Some(previous.clone());
-            previous
-        };
+                stored: true,
+                info: None,
+            },
+        );
         let receipt_text = staged
             .receipt
             .as_ref()
             .map(Json::to_string)
             .unwrap_or_default();
         let signature = staged.signature.clone().unwrap_or_default();
-        if let Err(e) = self.keep(
+        if let Err(e) = Self::keep_staged(
+            &self.dir,
             Part::Shell,
-            &previous,
             &staged.wasm,
             &[
                 ("shell.wasm.sig", signature.as_slice()),
@@ -757,7 +904,7 @@ impl Manager {
         ) {
             eprintln!("dream: the new shell runs, but {e}");
         }
-        self.watch(Part::Shell);
+        self.watch(Watching::Shell(generation));
         Ok((
             format!(
                 "activated the shell {}; each session takes it at its next line, and it is watched for {} s",
@@ -768,6 +915,15 @@ impl Manager {
         ))
     }
 
+    fn activated(&self, part: Part, build: Build) {
+        let mut parts = self.parts();
+        let side = parts.side(part);
+        let previous = std::mem::replace(&mut side.running, build);
+        side.source = "staged";
+        side.activated = Some(now());
+        side.watch = Some(side.good.replace(previous));
+    }
+
     fn files_of(part: Part) -> [&'static str; 3] {
         match part {
             Part::Kernel => ["kernel.wasm", "kernel.receipt.json", "kernel.wasm.sig"],
@@ -775,65 +931,87 @@ impl Manager {
         }
     }
 
-    fn keep(
-        &self,
-        part: Part,
-        previous: &Good,
-        wasm: &[u8],
-        extra: &[(&str, &[u8])],
-    ) -> Result<(), String> {
+    fn remove_files(dir: &std::path::Path, part: Part, at: &str) -> Result<(), String> {
         for name in Self::files_of(part) {
-            let good = format!("good/{name}");
-            match home::read_module(&self.dir, name) {
-                Some(Ok(bytes)) if previous.stored => home::write_module(&self.dir, &good, &bytes)?,
-                Some(Err(e)) if previous.stored => return Err(e),
-                _ => home::remove_module(&self.dir, &good)?,
-            }
-            home::remove_module(&self.dir, name)?;
-        }
-        for (name, bytes) in extra {
-            home::write_module(&self.dir, name, bytes)?;
-        }
-        home::write_module(&self.dir, Self::files_of(part)[0], wasm)
-    }
-
-    fn keep_rollback(&self, part: Part) -> Result<(), String> {
-        for name in Self::files_of(part) {
-            let good = format!("good/{name}");
-            match home::read_module(&self.dir, &good) {
-                Some(Ok(bytes)) => home::write_module(&self.dir, name, &bytes)?,
-                Some(Err(e)) => return Err(e),
-                None => home::remove_module(&self.dir, name)?,
-            }
-            home::remove_module(&self.dir, &good)?;
+            home::remove_module(dir, &format!("{at}{name}"))?;
         }
         Ok(())
     }
 
+    /// Drop the build in `staged/`.
+    pub fn drop_staged(dir: &std::path::Path, part: Part) -> Result<(), String> {
+        Self::remove_files(dir, part, STAGED)
+    }
+
+    fn keep_staged(
+        dir: &std::path::Path,
+        part: Part,
+        wasm: &[u8],
+        extra: &[(&str, &[u8])],
+    ) -> Result<(), String> {
+        Self::remove_files(dir, part, STAGED)?;
+        for (name, bytes) in extra {
+            home::write_module(dir, &format!("{STAGED}{name}"), bytes)?;
+        }
+        home::write_module(dir, &format!("{STAGED}{}", Self::files_of(part)[0]), wasm)
+    }
+
+    fn promote(dir: &std::path::Path, part: Part, active_stored: bool) -> Result<(), String> {
+        let [module, ..] = Self::files_of(part);
+        Self::remove_files(dir, part, GOOD)?;
+        if active_stored {
+            for name in Self::files_of(part) {
+                match home::read_module(dir, name) {
+                    Some(Ok(bytes)) => home::write_module(dir, &format!("{GOOD}{name}"), &bytes)?,
+                    Some(Err(e)) => return Err(e),
+                    None => {}
+                }
+            }
+        }
+        for name in Self::files_of(part).into_iter().rev() {
+            match home::read_module(dir, &format!("{STAGED}{name}")) {
+                Some(Ok(bytes)) => home::write_module(dir, name, &bytes)?,
+                Some(Err(e)) => return Err(e),
+                None if name == module => {
+                    return Err(format!("there is no {STAGED}{module} to make active"));
+                }
+                None => home::remove_module(dir, name)?,
+            }
+        }
+        Self::remove_files(dir, part, STAGED)
+    }
+
+    fn keep_rollback(&self, part: Part, in_its_window: bool) -> Result<(), String> {
+        if in_its_window {
+            return Self::remove_files(&self.dir, part, STAGED);
+        }
+        for name in Self::files_of(part) {
+            match home::read_module(&self.dir, &format!("{GOOD}{name}")) {
+                Some(Ok(bytes)) => home::write_module(&self.dir, name, &bytes)?,
+                Some(Err(e)) => return Err(e),
+                None => home::remove_module(&self.dir, name)?,
+            }
+        }
+        Self::remove_files(&self.dir, part, GOOD)
+    }
+
     fn rolled_back(&self, part: Part, by: &str, why: &str) {
-        let (from, to) = {
-            let mut guard = self.parts();
-            let parts = &mut *guard;
-            let (running, good) = match part {
-                Part::Kernel => (&mut parts.kernel, parts.kernel_good.take()),
-                Part::Shell => (&mut parts.shell, parts.shell_good.take()),
-            };
-            let from = running.sha256.clone();
+        let (from, to, in_its_window) = {
+            let mut parts = self.parts();
+            let side = parts.side(part);
+            let from = side.running.sha256.clone();
+            let watch = side.watch.take();
+            let in_its_window = watch.is_some();
+            let good = side.good.take();
             if let Some(good) = &good {
-                *running = Running {
-                    sha256: good.sha256.clone(),
-                    source: if good.stored { "stored" } else { "built-in" },
-                    activated: None,
-                };
+                side.running = good.clone();
+                side.source = source(good.stored);
+                side.activated = None;
             }
-            if part == Part::Kernel
-                && let Some(info) = parts.kernel_good_info.take()
-            {
-                parts.kernel_info = info;
-            }
-            (from, good)
+            side.good = watch.flatten();
+            (from, good, in_its_window)
         };
-        if let Err(e) = self.keep_rollback(part) {
+        if let Err(e) = self.keep_rollback(part, in_its_window) {
             eprintln!("dream: the {} rolled back, but {e}", part.name());
         }
         let to = to.map_or_else(String::new, |g| format!(" to {}", short(&g.sha256)));
@@ -854,10 +1032,10 @@ impl Manager {
         match self.kernel.swap(&good, BOUNDARY_WAIT, None) {
             Ok(()) => {
                 self.rolled_back(Part::Kernel, by, why);
-                Some(self.parts().kernel.sha256.clone())
+                Some(self.parts().kernel.running.sha256.clone())
             }
             Err(e) => {
-                let sha = self.parts().kernel.sha256.clone();
+                let sha = self.parts().kernel.running.sha256.clone();
                 self.audit(by, "rollback", Part::Kernel, &sha, &format!("refused: {e}"));
                 None
             }
@@ -872,13 +1050,14 @@ impl Manager {
         Some(sha)
     }
 
+    fn running_sha(&self, part: Part) -> String {
+        self.parts().side(part).running.sha256.clone()
+    }
+
     /// `kernel.rollback` through the port: go back to the last known good
     /// module of `part` now. Audited.
     pub fn rollback(&self, admin: bool, part: Part) -> Result<String, Refused> {
-        let sha = match part {
-            Part::Kernel => self.parts().kernel.sha256.clone(),
-            Part::Shell => self.parts().shell.sha256.clone(),
-        };
+        let sha = self.running_sha(part);
         if !admin {
             self.audit(
                 "agent",
@@ -889,7 +1068,7 @@ impl Manager {
             );
             return Err(Refused::NotAdmin(NOT_ADMIN.to_owned()));
         }
-        let _one_at_a_time = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one_at_a_time = self.one_at_a_time();
         self.rollback_by("admin", part, &sha)
             .map_err(Refused::Checks)
     }
@@ -932,12 +1111,20 @@ impl Manager {
         if self.shells.current().0 != generation || self.shells.watched_until_ms().is_none() {
             return;
         }
-        let _one_at_a_time = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
-        if self.shells.current().0 == generation {
+        let _one_at_a_time = self.one_at_a_time();
+        if self.shells.current().0 == generation && self.shells.watched_until_ms().is_some() {
             self.roll_back_shell_now(
                 "supervisor",
                 &format!("it stopped in a line of session {session} in its watch window"),
             );
+        }
+    }
+
+    fn hold_while(&self, holds: impl Fn() -> bool, within: Duration) {
+        let end = clock::monotonic_ms()
+            .saturating_add(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        while holds() && clock::monotonic_ms() < end {
+            self.wait_a_check();
         }
     }
 
@@ -947,54 +1134,86 @@ impl Manager {
         let _ = wake.wait_timeout(guard, CHECK_EVERY);
     }
 
-    fn watch(&self, part: Part) {
+    fn watch(&self, watching: Watching) {
         let Some(me) = self.me.upgrade() else {
             return;
         };
+        let part = watching.part();
         let watcher = std::thread::Builder::new()
             .name(format!("dream-watch-{}", part.name()))
             .stack_size(vm::THREAD_STACK)
-            .spawn(move || me.watch_window(part));
+            .spawn(move || me.watch_window(&watching));
         if let Err(e) = watcher {
             eprintln!("dream: cannot watch the new {}: {e}", part.name());
         }
     }
 
-    fn watch_window(&self, part: Part) {
+    fn still_runs(&self, watching: &Watching) -> bool {
+        match watching {
+            Watching::Kernel(module) => Module::same(&self.kernel.active(), module),
+            Watching::Shell(generation) => self.shells.current().0 == *generation,
+        }
+    }
+
+    fn in_its_window(&self, part: Part) -> bool {
+        match part {
+            Part::Kernel => self.kernel.watched_until_ms().is_some(),
+            Part::Shell => self.shells.watched_until_ms().is_some(),
+        }
+    }
+
+    fn watch_window(&self, watching: &Watching) {
+        let part = watching.part();
         loop {
             self.wait_a_check();
-            let until = match part {
-                Part::Kernel => self.kernel.watched_until_ms(),
-                Part::Shell => self.shells.watched_until_ms(),
-            };
-            let Some(until) = until else {
+            if !self.still_runs(watching) {
                 return;
-            };
+            }
+            if !self.in_its_window(part) {
+                let _one_at_a_time = self.one_at_a_time();
+                if self.still_runs(watching) {
+                    self.proven(part);
+                }
+                return;
+            }
             let health = match part {
                 Part::Kernel => self.kernel.health(),
                 Part::Shell => self.shell_health(),
             };
-            if let Err(why) = health {
-                let _one_at_a_time = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
-                let why = format!("it failed its health check ({why})");
-                match part {
-                    Part::Kernel if self.kernel.watched_until_ms().is_some() => {
-                        self.roll_back_kernel_now("supervisor", &why);
-                    }
-                    Part::Shell if self.shells.watched_until_ms().is_some() => {
-                        self.roll_back_shell_now("supervisor", &why);
-                    }
-                    _ => {}
-                }
+            let Err(why) = health else {
+                continue;
+            };
+            let _one_at_a_time = self.one_at_a_time();
+            if !self.still_runs(watching) || !self.in_its_window(part) {
+                continue;
+            }
+            let why = format!("it failed its health check ({why})");
+            let rolled = match part {
+                Part::Kernel => self.roll_back_kernel_now("supervisor", &why),
+                Part::Shell => self.roll_back_shell_now("supervisor", &why),
+            };
+            if rolled.is_some() {
                 return;
             }
-            if clock::monotonic_ms() >= until {
-                match part {
-                    Part::Kernel => self.kernel.end_watch(),
-                    Part::Shell => self.shells.end_watch(),
-                }
-                return;
-            }
+        }
+    }
+
+    fn proven(&self, part: Part) {
+        match part {
+            Part::Kernel => self.kernel.end_watch(),
+            Part::Shell => self.shells.end_watch(),
+        }
+        let active_stored = {
+            let mut parts = self.parts();
+            let side = parts.side(part);
+            side.watch = None;
+            side.good.as_ref().is_some_and(|g| g.stored)
+        };
+        if let Err(e) = Self::promote(&self.dir, part, active_stored) {
+            eprintln!(
+                "dream: the {} passed its watch window, but {e}",
+                part.name()
+            );
         }
     }
 
@@ -1016,10 +1235,9 @@ impl Manager {
         &self,
         kernel: &Module,
         shell: &ShellModule,
-        saved: &Saved,
-        lines: &[(String, String)],
+        window: &Window,
     ) -> Result<Transcript, String> {
-        let store = MemStore::of(saved);
+        let store = MemStore::of(&window.before);
         let side = HostSide::shadow(
             Box::new(store.clone()),
             Arc::new(StillClock),
@@ -1036,7 +1254,7 @@ impl Manager {
         let shadow = Arc::new(shadow);
         let mut sessions: BTreeMap<String, (u64, crate::shell::ShellVm)> = BTreeMap::new();
         let mut out = Vec::new();
-        for (key, line) in lines {
+        for (key, line) in &window.lines {
             if !sessions.contains_key(key) {
                 let fresh = format!("{:032x}", sessions.len().saturating_add(1));
                 let opened: Opened = match shadow.open(None, fresh, Client::Browser) {
@@ -1213,10 +1431,7 @@ impl Supervisor for Manager {
             Supervise::Status => Ok(Supervised::Status(Box::new(self.status()))),
             Supervise::Rollback { part } => {
                 let by = format!("session {session}");
-                let sha = match part {
-                    Part::Kernel => self.parts().kernel.sha256.clone(),
-                    Part::Shell => self.parts().shell.sha256.clone(),
-                };
+                let sha = self.running_sha(*part);
                 if kind == Client::Agent {
                     let why = "an agent's session cannot roll back a module: an administrator does it through the port (`kernel.rollback`, with the header `Dream-Admin`)";
                     self.audit(&by, "rollback", *part, &sha, &format!("refused: {why}"));
@@ -1224,8 +1439,7 @@ impl Supervisor for Manager {
                 }
                 match part {
                     Part::Shell => {
-                        let _one_at_a_time =
-                            self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+                        let _one_at_a_time = self.one_at_a_time();
                         self.rollback_by(&by, Part::Shell, &sha)
                             .map(Supervised::Done)
                     }
@@ -1242,7 +1456,7 @@ impl Manager {
         by: String,
         sha: String,
     ) -> Result<Supervised, String> {
-        let Some(good) = self.kernel.good() else {
+        if self.kernel.good().is_none() {
             let why = "there is no known good kernel to go back to: the kernel that runs is the one this Dream booted with";
             self.audit(
                 &by,
@@ -1252,9 +1466,6 @@ impl Manager {
                 &format!("refused: {why}"),
             );
             return Err(why.to_owned());
-        };
-        if !self.kernel.reserve() {
-            return Err("another swap is under way".to_owned());
         }
         let Some(me) = self.me.upgrade() else {
             return Err("the supervisor is stopping".to_owned());
@@ -1263,16 +1474,10 @@ impl Manager {
             .name("dream-rollback".to_owned())
             .stack_size(vm::THREAD_STACK)
             .spawn(move || {
-                let _one_at_a_time = me.busy.lock().unwrap_or_else(PoisonError::into_inner);
-                match me.kernel.swap(&good, BOUNDARY_WAIT, None) {
-                    Ok(()) => me.rolled_back(Part::Kernel, &by, "asked for"),
-                    Err(e) => me.audit(
-                        &by,
-                        "rollback",
-                        Part::Kernel,
-                        &sha,
-                        &format!("refused: {e}"),
-                    ),
+                let _one_at_a_time = me.one_at_a_time();
+                let sha = me.running_sha(Part::Kernel);
+                if me.rollback_by(&by, Part::Kernel, &sha).is_err() {
+                    eprintln!("dream: the kernel did not roll back; `kernel status` shows why");
                 }
             });
         match roller {

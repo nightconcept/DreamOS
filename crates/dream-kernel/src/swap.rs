@@ -118,6 +118,15 @@ pub struct Event {
     pub sha256: String,
     /// `activated`, `rolled back`, or `refused: <why>`.
     pub outcome: String,
+    /// How many attempts it stands for: the refused attempts of anyone
+    /// but the administrator and the supervisor that are alike (who, what
+    /// and why) are one record, with the time of the newest.
+    #[serde(default = "one")]
+    pub times: u64,
+}
+
+fn one() -> u64 {
+    1
 }
 
 /// What `kernel status` gives: the kernel and the shell that run, and the

@@ -64,27 +64,48 @@ on only the response to the id it sent.
 `kernel.stage` replaces the system's rules, so the agent token is not
 enough.
 
-- **The administrator capability.** Staging and rollback through the
-  port need the header `Dream-Admin: <key>` with the key in
-  `DREAM_HOME/admin` (64 hex digits from the OS random source, made at
-  the first boot like the token, mode 0600 on Unix), compared in constant
-  time (PRD S-05). An agent's session cannot run `kernel rollback`. Every
-  attempt, refused or not, is audited with who made it (`admin`, `agent`,
-  `session <id>` or `supervisor`); no audit holds a key. A process that
-  runs as the user can read both files: the same trust as the user.
+- **The administrator capability.** Staging through the port, and
+  rollback through the port (`kernel.rollback`), need the header
+  `Dream-Admin: <key>` with the key in `DREAM_HOME/admin` (64 hex digits
+  from the OS random source, made at the first boot like the token, mode
+  0600 on Unix), compared in constant time (PRD S-05). Every attempt,
+  refused or not, is audited with who made it (`admin`, `agent`, `session
+  <id>` or `supervisor`); no audit holds a key. The audit log has its own
+  table outside the journal's retention, and refused attempts that are
+  alike merge into one counted record, so an agent's refused calls
+  cannot push the administrator's records out of it. A process that runs
+  as the user can read both files: the same trust as the user.
+- **Rollback from a terminal.** The builtin `kernel rollback [--shell]`
+  needs no credential in a terminal session. `/ws/terminal` is local
+  (loopback, an allowed `Origin`) and takes no token, so any program
+  that runs as the user, an agent included, can open a terminal and roll
+  back: the person at their own terminal is in charge (VISION). A
+  rollback only goes to the last known good build, never to a module of
+  the caller's choosing, and it is audited as `session <id>`. An agent's
+  own session (`shell.run`, `dream run`) is refused, so a rollback is
+  never a side effect of the agent port.
 - **Tested modules only.** A kernel or shell needs a test receipt bound
   to its SHA-256 that shows a passing suite and the golden tests of each
   ABI version it serves. The receipt is not signed: it stops a mistake,
   not an administrator. It must also match the host calls and serve the
   ABI of the shell and the installed apps, and a shadow replay of recent
-  lines on a copy in memory must give the same results.
+  lines, from a copy in memory of the files as they were before those
+  lines ran, must give the same results.
 - **The sealed shell.** A shell runs only with an ed25519 signature by a
   Dream release key (decision 0009): the key the build was given
   (`DREAM_RELEASE_PUBLIC_KEY`) and, in debug builds only, the test
   suite's key, whose secret half is public in `tests/e2e/src/swap.rs`. A
   release build never trusts it, and never reads `DREAM_TEST_KERNEL`.
 - **Rollback.** A module that traps or fails its health check in its
-  30 s watch window goes back to the last known good one at once.
+  30 s watch window goes back to the last known good one at once. Only a
+  module that finished its window becomes a known good one: a second
+  stage in the window is refused, and the module stays in `staged/`
+  until its window ends, so a crash in the window boots it watched
+  again, not as a proven module.
+- **Host files.** A `kernel.wasm` that the user copies into
+  `computers/default/kernel/` boots without a receipt: only the port
+  checks receipts, and host files are the user's trust. A shell still
+  needs its release signature there.
 
 ## The terminal socket (F4-04)
 

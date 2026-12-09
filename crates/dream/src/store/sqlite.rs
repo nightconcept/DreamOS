@@ -41,12 +41,12 @@ use drsh::{Client, FsKind, Login, Time};
 
 use super::{
     Accepted, Changed, FileChange, Recent, Retention, Saved, SavedSession, Store, StoreError,
-    Transition,
+    Transition, Window,
 };
 use crate::fault::{self, Point};
 
 /// The migrations, in order. Each runs once, in its own transaction.
-const MIGRATIONS: [(i64, &str); 2] = [(1, SCHEMA_1), (2, SCHEMA_2)];
+const MIGRATIONS: [(i64, &str); 3] = [(1, SCHEMA_1), (2, SCHEMA_2), (3, SCHEMA_3)];
 
 const SCHEMA_1: &str = "
 -- The ordered journal of inputs: each one is appended before it runs.
@@ -109,6 +109,36 @@ DROP TABLE history;
 ALTER TABLE sessions ADD COLUMN used_ms INTEGER NOT NULL DEFAULT 0;
 UPDATE sessions SET used_ms = created_ms;
 CREATE INDEX commits_input ON commits(input);
+";
+
+const SCHEMA_3: &str = "
+-- The audit log of kernel and shell swaps (F9-04), kept apart from the
+-- journal's retention. Refused attempts with the same `merge` key are one
+-- row that counts them (`times`).
+CREATE TABLE swaps (
+    id    INTEGER PRIMARY KEY,
+    data  TEXT NOT NULL,
+    at_ms INTEGER NOT NULL,
+    merge TEXT UNIQUE,
+    times INTEGER NOT NULL DEFAULT 1
+);
+INSERT INTO swaps (data, at_ms) SELECT data, at_ms FROM inputs WHERE kind = 'kernel' ORDER BY id;
+DELETE FROM inputs WHERE kind = 'kernel';
+-- What each change of a file replaced, oldest first: the entry as it was
+-- before (`kind` NULL: there was none), so that a shadow replay can start
+-- from the files as they were before the lines it replays.
+CREATE TABLE undo (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    path        TEXT NOT NULL,
+    kind        TEXT,
+    text        TEXT NOT NULL DEFAULT '',
+    modified_ms INTEGER NOT NULL DEFAULT 0,
+    offset_min  INTEGER NOT NULL DEFAULT 0
+);
+-- The newest undo record when the line's transition began. NULL for a
+-- line after the first of its transition, and for a line from before this
+-- migration: no replay starts at one.
+ALTER TABLE lines ADD COLUMN undo_from INTEGER;
 ";
 
 /// One SQLite database for one computer.
@@ -287,6 +317,148 @@ impl Sqlite {
         Ok(())
     }
 
+    fn window(&mut self, max: usize) -> Result<Window, StoreError> {
+        let fail = err("read the journal for a shadow replay");
+        let mut rows: Vec<(String, String, Option<i64>)> = self
+            .db
+            .prepare_cached("SELECT session, line, undo_from FROM lines ORDER BY id DESC LIMIT ?1")
+            .and_then(|mut stmt| {
+                stmt.query_map([int(u64::try_from(max).unwrap_or(u64::MAX))], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
+                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            })
+            .map_err(&fail)?;
+        rows.reverse();
+        let pruned: i64 = self
+            .db
+            .query_row(
+                "SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'undo_pruned'), 0)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(&fail)?;
+        let start = rows
+            .iter()
+            .position(|(_, _, from)| from.is_some_and(|from| from >= pruned));
+        let (base, lines) = match start {
+            Some(start) => {
+                let base = rows
+                    .get(start)
+                    .and_then(|(_, _, from)| *from)
+                    .unwrap_or(pruned);
+                let lines = rows
+                    .into_iter()
+                    .skip(start)
+                    .map(|(session, line, _)| (session, line))
+                    .collect();
+                (base, lines)
+            }
+            None => (i64::MAX, Vec::new()),
+        };
+        let mut undo: Vec<(String, Option<String>, String, i64, i32)> = self
+            .db
+            .prepare_cached(
+                "SELECT path, kind, text, modified_ms, offset_min FROM undo WHERE id > ?1 ORDER BY id DESC",
+            )
+            .and_then(|mut stmt| {
+                stmt.query_map([base], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+            })
+            .map_err(&fail)?;
+        let mut saved = self.saved()?;
+        let mut files: std::collections::BTreeMap<String, dream_kernel::host::Entry> = saved
+            .entries
+            .drain(..)
+            .map(|e| (e.path.clone(), e))
+            .collect();
+        for (path, kind, text, unix_ms, offset_min) in undo.drain(..) {
+            match kind {
+                None => {
+                    files.remove(&path);
+                }
+                Some(kind) => {
+                    let entry = dream_kernel::host::Entry {
+                        path: path.clone(),
+                        kind: if kind == "dir" {
+                            FsKind::Dir
+                        } else {
+                            FsKind::File
+                        },
+                        text,
+                        modified: Time {
+                            unix_ms,
+                            offset_min,
+                        },
+                    };
+                    files.insert(path, entry);
+                }
+            }
+        }
+        saved.entries = files.into_values().collect();
+        Ok(Window {
+            before: saved,
+            lines,
+        })
+    }
+
+    fn undo_mark(&self) -> Result<i64, StoreError> {
+        self.db
+            .query_row(
+                "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'undo'), 0)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err("journal"))
+    }
+
+    fn keep_undo(&self, change: &FileChange) -> Result<(), StoreError> {
+        let (path, below) = match change {
+            FileChange::Remove(path) => (path.as_str(), true),
+            FileChange::Put(entry) => (entry.path.as_str(), false),
+            FileChange::Touch { path, .. } => (path.as_str(), false),
+        };
+        let fail = err("keep what a change replaced");
+        if below && path == "/" {
+            self.db
+                .execute(
+                    "INSERT INTO undo (path, kind, text, modified_ms, offset_min)
+                     SELECT path, kind, text, modified_ms, offset_min FROM files",
+                    [],
+                )
+                .map_err(fail)?;
+            return Ok(());
+        }
+        if below {
+            self.db
+                .prepare_cached(
+                    "INSERT INTO undo (path, kind, text, modified_ms, offset_min)
+                     SELECT path, kind, text, modified_ms, offset_min FROM files
+                     WHERE path = ?1 OR (path >= ?2 AND path < ?3)",
+                )
+                .and_then(|mut s| s.execute(params![path, format!("{path}/"), format!("{path}0")]))
+                .map_err(fail)?;
+            return Ok(());
+        }
+        let kept = self
+            .db
+            .prepare_cached(
+                "INSERT INTO undo (path, kind, text, modified_ms, offset_min)
+                 SELECT path, kind, text, modified_ms, offset_min FROM files WHERE path = ?1",
+            )
+            .and_then(|mut s| s.execute(params![path]))
+            .map_err(&fail)?;
+        if kept == 0 {
+            self.db
+                .prepare_cached("INSERT INTO undo (path, kind) VALUES (?1, NULL)")
+                .and_then(|mut s| s.execute(params![path]))
+                .map_err(fail)?;
+        }
+        Ok(())
+    }
+
     fn write(&mut self, t: &Transition) -> Result<(), StoreError> {
         let at = t.at.map_or_else(crate::clock::unix_ms, |at| at.unix_ms);
         if let Some(input) = t.input {
@@ -298,6 +470,7 @@ impl Sqlite {
                 .map_err(err("journal"))?;
         }
         let input = t.input.map(int);
+        let undo_from = self.undo_mark()?;
         for commit in &t.commits {
             self.db
                 .execute(
@@ -318,6 +491,7 @@ impl Sqlite {
             }
         }
         for change in &t.files {
+            self.keep_undo(change)?;
             match change {
                 FileChange::Remove(path) if path == "/" => {
                     self.db
@@ -371,11 +545,12 @@ impl Sqlite {
                 .map_err(err("session"))?;
             let mut insert = self
                 .db
-                .prepare_cached("INSERT INTO lines (session, line) VALUES (?1, ?2)")
+                .prepare_cached("INSERT INTO lines (session, line, undo_from) VALUES (?1, ?2, ?3)")
                 .map_err(err("history"))?;
-            for line in &s.lines {
+            for (n, line) in s.lines.iter().enumerate() {
+                let undo_from = (n == 0).then_some(undo_from);
                 insert
-                    .execute(params![s.key, line])
+                    .execute(params![s.key, line, undo_from])
                     .map_err(err("history"))?;
             }
         }
@@ -514,6 +689,24 @@ impl Store for Sqlite {
             [bytes],
         )
         .map_err(err("prune the history"))?;
+        let cut: i64 = tx
+            .query_row(
+                "SELECT COALESCE(
+                     (SELECT MIN(undo_from) FROM (SELECT undo_from FROM lines ORDER BY id DESC LIMIT ?1)),
+                     (SELECT seq FROM sqlite_sequence WHERE name = 'undo'),
+                     0)",
+                [int(u64::try_from(super::REPLAY_LINES).unwrap_or(u64::MAX))],
+                |r| r.get(0),
+            )
+            .map_err(err("prune the undo records"))?;
+        tx.execute("DELETE FROM undo WHERE id <= ?1", [cut])
+            .map_err(err("prune the undo records"))?;
+        tx.execute(
+            "INSERT INTO meta (key, value) VALUES ('undo_pruned', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = MAX(CAST(value AS INTEGER), CAST(excluded.value AS INTEGER))",
+            [cut.to_string()],
+        )
+        .map_err(err("prune the undo records"))?;
         let sessions = int(u64::try_from(keep.sessions).unwrap_or(u64::MAX));
         tx.execute(
             "DELETE FROM sessions WHERE key NOT IN
@@ -593,42 +786,52 @@ impl super::Journal for Sqlite {
         self.saved()
     }
 
-    fn recent_lines(&mut self, max: usize) -> Result<Vec<(String, String)>, StoreError> {
-        let mut stmt = self
-            .db
-            .prepare_cached("SELECT session, line FROM lines ORDER BY id DESC LIMIT ?1")
-            .map_err(err("read the history"))?;
-        let limit = int(u64::try_from(max).unwrap_or(u64::MAX));
-        let mut lines = stmt
-            .query_map([limit], |r| Ok((r.get(0)?, r.get(1)?)))
-            .and_then(Iterator::collect::<Result<Vec<(String, String)>, _>>)
-            .map_err(err("read the history"))?;
-        lines.reverse();
-        Ok(lines)
-    }
-
-    fn audit(&mut self, data: &str, at_ms: i64) -> Result<(), StoreError> {
+    fn replay_window(&mut self, max: usize) -> Result<Window, StoreError> {
         self.db
-            .execute(
-                "INSERT INTO inputs (session, kind, data, at_ms, status)
-                 VALUES (NULL, 'kernel', ?1, ?2, 'done')",
-                params![data, at_ms],
-            )
-            .map_err(err("audit"))?;
-        Ok(())
+            .execute_batch("BEGIN")
+            .map_err(err("read the journal for a shadow replay"))?;
+        let window = self.window(max);
+        let _read_only_so_the_end_cannot_lose_a_write = self.db.execute_batch("COMMIT");
+        window
     }
 
-    fn audits(&mut self, max: usize) -> Result<Vec<String>, StoreError> {
+    fn audit(&mut self, data: &str, at_ms: i64, merge: Option<&str>) -> Result<(), StoreError> {
+        let fail = err("audit");
+        let tx = self.db.transaction().map_err(&fail)?;
+        let times: i64 = match merge {
+            Some(key) => tx
+                .query_row(
+                    "DELETE FROM swaps WHERE merge = ?1 RETURNING times",
+                    [key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(&fail)?
+                .unwrap_or(0),
+            None => 0,
+        };
+        tx.execute(
+            "INSERT INTO swaps (data, at_ms, merge, times) VALUES (?1, ?2, ?3, ?4)",
+            params![data, at_ms, merge, times.saturating_add(1)],
+        )
+        .map_err(&fail)?;
+        tx.commit().map_err(fail)
+    }
+
+    fn audits(&mut self, max: usize) -> Result<Vec<(String, u64)>, StoreError> {
         let mut stmt = self
             .db
-            .prepare_cached(
-                "SELECT data FROM inputs WHERE kind = 'kernel' ORDER BY id DESC LIMIT ?1",
-            )
+            .prepare_cached("SELECT data, times FROM swaps ORDER BY id DESC LIMIT ?1")
             .map_err(err("read the audit log"))?;
         let limit = int(u64::try_from(max).unwrap_or(u64::MAX));
         let mut rows = stmt
-            .query_map([limit], |r| r.get::<_, String>(0))
-            .and_then(Iterator::collect::<Result<Vec<String>, _>>)
+            .query_map([limit], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    u64::try_from(r.get::<_, i64>(1)?).unwrap_or(1),
+                ))
+            })
+            .and_then(Iterator::collect::<Result<Vec<_>, _>>)
             .map_err(err("read the audit log"))?;
         rows.reverse();
         Ok(rows)

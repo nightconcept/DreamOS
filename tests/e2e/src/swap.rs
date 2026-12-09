@@ -47,9 +47,25 @@ pub fn built_shell() -> PathBuf {
 }
 
 /// Build the test fixture kernel `name` (the cargo feature
-/// `fixture-<name>` of dream-kernel: `small-files`, `old-abi`, `diverge`
-/// or `unhealthy`) into `target/fixtures/<name>`, and give its path.
+/// `fixture-<name>` of dream-kernel: `small-files`, `old-abi`, `diverge`,
+/// `unhealthy`, `host-calls` or `bad-migrate`) into
+/// `target/fixtures/<name>`, and give its path.
 pub fn fixture_kernel(name: &str) -> Result<PathBuf, Error> {
+    fixture("dream-kernel", name, "-Clink-arg=--export=__stack_pointer")
+}
+
+/// Build the test fixture shell `name` (the cargo feature
+/// `fixture-<name>` of drsh: `marked`, whose `version` says so) into
+/// `target/fixtures/<name>`, and give its path.
+pub fn fixture_shell(name: &str) -> Result<PathBuf, Error> {
+    fixture(
+        "drsh",
+        name,
+        "-Clink-arg=--export=__stack_pointer\x1f-Clink-arg=-zstack-size=8388608",
+    )
+}
+
+fn fixture(krate: &str, name: &str, flags: &str) -> Result<PathBuf, Error> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     let dir = target().join("fixtures").join(name);
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
@@ -66,16 +82,13 @@ pub fn fixture_kernel(name: &str) -> Result<PathBuf, Error> {
             "--crate-type",
             "cdylib",
             "-p",
-            "dream-kernel",
+            krate,
             "--features",
         ])
         .arg(format!("fixture-{name}"))
         .arg("--target-dir")
         .arg(&dir)
-        .env(
-            "CARGO_ENCODED_RUSTFLAGS",
-            "-Clink-arg=--export=__stack_pointer",
-        )
+        .env("CARGO_ENCODED_RUSTFLAGS", flags)
         .env_remove("RUSTFLAGS")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET")
@@ -83,13 +96,13 @@ pub fn fixture_kernel(name: &str) -> Result<PathBuf, Error> {
         .map_err(|e| Error::new(format!("cannot run cargo for the fixture {name}: {e}")))?;
     if !status.success() {
         return Err(Error::new(format!(
-            "cannot build the fixture kernel {name}"
+            "cannot build the fixture {name} of {krate}"
         )));
     }
     Ok(dir
         .join("wasm32-unknown-unknown")
         .join("release")
-        .join("dream_kernel.wasm"))
+        .join(format!("{}.wasm", krate.replace('-', "_"))))
 }
 
 /// The SHA-256 of `bytes`, in hex.

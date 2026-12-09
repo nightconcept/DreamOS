@@ -334,7 +334,19 @@ impl ShellVm {
 pub struct Shells {
     current: std::sync::RwLock<(u64, Arc<ShellModule>)>,
     good: std::sync::Mutex<Option<Arc<ShellModule>>>,
+    fallback: std::sync::Mutex<Option<Arc<ShellModule>>>,
     watched_until_ms: std::sync::Mutex<Option<u64>>,
+}
+
+fn locked<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn until(window: std::time::Duration) -> u64 {
+    crate::clock::monotonic_ms()
+        .saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX))
 }
 
 impl Shells {
@@ -342,6 +354,7 @@ impl Shells {
         Shells {
             current: std::sync::RwLock::new((0, Arc::new(current))),
             good: std::sync::Mutex::new(good.map(Arc::new)),
+            fallback: std::sync::Mutex::new(None),
             watched_until_ms: std::sync::Mutex::new(None),
         }
     }
@@ -365,35 +378,41 @@ impl Shells {
     }
 
     /// Make `module` the shell; `watch` keeps the old one to roll back to
-    /// for that long; `None` drops it (a rollback).
+    /// for that long. `None` is a rollback: in the watch window the good
+    /// shell's own good one becomes the good one, after it there is none.
     pub fn swap(&self, module: Arc<ShellModule>, watch: Option<std::time::Duration>) {
+        let in_its_window = self.watched_until_ms().is_some();
         let mut current = self
             .current
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let old = std::mem::replace(&mut current.1, module);
         current.0 = current.0.saturating_add(1);
-        let mut good = self
-            .good
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut until = self
-            .watched_until_ms
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut good = locked(&self.good);
+        let mut fallback = locked(&self.fallback);
+        let mut ends = locked(&self.watched_until_ms);
         match watch {
             Some(window) => {
-                *good = Some(old);
-                *until = Some(
-                    crate::clock::monotonic_ms()
-                        .saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX)),
-                );
+                *fallback = good.replace(old);
+                *ends = Some(until(window));
             }
             None => {
-                *good = None;
-                *until = None;
+                *good = if in_its_window { fallback.take() } else { None };
+                *fallback = None;
+                *ends = None;
             }
         }
+    }
+
+    /// Watch the shell that runs again for `window`, after a restart cut
+    /// its watch window short; `fallback` is the good one after a
+    /// rollback in it.
+    pub fn resume_watch(&self, fallback: Option<ShellModule>, window: std::time::Duration) {
+        if locked(&self.good).is_none() {
+            return;
+        }
+        *locked(&self.fallback) = fallback.map(Arc::new);
+        *locked(&self.watched_until_ms) = Some(until(window));
     }
 
     /// The end of the watch window of a shell just swapped in, if it is
@@ -408,9 +427,7 @@ impl Shells {
 
     /// End the watch window.
     pub fn end_watch(&self) {
-        *self
-            .watched_until_ms
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        *locked(&self.watched_until_ms) = None;
+        *locked(&self.fallback) = None;
     }
 }

@@ -311,6 +311,9 @@ impl Eval<'_> {
             "sys" => self.sys(call),
             "version" => {
                 call.arity(0, Some(0))?;
+                if cfg!(feature = "fixture-marked") {
+                    return Ok(Value::String(format!("{} (fixture-marked)", self.build())));
+                }
                 Ok(Value::String(self.build()))
             }
             "describe" => {
@@ -1273,6 +1276,10 @@ fn status_value(status: dream_kernel::swap::Status) -> Value {
                 ("part".to_owned(), Value::String(e.part.name().to_owned())),
                 ("sha256".to_owned(), Value::String(e.sha256)),
                 ("outcome".to_owned(), Value::String(e.outcome)),
+                (
+                    "times".to_owned(),
+                    Value::Int(i64::try_from(e.times).unwrap_or(i64::MAX)),
+                ),
             ])
         })
         .collect();
