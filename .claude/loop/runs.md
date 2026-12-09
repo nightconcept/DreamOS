@@ -405,3 +405,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 11:38 | F9-04 | merge | - | item/F9-04 | PASS r6, merged e2bae6e; 33 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-04-20261209-113157.log
 - 2026-12-09 11:38 | F9-06 | implementer | opus | item/F9-06 | started
 - 2026-12-09 11:38 | F9-07 | implementer | opus | item/F9-07 | started
+- 2026-12-09 12:04 | F9-07 | implementer | opus | item/F9-07 | done b8262cb (repo mode via dream chat --repo; dream stage + just kernel-stage added; open: kernel-release > Bash timeout)
+- 2026-12-09 12:04 | F9-07 | reviewer | opus | item/F9-07 | started r1; pushed item/F9-07 and started CI on b8262cb
