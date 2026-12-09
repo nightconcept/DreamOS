@@ -396,3 +396,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 09:48 | F9-04 | fixer | opus | item/F9-04 | done r4 rebase f919ae8 (doc conflict only; vm.rs already on wasm_config)
 - 2026-12-09 09:48 | F9-04 | reviewer | opus | item/F9-04 | started r5; pushed item/F9-04 and started CI on d87973a
 - 2026-12-09 09:56 | F9-04 | reviewer | opus | item/F9-04 | PASS r5 (rebase only changed context; test-full 511+71 green)
+- 2026-12-09 10:21 | F9-04 | merge | - | item/F9-04 | `just test-full` is red after the merge of F9-04; dev/0.1.0 reset to 2905bd0; log /home/danny/git/DreamOS/target/loop/merge-F9-04-20261209-101115.log
