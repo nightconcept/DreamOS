@@ -384,3 +384,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 06:56 | F9-08 | reviewer | opus | item/F9-08 | started r1; CI already success on 0e3a91b: https://github.com/nightconcept/DreamOS/actions/runs/48327289907
 - 2026-12-09 07:17 | F9-08 | reviewer | opus | item/F9-08 | CHANGES_REQUESTED r1 (P1 vm.rs drops a refused precompiled module silently and recompiles every boot)
 - 2026-12-09 07:17 | F9-08 | fixer | sonnet | item/F9-08 | started r1
+- 2026-12-09 07:58 | F9-08 | fixer | sonnet | item/F9-08 | done r1 5ecf122 (refusal warning + test; share test failed once in first just ready)
+- 2026-12-09 07:58 | F9-08 | reviewer | opus | item/F9-08 | started r2; pushed item/F9-08 and started CI on 5ecf122
