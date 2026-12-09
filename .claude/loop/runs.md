@@ -415,3 +415,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 13:13 | F9-07 | fixer | opus | item/F9-07 | started r2
 - 2026-12-09 13:31 | F9-06 | implementer | opus | item/F9-06 | done 8c8b774 (launcher + re-exec child, fd/WSADuplicateSocket handover; CI green Win+Ubuntu)
 - 2026-12-09 13:31 | F9-06 | reviewer | opus | item/F9-06 | started r1; CI already success on f89d9ad: https://github.com/nightconcept/DreamOS/actions/runs/48407277426
+- 2026-12-09 13:35 | F9-07 | fixer | opus | item/F9-07 | done r2 a81ce78 (125 host-reader deny rules + $/backtick; gap documented)
+- 2026-12-09 13:35 | F9-07 | reviewer | opus | item/F9-07 | started r3; pushed item/F9-07 and started CI on a81ce78
