@@ -393,3 +393,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 09:19 | F9-08 | reviewer | opus | item/F9-08 | PASS r3 (load failures = writeback of fresh 1 GB build; P2s to backlog)
 - 2026-12-09 09:27 | F9-08 | merge | - | item/F9-08 | PASS r3, merged a7b6f70; 8 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-08-20261209-091937.log
 - 2026-12-09 09:27 | F9-04 | fixer | opus | item/F9-04 | started r4
+- 2026-12-09 09:48 | F9-04 | fixer | opus | item/F9-04 | done r4 rebase f919ae8 (doc conflict only; vm.rs already on wasm_config)
