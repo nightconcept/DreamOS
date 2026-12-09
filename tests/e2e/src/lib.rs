@@ -367,6 +367,11 @@ impl Dream {
         &self.stdout
     }
 
+    /// All stderr received so far.
+    pub fn stderr(&self) -> String {
+        self.stderr.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
     /// Wait until `text` appears in stderr. On timeout, the error shows all
     /// stderr received so far.
     pub fn expect_stderr(&self, text: &str, timeout: Duration) -> Result<(), Error> {

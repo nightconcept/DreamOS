@@ -522,3 +522,17 @@ fn dream_says_so_on_stderr_when_it_cannot_write_the_port_file_and_still_runs() -
     );
     Ok(())
 }
+
+#[test]
+fn a_plain_boot_loads_the_built_in_modules_without_a_refusal_on_stderr() -> Result<(), Error> {
+    let dream = Dream::launch()?.start()?;
+    let mut term = dream.terminal()?;
+    let out = term.output_of("echo booted", WAIT)?;
+    assert!(out.contains("booted"), "{out:?}");
+    let stderr = dream.stderr();
+    assert!(
+        !stderr.contains("compiled code does not fit"),
+        "Wasmtime refused the code the build made: {stderr}"
+    );
+    Ok(())
+}

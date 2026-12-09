@@ -63,7 +63,15 @@ fn compiled_by_the_build(engine: &Engine, bytes: &[u8]) -> Option<Module> {
     // SAFETY: `code` is what `Engine::precompile_module` of this same
     // Wasmtime made from these exact bytes in the build script, and it is
     // part of this binary; Wasmtime checks that its settings fit `engine`.
-    unsafe { Module::deserialize(engine, code) }.ok()
+    match unsafe { Module::deserialize(engine, code) } {
+        Ok(module) => Some(module),
+        Err(e) => {
+            eprintln!(
+                "dream: the built-in module's compiled code does not fit this Wasmtime ({e}); compiling it now"
+            );
+            None
+        }
+    }
 }
 
 /// How a call into a module stopped early.
