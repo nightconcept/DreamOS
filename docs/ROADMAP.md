@@ -540,6 +540,15 @@ the port (decision 0008).
   - `shell.wasm` swaps through the same path: stage, check, shadow replay, activate and roll back. It is accepted only with a Dream release signature (a release key on the host toolchain). The agent token and the administrator capability alone are not enough, so users, apps and agents cannot replace the sealed shell.
   - e2e tests cover a good swap with live sessions, a swap that changes a kernel rule (for example a filesystem limit), refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback. Tests also cover a signed shell swap with live sessions, and an unsigned shell refused.
 
+### F9-08 · Fix: a first app call over its time limit on Windows, and the flaky timing tests
+- status: todo
+- deps: F9-03
+- model: opus
+- done when:
+  - The cause is found and removed for `apps.rs the_apps_of_one_line_share_a_time_limit` failing on Windows CI: its first call of a tiny app (`work | describe`) ran past its 2 s time limit, 3 times in a row on item/F9-04 (CI run 48248093941, attempts 1–3), and it fails on most Windows runs since F9-02. If start-up work (compiling a module, loading QuickJS, the first sandbox) is charged to the app's time, it is not; if a first call is simply slow, it is made fast. (Added with Danny, 2026-12-09.)
+  - `apps.rs a_line_without_files_does_not_wait_for_a_line_that_holds_them` (1.09 s against a 1 s bound on Windows) and the `syscalls.rs` time-limit tests that fail under heavy load have their causes removed too.
+  - Each fix removes the cause, not a longer timeout or a retry, and no assertion is weakened. Each fixed test passes 30 times in a row while another `just test` runs, and on Windows CI for the final commit. Backlog rows ci-2026-12-06-02 and ci-2026-12-07-01 record the closing item and test.
+
 ### F9-06 · Supervisor upgrade by re-exec
 - status: todo
 - deps: F9-04, F3-02
