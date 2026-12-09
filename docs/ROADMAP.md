@@ -522,7 +522,7 @@ the port (decision 0008).
     - hostile syscall use: bad paths, limit abuse, and calls after the app's call has ended
 
 ### F9-04 · Stage, check and activate a kernel through the port
-- status: fixing
+- status: reviewing
 - deps: F9-03
 - model: opus
 - review: panel

@@ -375,3 +375,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 19:37 | F9-04 | reviewer | opus | item/F9-04 | started r3; pushed item/F9-04 and started CI on 71574da
 - 2026-12-08 20:13 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r3 (P1 kernel rollback + trap in one line rolls back twice: status names a kernel not running, files deleted; orchestrator rerun 3/3)
 - 2026-12-08 20:13 | F9-04 | fixer | opus | item/F9-04 | started r3
+- 2026-12-08 22:12 | F9-04 | fixer | opus | item/F9-04 | done r3 166ec61 (one idempotent rollback function; reservation guard; CI green)
+- 2026-12-08 22:12 | F9-04 | reviewer | opus | item/F9-04 | started r4; CI already success on 166ec61: https://github.com/nightconcept/DreamOS/actions/runs/48239391849
+- 2026-12-08 22:13 | F9-04 | reviewer | opus | item/F9-04 | r4 started: opus reviewer + codex seat (gpt-6.2-sol, medium)
