@@ -13,6 +13,7 @@ const run = promisify(execFile);
 
 let home;
 let dream;
+let supervisor;
 
 test.beforeEach(() => {
   home = tempHome();
@@ -21,8 +22,31 @@ test.beforeEach(() => {
 test.afterEach(async () => {
   if (dream) await dream.stop();
   dream = undefined;
+  if (supervisor) await expect.poll(() => alive(supervisor), { timeout: 15_000 }).toBe(false);
+  supervisor = undefined;
   removeHome(home);
 });
+
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function supervisorPid(url) {
+  const reply = await fetch(`${url}/rpc`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${readFileSync(join(home, "token"), "utf8").trim()}`,
+    },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "supervisor.status", params: {} }),
+  }).then((r) => r.json());
+  return reply.result.value.pid;
+}
 
 function screen(page) {
   return page.evaluate(() => {
@@ -65,6 +89,7 @@ test("after an upgrade the tab and the chat box reconnect on their own, and the 
     env: { ...process.env, DREAM_HOME: home, NO_COLOR: "1" },
   });
   expect(stdout).toContain("upgraded: the supervisor is now");
+  supervisor = await supervisorPid(dream.url);
 
   await expect.poll(() => page.evaluate(() => window.chatEvents)).toContain("offline");
   await expect
