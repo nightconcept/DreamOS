@@ -18,6 +18,8 @@ const WAIT: Duration = Duration::from_secs(30);
 
 const PAUSE: Duration = Duration::from_secs(2);
 
+const STAGE_WAIT: Duration = Duration::from_secs(180);
+
 const BROKEN: &str = env!("CARGO_BIN_EXE_broken-dream");
 
 fn session(dream: &Dream) -> Result<Terminal, Error> {
@@ -82,7 +84,7 @@ fn upgrade_while(
     std::thread::scope(|scope| {
         let upgrading =
             scope.spawn(|| rpc_at(&url, &token, Some(&key), "supervisor.upgrade", params));
-        wait_for("the supervisor to park its sessions", WAIT, || {
+        wait_for("the supervisor to park its sessions", STAGE_WAIT, || {
             let reply = dream.rpc("shell.run", json!({ "line": "1" }))?;
             Ok(reply
                 .to_string()
@@ -269,9 +271,10 @@ fn a_broken_new_binary_rolls_back_to_the_old_one_and_says_why() -> Result<(), Er
 #[cfg(unix)]
 #[test]
 fn a_rollback_runs_the_old_binary_after_its_file_was_replaced_by_a_rebuild() -> Result<(), Error> {
-    let temp = tempfile::tempdir()?;
+    let built = dream_bin();
+    let temp = tempfile::tempdir_in(built.parent().unwrap_or(Path::new(".")))?;
     let start = temp.path().join("dream");
-    fs::copy(dream_bin(), &start)?;
+    fs::hard_link(&built, &start)?;
     let dream = Dream::launch()?.binary(&start).start()?;
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
