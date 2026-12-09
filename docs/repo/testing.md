@@ -195,6 +195,11 @@ The loop tooling (`scripts/ready.py`, `.claude/skills/orchestrate/scripts/loop.p
 - `tests/e2e/tests/lint_gates.rs` proves each lint gate (decision 0013): each
   check fails on a real past mistake and passes on its fix.
 - Tests run on Linux and Windows. Use temp dirs and `std::path`.
+- `just test` and `just test-full` build every test binary, then `sync`, and
+  only then run them. A fresh build leaves GBs of binaries to write back,
+  and on btrfs that writeback stalls each commit's fsync for seconds. The
+  timed tests (an app's time limit, a free line next to a busy one) then
+  failed after a merge, though they pass on a quiet disk.
 - Browser tests start the binary with `startDream({ home })` from
   `tests/browser/dream.mjs` (temp `DREAM_HOME`, `--port 0 --no-open
   --ready-json`). `relay()` keeps one address across a restart.
