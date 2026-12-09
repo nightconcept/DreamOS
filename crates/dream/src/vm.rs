@@ -1,14 +1,24 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasmtime::{
-    AsContext, AsContextMut, Caller, Config, Engine, Extern, Global, Instance, Memory, Module,
-    Store, Trap, TypedFunc, Val,
+    AsContext, AsContextMut, Caller, Engine, Extern, Global, Instance, Memory, Module, Store, Trap,
+    TypedFunc, Val,
 };
 
 /// The kernel built into this binary.
 pub const KERNEL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/kernel.wasm"));
 /// The shell built into this binary: the sealed drsh of this release.
 pub const SHELL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shell.wasm"));
+const COMPILED: [(&[u8], &[u8]); 2] = [
+    (
+        KERNEL,
+        include_bytes!(concat!(env!("OUT_DIR"), "/kernel.cwasm")),
+    ),
+    (
+        SHELL,
+        include_bytes!(concat!(env!("OUT_DIR"), "/shell.cwasm")),
+    ),
+];
 
 /// The fuel of one kernel call: far more than any call takes (a commit
 /// of a full filesystem takes about 1% of it).
@@ -25,27 +35,35 @@ pub const START_FUEL: u64 = 1 << 31;
 pub const LITTLE_FUEL: u64 = 100;
 /// The most memory each module may have.
 pub const MEMORY: usize = 1 << 30;
-const WASM_STACK: usize = 8 << 20;
 /// The stack of each thread that runs WASM code: room for the WASM stack
 /// and the supervisor's own frames.
 pub const THREAD_STACK: usize = 16 << 20;
 
-/// Wasmtime, set up for Dream: fuel metering on, and a module's memory
-/// filled at start-up the same way on every OS (Windows has no
-/// copy-on-write memory images), so start-up takes the same fuel
-/// everywhere.
+/// Wasmtime, set up for Dream (see `wasm_config.rs`).
 pub fn engine() -> Result<Engine, String> {
-    let mut config = Config::new();
-    config.consume_fuel(true);
-    config.memory_init_cow(false);
-    config.max_wasm_stack(WASM_STACK);
-    config.async_stack_size(WASM_STACK + (1 << 20));
-    Engine::new(&config).map_err(|e| format!("cannot start Wasmtime: {e}"))
+    Engine::new(&crate::wasm_config::config()).map_err(|e| format!("cannot start Wasmtime: {e}"))
 }
 
-/// Compile a module.
+/// Compile a module. [`KERNEL`] and [`SHELL`] are not compiled again: the
+/// build script compiled them with the settings of [`engine`], for this
+/// binary's target and its baseline CPU, and a boot loads that code. If
+/// this Wasmtime cannot load it, or the build could not make it (the
+/// files are empty), they are compiled here like any other module.
 pub fn compile(engine: &Engine, bytes: &[u8]) -> Result<Module, String> {
+    if let Some(module) = compiled_by_the_build(engine, bytes) {
+        return Ok(module);
+    }
     Module::new(engine, bytes).map_err(|e| format!("it is not a WASM module Dream can run: {e}"))
+}
+
+fn compiled_by_the_build(engine: &Engine, bytes: &[u8]) -> Option<Module> {
+    let (_, code) = COMPILED
+        .iter()
+        .find(|(wasm, code)| *wasm == bytes && !code.is_empty())?;
+    // SAFETY: `code` is what `Engine::precompile_module` of this same
+    // Wasmtime made from these exact bytes in the build script, and it is
+    // part of this binary; Wasmtime checks that its settings fit `engine`.
+    unsafe { Module::deserialize(engine, code) }.ok()
 }
 
 /// How a call into a module stopped early.

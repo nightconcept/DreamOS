@@ -9,9 +9,16 @@
 //! - Build the built-in `kernel.wasm` and `shell.wasm` (the DreamKernel and
 //!   drsh for `wasm32-unknown-unknown`, as `just kernel` does) into
 //!   `target/wasm`, and copy them to `OUT_DIR` for the binary to embed.
+//! - Compile both with Wasmtime for the binary's target (`kernel.cwasm`,
+//!   `shell.cwasm` in `OUT_DIR`), so a boot does not compile them. If
+//!   Wasmtime cannot compile for the target, the files are empty and the
+//!   binary compiles the modules when it boots.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "src/wasm_config.rs"]
+mod wasm_config;
 
 const MODULES: [(&str, &str, &str); 2] = [
     ("dream-kernel", "kernel.wasm", KERNEL_FLAGS),
@@ -179,5 +186,33 @@ fn build_modules() {
             .join(format!("{}.wasm", krate.replace('-', "_")));
         std::fs::copy(&built, out.join(file))
             .unwrap_or_else(|e| panic!("cannot copy {}: {e}", built.display()));
+    }
+    precompile(&out);
+}
+
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a build script writes its outputs into OUT_DIR, not DREAM_HOME"
+)]
+fn precompile(out: &Path) {
+    println!("cargo:rerun-if-changed=src/wasm_config.rs");
+    let target = std::env::var("TARGET").expect("cargo sets it");
+    let engine = wasm_config::config()
+        .target(&target)
+        .map_err(|e| e.to_string())
+        .and_then(|config| wasmtime::Engine::new(config).map_err(|e| e.to_string()));
+    for (_, file, _) in MODULES {
+        let wasm = out.join(file);
+        let code = engine.as_ref().map_err(String::clone).and_then(|engine| {
+            let bytes = std::fs::read(&wasm).map_err(|e| e.to_string())?;
+            engine.precompile_module(&bytes).map_err(|e| e.to_string())
+        });
+        let code = code.unwrap_or_else(|why| {
+            println!("cargo:warning=cannot compile {file} for {target} ahead of time ({why}); dream compiles it when it boots");
+            Vec::new()
+        });
+        let compiled = wasm.with_extension("cwasm");
+        std::fs::write(&compiled, code)
+            .unwrap_or_else(|e| panic!("cannot write {}: {e}", compiled.display()));
     }
 }

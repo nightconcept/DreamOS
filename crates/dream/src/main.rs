@@ -29,6 +29,7 @@ mod session;
 mod shell;
 mod store;
 mod vm;
+mod wasm_config;
 mod web;
 
 use std::io::Write;
