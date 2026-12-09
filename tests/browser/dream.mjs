@@ -82,11 +82,11 @@ export function claudeStandIn() {
 }
 
 /**
- * Start `dream chat --claude <stand-in>` on `home`, and wait until it says
- * it is attached. Returns { stop }.
+ * Start `dream chat --claude <stand-in> [...args]` on `home`, and wait until
+ * it says it is attached. Returns { stop }.
  */
-export function startBridge({ home, claude = claudeStandIn() }) {
-  const child = spawn(dreamBin(), ["chat", "--claude", claude], {
+export function startBridge({ home, claude = claudeStandIn(), args = [] }) {
+  const child = spawn(dreamBin(), ["chat", "--claude", claude, ...args], {
     env: { ...process.env, DREAM_HOME: home, NO_COLOR: "1" },
     stdio: ["ignore", "pipe", "pipe"],
   });

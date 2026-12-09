@@ -1,3 +1,5 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
@@ -179,3 +181,54 @@ for (const scheme of ["dark", "light"]) {
     });
   }
 }
+
+for (const scheme of ["dark", "light"]) {
+  for (const [device, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]]) {
+    test(`repo mode: the box and the corner button mark the session and name its checkout, on a ${device} in ${scheme}`, async ({ page }) => {
+      const repo = mkdtempSync(join(tmpdir(), "dream-repo-"));
+      try {
+        dream = await startDream({ home });
+        bridge = await startBridge({ home, args: ["--repo", repo] });
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ colorScheme: scheme });
+        await openTerminal(page, dream.url);
+
+        const button = page.getByRole("button", { name: `Open the chat box (Ctrl+\`), in repo mode on ${repo}` });
+        await expect(button).toBeVisible();
+        await expect(button).toHaveAttribute("data-repo", repo);
+        await page.screenshot({ path: join(SCREENSHOTS, `chat-repo-closed-${device}-${scheme}.png`) });
+
+        await button.click();
+        const marker = page.locator("#chat-repo");
+        await expect(marker).toBeVisible();
+        await expect(marker).toHaveText(`repo mode${repo}`);
+        await expect(page.locator("#chat-log .chat-note").first()).toHaveText(`Claude Code joined, in repo mode on ${repo}.`);
+        for (let i = 0; i < 30; i++) await page.keyboard.type(`message ${i}\n`);
+        await expect(page.locator("#chat-log .chat-text").last()).toHaveText("You said: message 29");
+        await expect(marker).toBeInViewport();
+        await page.screenshot({ path: join(SCREENSHOTS, `chat-repo-open-${device}-${scheme}.png`) });
+        const { violations } = await new AxeBuilder({ page }).analyze();
+        expect(violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+
+        await bridge.stop();
+        bridge = undefined;
+        await expect(marker).toBeHidden();
+        await expect(page.locator("#chat-status")).toHaveText("no session · run dream chat on the host");
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+test("a Dream-only session shows no repo marker", async ({ page }) => {
+  dream = await startDream({ home });
+  bridge = await startBridge({ home });
+  await openTerminal(page, dream.url);
+  const button = page.getByRole("button", { name: "Open the chat box (Ctrl+`)", exact: true });
+  await expect(button).toBeVisible();
+  expect(await button.getAttribute("data-repo")).toBeNull();
+  await button.click();
+  await expect(page.locator("#chat-status")).toHaveText("ready · stand-in");
+  await expect(page.locator("#chat-repo")).toBeHidden();
+});

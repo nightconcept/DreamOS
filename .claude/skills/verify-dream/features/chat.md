@@ -27,6 +27,15 @@ a local `Host`, and Dream's own `Origin` or none. The bridge socket has the
 agent port's guards and the token: 403 for a web page, 401 without the
 token, 409 when another `dream chat` is attached.
 
+`dream chat --repo <path>` is repo mode (F9-07): Claude Code starts in
+that checkout with the file tools (confined to it by `--restricted`) and
+`Bash` for `just` and `mise exec -- just` only, and `DREAM_HOME` in its
+environment, so `just kernel-release` and `just kernel-stage` (`dream
+stage target/kernel/kernel.wasm`, as the administrator) work from the box.
+The box shows `repo mode <path>` under its head, and the corner button has
+a warning border and dot. `dream chat --repo <not a folder>` prints
+`dream: --repo <path> is not a folder` and exits 1.
+
 ## How to drive it
 
 ```sh
@@ -42,8 +51,18 @@ kill %1                                    # dream chat; the box says "Claude Co
 just verify down
 ```
 
+Repo mode, with a throwaway checkout:
+
+```sh
+mkdir -p /tmp/repo && printf 'build:\n    echo built > built.txt\n' > /tmp/repo/justfile
+target/debug/dream chat --claude target/debug/claude-stand-in --repo /tmp/repo &
+just verify shot --key Control+Backquote --type 'sh just build\n' --wait-for "Bash worked" --name repo-mode
+kill %1
+```
+
 The stand-in's script: `run <line>` calls `dream_run`; `write <path>` and
-`bash <path>` try the host tools `Write` and `Bash`; `fail` ends the turn
+`bash <path>` try the host tools `Write` and `Bash`; `sh <command>` runs
+a command with `Bash` (repo mode allows `just ...`); `fail` ends the turn
 with an error; `quit` exits with status 3; anything else gets `You said:
 ...`. With a real Claude Code (logged in), run `dream chat` with no flag
 and ask in the box, for example "save 'hello' to hello.txt in Dream".
@@ -73,9 +92,10 @@ is already attached to Dream at ...`. When Claude Code exits, the box shows
 `Claude Code exited (exit status: N)` and `Claude Code left.`, and `dream
 chat` exits 1. Ctrl-C ends `dream chat` with exit 0.
 
-Tests: `tests/e2e/tests/chat.rs` and `tests/browser/chat.spec.mjs`
+Tests: `tests/e2e/tests/chat.rs`, `tests/e2e/tests/chat_repo.rs` and `tests/browser/chat.spec.mjs`
 (screenshots `chat-closed-<scheme>.png`, `chat-closed-phone-<scheme>.png`,
-`chat-open-<scheme>.png`, `chat-open-phone.png` in `target/browser/screenshots/`).
+`chat-open-<scheme>.png`, `chat-open-phone.png`,
+`chat-repo-closed-<device>-<scheme>.png`, `chat-repo-open-<device>-<scheme>.png` in `target/browser/screenshots/`).
 
 ## Known limits
 
@@ -87,8 +107,9 @@ Tests: `tests/e2e/tests/chat.rs` and `tests/browser/chat.spec.mjs`
   `f4-03-r1-01`; the in-memory transcript is `f4-03-r1-02`). Each text is cut at
   64 KiB, with a note of how much was cut; a message is at most 64 KiB.
 - No stop button: Ctrl-C on `dream chat` ends the session.
-- Claude Code has no host tool at all, so it cannot work on the DreamOS repo
-  from the box (decided with Danny; a repo mode comes with F9-07).
+- Without `--repo`, Claude Code has no host tool at all. With it, the
+  scope is the checkout and `just`, but a recipe runs code from the
+  checkout as the user (see the threat model).
 - On Windows, `--claude` must name an `.exe` (a `claude.cmd` shim is not
   found by name).
 - No voice yet. `web/chat.js` (the channel: `say(text)`, `subscribe(fn)`)

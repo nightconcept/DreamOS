@@ -95,10 +95,21 @@ impl Instance {
     }
 
     fn post(&self, path: &str, body: &str) -> Result<(u16, String), String> {
+        self.post_as(path, body, None)
+    }
+
+    fn post_as(
+        &self,
+        path: &str,
+        body: &str,
+        admin: Option<&str>,
+    ) -> Result<(u16, String), String> {
         let url = format!("{}{path}", self.url);
-        let mut response = self
-            .agent
-            .post(&url)
+        let mut request = self.agent.post(&url);
+        if let Some(key) = admin {
+            request = request.header(crate::rpc::ADMIN_HEADER, key);
+        }
+        let mut response = request
             .header("Authorization", &format!("Bearer {}", self.token))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
@@ -257,6 +268,58 @@ pub fn run(home: &Path, line: &str, as_json: bool) -> Result<bool, String> {
         )
     };
     written
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("cannot write the output: {e}"))?;
+    Ok(true)
+}
+
+/// `dream stage <module> [--shell]`: stage a kernel (or a shell) into the
+/// running Dream through its port (`kernel.stage`), as the administrator
+/// (`DREAM_HOME/admin`), with the test receipt `<name>.receipt.json` and,
+/// for a shell, the release signature `<module>.sig` beside it, and print
+/// what Dream did. A refusal is an error.
+pub fn stage(home: &Path, module: &Path, shell: bool) -> Result<bool, String> {
+    let instance = Instance::find(home)?;
+    let key = home::read_admin_key(home)?.ok_or_else(|| {
+        format!(
+            "Dream at {} has no administrator key ({}); restart it with `dream up`",
+            crate::banner::tilde(home),
+            home.join("admin").display()
+        )
+    })?;
+    let staged = home::read_staged(module)?;
+    let encode = |bytes: &[u8]| {
+        use base64::Engine as _;
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    };
+    let part = if shell { "shell" } else { "kernel" };
+    let mut params = Map::new();
+    params.insert("wasm".to_owned(), json!(encode(&staged.wasm)));
+    params.insert("module".to_owned(), json!(part));
+    if let Some(receipt) = staged.receipt {
+        params.insert("receipt".to_owned(), json!(receipt));
+    }
+    if let Some(signature) = staged.signature.filter(|_| shell) {
+        params.insert("signature".to_owned(), json!(encode(&signature)));
+    }
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "kernel.stage", "params": params });
+    let (status, body) = instance.post_as("/rpc", &call.to_string(), Some(&key))?;
+    let reply: Json = serde_json::from_str(&body).map_err(|_| {
+        format!(
+            "Dream answered HTTP {status}, not JSON-RPC: {}",
+            crate::rpc::shown(&body)
+        )
+    })?;
+    if let Some(error) = reply.get("error") {
+        let message = error["message"].as_str().unwrap_or_default();
+        return Err(terminal_safe(&format!(
+            "Dream refused {}: {message}",
+            module.display()
+        )));
+    }
+    let text = reply["result"]["text"].as_str().unwrap_or_default();
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{}", terminal_safe(text.trim_end()))
         .and_then(|()| out.flush())
         .map_err(|e| format!("cannot write the output: {e}"))?;
     Ok(true)

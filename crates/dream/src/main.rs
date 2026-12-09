@@ -88,7 +88,7 @@ enum Command {
     )]
     Mcp,
     #[command(
-        about = "Run one Claude Code session on this host and show it in the running Dream's chat box (Ctrl+` on the page). Claude Code gets only Dream's MCP tools, no host tools"
+        about = "Run one Claude Code session on this host and show it in the running Dream's chat box (Ctrl+` on the page). Claude Code gets only Dream's MCP tools, no host tools, unless --repo is given"
     )]
     Chat {
         #[arg(
@@ -98,6 +98,27 @@ enum Command {
             help = "The Claude Code program to run"
         )]
         claude: std::ffi::OsString,
+        #[arg(
+            long,
+            value_name = "PATH",
+            help = "Repo mode: run Claude Code in this checkout of Dream's source, where it may also edit files and run `just` and `mise exec -- just` (to build, test and stage a kernel). The box marks the session"
+        )]
+        repo: Option<std::path::PathBuf>,
+    },
+    #[command(
+        about = "Stage a kernel.wasm (or with --shell a signed shell.wasm) into the running Dream through its port, as the administrator (DREAM_HOME/admin), with the test receipt <name>.receipt.json beside it"
+    )]
+    Stage {
+        #[arg(
+            value_name = "MODULE",
+            help = "The module, for example target/kernel/kernel.wasm"
+        )]
+        module: std::path::PathBuf,
+        #[arg(
+            long,
+            help = "Stage a shell.wasm, with its release signature <MODULE>.sig"
+        )]
+        shell: bool,
     },
 }
 
@@ -135,8 +156,11 @@ fn main() -> ExitCode {
             home::resolve().and_then(|home| client::run(&home, &line, json))
         }
         Some(Command::Mcp) => home::resolve().and_then(|home| client::bridge(&home).map(|()| true)),
-        Some(Command::Chat { claude }) => {
-            home::resolve().and_then(|home| claude::chat(&home, &claude))
+        Some(Command::Chat { claude, repo }) => {
+            home::resolve().and_then(|home| claude::chat(&home, &claude, repo.as_deref()))
+        }
+        Some(Command::Stage { module, shell }) => {
+            home::resolve().and_then(|home| client::stage(&home, &module, shell))
         }
     };
     match done {

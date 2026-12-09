@@ -1,6 +1,8 @@
 const TOOL_PREFIX = "dream_";
 const NEAR_BOTTOM_PX = 48;
 const MAX_INPUT_ROWS = 8;
+const OPEN_LABEL = "Open the chat box (Ctrl+`)";
+const OPEN_TITLE = "Chat with Claude Code (Ctrl+`)";
 
 /**
  * Whether a key event is the chat box's toggle, Ctrl+` (the key under Esc,
@@ -40,8 +42,10 @@ export function mountChatBox({ channel, onClose }) {
   const input = document.getElementById("chat-text");
   const opener = document.getElementById("chat-open");
   const closer = document.getElementById("chat-close");
+  const repoBar = document.getElementById("chat-repo");
+  const repoPath = document.getElementById("chat-repo-path");
   const tools = new Map();
-  const state = { online: false, attached: false, model: null, busy: false };
+  const state = { online: false, attached: false, model: null, busy: false, repo: null };
 
   function isOpen() {
     return !panel.hidden;
@@ -72,6 +76,24 @@ export function mountChatBox({ channel, onClose }) {
     else text = state.model ? `ready · ${state.model}` : "ready";
     status.textContent = text;
     status.dataset.state = !state.online || !state.attached ? "off" : state.busy ? "busy" : "on";
+    showRepo();
+  }
+
+  function showRepo() {
+    const repo = state.attached ? state.repo : null;
+    repoBar.hidden = repo === null;
+    repoPath.textContent = repo ?? "";
+    if (repo === null) {
+      repoBar.removeAttribute("title");
+      delete opener.dataset.repo;
+      opener.setAttribute("aria-label", OPEN_LABEL);
+      opener.title = OPEN_TITLE;
+    } else {
+      repoBar.title = `Repo mode: this Claude Code session can edit ${repo} and run just there, on the host.`;
+      opener.dataset.repo = repo;
+      opener.setAttribute("aria-label", `${OPEN_LABEL}, in repo mode on ${repo}`);
+      opener.title = `Chat with Claude Code, in repo mode on ${repo} (Ctrl+\`)`;
+    }
   }
 
   function add(node) {
@@ -99,6 +121,7 @@ export function mountChatBox({ channel, onClose }) {
         state.attached = event.attached === true;
         state.model = typeof event.model === "string" ? event.model : null;
         state.busy = event.busy === true;
+        state.repo = typeof event.repo === "string" ? event.repo : null;
         break;
       case "user": {
         const node = element("div", "chat-msg chat-user");
@@ -145,7 +168,7 @@ export function mountChatBox({ channel, onClose }) {
         line("note", event.text ?? "");
         break;
       case "joined":
-        line("note", "Claude Code joined.");
+        line("note", typeof event.repo === "string" ? `Claude Code joined, in repo mode on ${event.repo}.` : "Claude Code joined.");
         break;
       case "left":
         line("note", "Claude Code left.");

@@ -273,12 +273,31 @@ target/              every build and test output (gitignored)
     handle closes, so even when `dream chat` is killed, Claude Code and
     its `dream mcp` end with it and stop holding `DREAM_HOME/chat`, their
     working folder.
+  - `dream chat --repo <path>` (`claude.rs`, F9-07) is repo mode: the
+    person at the host gives the session a checkout of Dream's source.
+    `<path>` must be a folder; Claude Code starts in it, with
+    `DREAM_HOME` (absolute) in its environment, `--tools
+    "Bash,Edit,Write,Read,Glob,Grep"`, `--allowedTools "mcp__dream,Edit,
+    Write,Read,Glob,Grep,Bash(just *),Bash(mise exec -- just *)"`, the
+    other host tools disallowed, and the same `--restricted`, `dontAsk`
+    and `--permission-prompts none`, so the file tools stay in the
+    checkout and `Bash` runs only `just` and `mise exec -- just`. The
+    bridge names the checkout in its handshake (the header
+    `Dream-Chat-Repo`), and Dream shows it in `status` and `joined`
+    (`repo`). Nothing else turns repo mode on.
+  - `dream stage <module> [--shell]` (`client.rs`, F9-07) stages a module
+    through the port: it finds Dream as `dream run` does, reads
+    `DREAM_HOME/admin`, and posts `kernel.stage` with the header
+    `Dream-Admin`, the module, its receipt `<name>.receipt.json` and, with
+    `--shell`, its signature `<module>.sig`. It prints what Dream did; a
+    refusal goes to stderr, exit 1. `just kernel-stage` stages
+    `target/kernel/kernel.wasm` this way.
   - `/ws/chat` and `/ws/chat/bridge` (`chat.rs`, F4-03) relay the chat. The
     page socket has `guard::own_page`; the bridge socket has `guard::agent`
     and the token (403, 401) and takes one bridge at a time (409). Dream
     keeps the last 1000 events in memory (`user`, the bridge's events,
     `joined`, `left`) and sends them to each page that opens, then a
-    `status` (`attached`, `model`, `busy`), which it sends again when it
+    `status` (`attached`, `model`, `busy`, `repo`), which it sends again when it
     changes. A page sends `{"type":"say","text"}` (at most 64 KiB); with no
     bridge it gets an `error` event that says to run `dream chat`. Dream
     keeps only the bridge event types and fields it knows. Neither socket
@@ -288,6 +307,9 @@ target/              every build and test output (gitignored)
     by default, with a small icon button in the bottom-right corner
     (`#chat-open`) that opens it; Ctrl+` opens and closes it (VS Code's panel key; no shell,
     readline or Dream key uses it), and the terminal ignores that key.
+    In repo mode the box shows `repo mode <path>` under its head, above
+    the log, and the corner button has a warning border and dot, and
+    names the checkout in its label.
   - `/ws/terminal` is a WebSocket session of drsh (`session.rs`). Text
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,

@@ -225,6 +225,33 @@ body[data-chat="open"] #screen {
   font: inherit;
 }
 
+/* Repo mode (F9-07): the session can edit a checkout on the host, so the
+ * box says so above the log, where it never scrolls away. */
+.chat-repo {
+  display: flex;
+  gap: 10px;
+  margin: 0 20px 10px 20px;
+  padding: 6px 10px;
+  border: 1px solid var(--warning);
+  border-radius: 6px;
+  color: var(--fg-strong);
+}
+
+.chat-repo[hidden] {
+  display: none;
+}
+
+.chat-repo-label {
+  flex: none;
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.chat-repo-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .chat-log {
   flex: 1;
   min-height: 0;
@@ -384,6 +411,22 @@ body[data-chat="open"] #screen {
 #chat-open:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+#chat-open[data-repo] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+#chat-open[data-repo]::after {
+  content: "" / "";
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
 }
 
 #chat-open[hidden] {

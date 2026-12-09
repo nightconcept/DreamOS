@@ -32,6 +32,10 @@ kernel:
 kernel-release:
     python3 scripts/kernel_release.py
 
+# stage target/kernel/kernel.wasm with its receipt into the running Dream (DREAM_HOME) through its port, as the administrator
+kernel-stage:
+    cargo run --quiet -p dream --locked -- stage target/kernel/kernel.wasm
+
 # check that drsh builds for wasm32-unknown-unknown (it must stay free of host I/O)
 wasm-check:
     rustup target add wasm32-unknown-unknown

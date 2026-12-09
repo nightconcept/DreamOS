@@ -1125,6 +1125,18 @@ impl Dream {
         claude: &Path,
         env: &[(&str, &OsStr)],
     ) -> Result<Bridge, Error> {
+        self.chat_bridge_with(cwd, claude, &[], env)
+    }
+
+    /// Like [`Dream::chat_bridge_in`], with more arguments for `dream chat`
+    /// after `--claude <claude>` (for example `--repo <path>`).
+    pub fn chat_bridge_with(
+        &self,
+        cwd: &Path,
+        claude: &Path,
+        args: &[&OsStr],
+        env: &[(&str, &OsStr)],
+    ) -> Result<Bridge, Error> {
         let mut command = Command::new(std::path::absolute(dream_bin())?);
         command
             .current_dir(cwd)
@@ -1133,6 +1145,7 @@ impl Dream {
                 OsStr::new("--claude"),
                 claude.as_os_str(),
             ])
+            .args(args)
             .env("DREAM_HOME", &self.home)
             .env("NO_COLOR", "1");
         for (key, value) in env {
