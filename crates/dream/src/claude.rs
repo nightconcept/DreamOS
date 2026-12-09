@@ -23,10 +23,45 @@ const HOST_TOOLS: &str = "Bash,BashOutput,KillShell,PowerShell,Edit,MultiEdit,Wr
 
 const REPO_TOOLS: &str = "Bash,Edit,Write,Read,Glob,Grep";
 
-const REPO_ALLOWED: &str =
-    "mcp__dream,Edit,Write,Read,Glob,Grep,Bash(just *),Bash(mise exec -- just *)";
+const REPO_FILE_TOOLS: &str = "mcp__dream,Edit,Write,Read,Glob,Grep";
+
+const REPO_RECIPES: [&str; 8] = [
+    "build",
+    "check",
+    "test",
+    "fmt",
+    "lint",
+    "ready",
+    "kernel-release",
+    "kernel-stage",
+];
+
+const JUST_RUNNERS: [&str; 2] = ["just", "mise exec -- just"];
 
 const OTHER_HOST_TOOLS: &str = "BashOutput,KillShell,PowerShell,MultiEdit,NotebookEdit,LS,WebFetch,WebSearch,Task,Agent,Skill,TodoWrite";
+
+fn repo_allowed() -> String {
+    let commands = JUST_RUNNERS.iter().flat_map(|runner| {
+        REPO_RECIPES
+            .iter()
+            .map(move |recipe| format!(",Bash({runner} {recipe})"))
+    });
+    std::iter::once(REPO_FILE_TOOLS.to_owned())
+        .chain(commands)
+        .collect()
+}
+
+fn repo_disallowed() -> String {
+    let options = JUST_RUNNERS.iter().flat_map(|runner| {
+        [
+            format!(",Bash({runner} -*)"),
+            format!(",Bash({runner} --*)"),
+        ]
+    });
+    std::iter::once(OTHER_HOST_TOOLS.to_owned())
+        .chain(options)
+        .collect()
+}
 
 /// The handshake header in which `dream chat --repo` names its checkout,
 /// so the box marks the session as in repo mode.
@@ -39,13 +74,23 @@ const BRIEF: &str = "You are the chat box of Dream, a small AI-native fantasy OS
 /// and a permission mode that refuses, without asking anyone, every tool
 /// that is not allowed. With no `repo`, no built-in tool at all; with a
 /// `repo` checkout (repo mode), the file tools, which `--restricted`
-/// confines to the working directory (the checkout), and `Bash` for `just`
-/// and `mise exec -- just` commands only.
+/// confines to the working directory (the checkout), and `Bash` for the
+/// exact commands `just <recipe>` and `mise exec -- just <recipe>` of the
+/// self-hosting recipes only, with every `just` option form refused.
 pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
-    let repo_brief = repo.map(repo_brief);
-    let (tools, allowed, disallowed, brief) = match &repo_brief {
-        None => ("", "mcp__dream", HOST_TOOLS, BRIEF),
-        Some(brief) => (REPO_TOOLS, REPO_ALLOWED, OTHER_HOST_TOOLS, brief.as_str()),
+    let (tools, allowed, disallowed, brief) = match repo {
+        None => (
+            "",
+            "mcp__dream".to_owned(),
+            HOST_TOOLS.to_owned(),
+            BRIEF.to_owned(),
+        ),
+        Some(repo) => (
+            REPO_TOOLS,
+            repo_allowed(),
+            repo_disallowed(),
+            repo_brief(repo),
+        ),
     };
     [
         "--print",
@@ -61,16 +106,16 @@ pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
         "--mcp-config",
         mcp_config,
         "--allowedTools",
-        allowed,
+        allowed.as_str(),
         "--disallowedTools",
-        disallowed,
+        disallowed.as_str(),
         "--permission-mode",
         "dontAsk",
         "--permission-prompts",
         "none",
         "--disable-slash-commands",
         "--append-system-prompt",
-        brief,
+        brief.as_str(),
     ]
     .into_iter()
     .map(OsString::from)
@@ -79,8 +124,13 @@ pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
 
 fn repo_brief(repo: &Path) -> String {
     format!(
-        "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer, in repo mode: you work on Dream's source, the checkout at {}, which is your working directory. You may read and edit files in it, and run `just <recipe>` or `mise exec -- just <recipe>` there, and nothing else on the host. To change the kernel: edit it, `just kernel-release` builds it and runs the tests, and `just kernel-stage` stages it into the running Dream through its port. You act on the running Dream only through the dream_* MCP tools: dream_run runs one line of drsh (run `help` for its commands). The person watching the box sees every tool you use. Keep replies short.",
-        repo.display()
+        "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer, in repo mode: you work on Dream's source, the checkout at {}, which is your working directory. You may read and edit files in it, and run exactly these commands there, with no other arguments or options: {}, each also as `mise exec -- just <recipe>`. Nothing else on the host is allowed. To change the kernel: edit it, `just kernel-release` builds it and runs the tests, and `just kernel-stage` stages it into the running Dream through its port. You act on the running Dream only through the dream_* MCP tools: dream_run runs one line of drsh (run `help` for its commands). The person watching the box sees every tool you use. Keep replies short.",
+        repo.display(),
+        REPO_RECIPES
+            .iter()
+            .map(|recipe| format!("`just {recipe}`"))
+            .collect::<Vec<_>>()
+            .join(", ")
     )
 }
 
@@ -143,7 +193,7 @@ fn checkout(path: &Path) -> Result<Checkout, String> {
     let path = crate::home::folder(path).map_err(|why| format!("--repo {named} {why}"))?;
     let shown = path
         .to_str()
-        .filter(|text| !text.chars().any(char::is_control))
+        .filter(|text| chat::is_plain_label(text))
         .ok_or_else(|| {
             format!("--repo {named} cannot be shown in the chat box (it is not plain text)")
         })?

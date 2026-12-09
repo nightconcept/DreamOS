@@ -187,17 +187,27 @@ session, so it is set where the person sits, not where the page is.
 
 - **What it grants.** Claude Code runs in the checkout, with the file
   tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`) that `--restricted`
-  confines to it, and `Bash` allowed only for `just ...` and `mise exec
-  -- just ...` (`--allowedTools` rules; every other command, and
-  `PowerShell`, web and agent tools, are refused with no prompt).
-  `--restricted` also ignores the checkout's own Claude Code settings,
-  and lets only a person approve writes to git and tool settings files.
-  `just kernel-stage` runs `dream stage`, which reads `DREAM_HOME/admin`
-  and stages through the port as `admin`, audited like any stage. The
-  scope is a convenience, not a sandbox: a recipe runs code from the
-  checkout, which the session can edit, as the user, with the user's
-  network. So repo mode is the user's own authority on the host, and is
-  treated as such: only the user starts it, and the box always says so.
+  confines to it, and `Bash` allowed only for these exact commands:
+  `just build`, `just check`, `just test`, `just fmt`, `just lint`, `just
+  ready`, `just kernel-release` and `just kernel-stage`, and each as
+  `mise exec -- just <recipe>`. A rule names the whole command, with no
+  wildcard, so no argument or option can follow it: `just`'s own
+  options run any program (`just --command <program>`) or another
+  justfile (`just --justfile <file>`), so `--disallowedTools` also
+  refuses `Bash(just -*)`, `Bash(just --*)` and their `mise exec --`
+  forms as a second wall. Every other command, and `PowerShell`, web
+  and agent tools, are refused with no prompt. `--restricted` also
+  ignores the checkout's own Claude Code settings, and lets only a
+  person approve writes to git and tool settings files. `just
+  kernel-stage` runs `dream stage`, which reads `DREAM_HOME/admin` and
+  stages through the port as `admin`, audited like any stage. The scope
+  is a convenience, not a sandbox: the session can edit the justfile and
+  the code its recipes build and run, and an edited recipe still runs as
+  the user, with the user's network, the inherited environment and every
+  file the user can read, `DREAM_HOME/admin` and the token included. So
+  repo mode is the user's own authority on the host, and is treated as
+  such: only the user starts it, the box always says so, and the person
+  watching sees each edit before the recipe that runs it.
 - **Who can start it.** Only a person who runs `dream chat --repo` on the
   host, as the user. Dream never starts Claude Code: the `dream chat`
   process does, and repo mode is in that process's arguments alone. The

@@ -3,7 +3,8 @@
 //! stream-json --verbose` speaks, starts the MCP servers of `--mcp-config`
 //! and calls their tools over stdio, and applies Claude Code's tool rules:
 //! `--tools`, `--restricted`, `--allowedTools`, `--disallowedTools` and
-//! `--permission-mode`, with `Bash(<command> *)` rules, and `--restricted`
+//! `--permission-mode`, with `Bash(<command>)` rules where `*` stands for
+//! any text and a trailing ` *` also matches the bare command, and `--restricted`
 //! confining the file tools to the working directory. A host tool that
 //! those rules let through really acts on the host, so a test sees a
 //! bridge that grants one.
@@ -101,10 +102,34 @@ fn rule_matches(rule: &str, tool: &str, command: Option<&str>) -> bool {
     if command.contains(SHELL_OPERATORS) {
         return false;
     }
-    match spec.strip_suffix(":*").or_else(|| spec.strip_suffix(" *")) {
-        Some(prefix) => command == prefix || command.starts_with(&format!("{prefix} ")),
-        None => command == spec,
+    if let Some(prefix) = spec.strip_suffix(":*").or_else(|| spec.strip_suffix(" *"))
+        && command == prefix
+    {
+        return true;
     }
+    let spec = spec
+        .strip_suffix(":*")
+        .map_or_else(|| spec.to_owned(), |prefix| format!("{prefix} *"));
+    wildcard_matches(&spec, command)
+}
+
+fn wildcard_matches(pattern: &str, text: &str) -> bool {
+    let mut pieces = pattern.split('*');
+    let first = pieces.next().unwrap_or_default();
+    let Some(mut rest) = text.strip_prefix(first) else {
+        return false;
+    };
+    let middle: Vec<&str> = pieces.collect();
+    let Some((last, between)) = middle.split_last() else {
+        return rest.is_empty();
+    };
+    for piece in between {
+        match rest.find(piece) {
+            Some(at) => rest = &rest[at + piece.len()..],
+            None => return false,
+        }
+    }
+    rest.ends_with(last)
 }
 
 const FILE_TOOLS: [&str; 6] = ["Edit", "Write", "Read", "Glob", "Grep", "NotebookEdit"];
