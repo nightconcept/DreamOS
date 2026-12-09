@@ -156,12 +156,11 @@ async fn start(launcher: &Launcher, binary: &Path) -> Result<Running, String> {
     let pid = child.id().unwrap_or(0);
     let handed = launcher.kept.describe(pid)?;
     if let Err(e) = stdin.write_all(format!("{handed}\n").as_bytes()).await {
-        return Err(failed(
-            &mut child,
-            &mut tail,
-            &format!("it did not take the sockets ({e})"),
-        )
-        .await);
+        let why = match tokio::time::timeout(RELAY_WAIT, child.wait()).await {
+            Ok(Ok(status)) => format!("it ended ({status}) before it served"),
+            _ => format!("it did not take the sockets ({e})"),
+        };
+        return Err(failed(&mut child, &mut tail, &why).await);
     }
     let deadline = tokio::time::sleep(HEALTH_WAIT);
     tokio::pin!(deadline);
