@@ -420,3 +420,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 13:47 | F9-07 | reviewer | opus | item/F9-07 | PASS r3 (deny list complete for 2.1.336 Bash; docs match)
 - 2026-12-09 13:49 | F9-06 | reviewer | opus | item/F9-06 | CHANGES_REQUESTED r1 (P0 timing test; P1 rollback to deleted binary, keys lost in drain, audit flood, 2nd upgrade drops unreclaimed sessions)
 - 2026-12-09 13:49 | F9-06 | fixer | opus | item/F9-06 | started r1
+- 2026-12-09 13:57 | F9-07 | merge | - | item/F9-07 | PASS r3, merged bfa12b8; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-07-20261209-135155.log

@@ -564,7 +564,7 @@ the port (decision 0008).
   - e2e tests cover an upgrade with live sessions (state, variables, files and history kept), a broken new binary that rolls back to the old one, and an upgrade refused without a receipt.
 
 ### F9-07 · Chat repo mode: a chat session that can build Dream
-- status: reviewing
+- status: done
 - deps: F4-03, F9-04
 - model: opus
 - review: panel
