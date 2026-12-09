@@ -561,11 +561,15 @@ target/              every build and test output (gitignored)
     watched. A health check (`KernelCall::Health`) runs at once and every
     second; a failed check or a trap in the window rolls back to the last
     known good module, as `kernel rollback` does. An automatic rollback
-    of the kernel happens on the trapping session's thread; its records
-    and files are settled by a thread that takes the manager's `busy`
-    lock, which every stage, rollback and window end holds, so a stage
-    that is still writing its files finishes first, and says that its
-    kernel was rolled back.
+    of the kernel happens on the trapping session's thread, which also
+    settles its records and files before the line ends if the manager's
+    `busy` lock is free; every stage, rollback and window end holds that
+    lock and settles a rollback that happened meanwhile before it lets
+    go, so a stage that is still writing its files finishes first, and
+    says that its kernel was rolled back. `kernel rollback` in a terminal
+    takes `busy` and reserves the kernel in its line (refused if another
+    swap is under way), so the next line waits for the rollback and runs
+    on the good kernel.
   - Files in `computers/default/kernel/`: the active `kernel.wasm` with
     `kernel.receipt.json`, `shell.wasm` with `shell.wasm.sig` and
     `shell.receipt.json`, the known good copies in `good/` (none there,

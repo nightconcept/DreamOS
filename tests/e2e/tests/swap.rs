@@ -426,6 +426,21 @@ fn kernel_rollback_goes_back_to_the_last_known_good_kernel() -> Result<(), Error
 }
 
 #[test]
+fn lines_typed_ahead_of_kernel_rollback_run_on_the_good_kernel() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    let bytes = fs::read(fixture_kernel("small-files")?)?;
+    let big = "0123456789".repeat(200);
+    activated(&stage_kernel(&dream, &bytes)?);
+    term.send(&format!(
+        "kernel rollback\r\"{big}\" | save big.txt\rkernel status | get kernel.source | save source.txt\r"
+    ))?;
+    ok(&mut term, "open big.txt | str length", "2000")?;
+    ok(&mut term, "open source.txt", "built-in")?;
+    Ok(())
+}
+
+#[test]
 fn a_signed_shell_swaps_live_and_sessions_keep_their_state() -> Result<(), Error> {
     let dream = Dream::start()?;
     let mut first = session(&dream)?;
