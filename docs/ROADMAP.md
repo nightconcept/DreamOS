@@ -541,7 +541,7 @@ the port (decision 0008).
   - e2e tests cover a good swap with live sessions, a swap that changes a kernel rule (for example a filesystem limit), refusals for a missing receipt, a wrong ABI and a shadow-replay mismatch, and an automatic rollback. Tests also cover a signed shell swap with live sessions, and an unsigned shell refused.
 
 ### F9-08 · Fix: a first app call over its time limit on Windows, and the flaky timing tests
-- status: fixing
+- status: reviewing
 - deps: F9-03
 - model: opus
 - done when:
