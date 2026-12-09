@@ -34,7 +34,12 @@ use crate::abi::{FsKind, Login, Size, Time};
 use crate::version::Version;
 
 /// The version of the host calls that this kernel defines.
+#[cfg(not(feature = "fixture-host-calls"))]
 pub const VERSION: Version = Version::new(1, 0);
+/// The host calls of the test fixture `fixture-host-calls`: a major that
+/// no supervisor serves.
+#[cfg(feature = "fixture-host-calls")]
+pub const VERSION: Version = Version::new(2, 0);
 
 /// Why a supervisor that implements host calls `supplied` cannot serve a
 /// kernel that needs `need`; `None` if it can: the same major, and at

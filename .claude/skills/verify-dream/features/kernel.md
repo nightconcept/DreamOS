@@ -83,12 +83,21 @@ is `-32004` (`it needs the administrator capability`); a missing or
 mismatched receipt, a wrong ABI or a shadow-replay difference is `-32005`
 with the reason, and `kernel status | get log` shows each attempt. `kernel
 rollback` gives `rolls back to the last known good one`, and `kernel
-status | get kernel.source` is then `built-in`. Tests:
-`tests/e2e/tests/swap.rs`, `tests/e2e/tests/abi.rs`.
+status | get kernel.source` is then `built-in`. A second stage within the
+30 s watch window is refused (`still in its watch window`). While it is
+watched the candidate is in `kernel/staged/`; it becomes `kernel/kernel.wasm`
+only when the window ends, and a restart in the window prints `it is
+watched again`. Refused agent calls show as one `log` row with a count in
+`times`. `scripts/kernel_release.py receipts --kernel K --shell S --suite
+<output> --golden 1.0=<output> ...` writes receipts from saved test
+output. Tests: `tests/e2e/tests/swap.rs`, `tests/e2e/tests/abi.rs`.
 
 ## Known limits
 
 - The test suite's release key is trusted by debug builds only; a release
   build trusts only `DREAM_RELEASE_PUBLIC_KEY`, given when it is built.
+- `kernel rollback` in a terminal needs no credential (`/ws/terminal` is
+  local and has no token); the port's `kernel.rollback` needs
+  `Dream-Admin`, and an agent's `shell.run` session is refused.
 - A panic in the supervisor's own host calls (`panic-in-change`,
   `panic-in-commit`) still ends the session, as before.

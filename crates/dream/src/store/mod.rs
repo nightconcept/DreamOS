@@ -38,6 +38,19 @@ pub fn open(dir: &Path) -> Result<Box<dyn Store>, String> {
     }
 }
 
+/// The most recent lines a shadow replay runs (F9-04): the store keeps
+/// what their file changes replaced, so that a replay starts from the
+/// files as they were before them.
+pub const REPLAY_LINES: usize = 64;
+
+/// The lines a shadow replay runs, and the computer as it was before the
+/// first of them ran.
+pub struct Window {
+    pub before: Saved,
+    /// Each line with the key of the session that ran it, oldest first.
+    pub lines: Vec<(String, String)>,
+}
+
 /// The supervisor's own reads and writes of a computer's journal, on a
 /// connection of its own, outside the kernel's transitions: what a kernel
 /// swap checks and audits (F9-04).
@@ -45,13 +58,16 @@ pub trait Journal: Send {
     /// The committed computer, as a restart would load it, with no change
     /// to the journal.
     fn snapshot(&mut self) -> Result<Saved, StoreError>;
-    /// The newest `max` lines of the shared history, oldest first, each
-    /// with the key of the session that ran it.
-    fn recent_lines(&mut self, max: usize) -> Result<Vec<(String, String)>, StoreError>;
-    /// Append one audit record of a kernel or shell swap (kind `kernel`).
-    fn audit(&mut self, data: &str, at_ms: i64) -> Result<(), StoreError>;
-    /// The newest `max` audit records of swaps, oldest first.
-    fn audits(&mut self, max: usize) -> Result<Vec<String>, StoreError>;
+    /// The newest lines of the shared history, at most `max`, that a
+    /// shadow replay can start at, and the computer before them.
+    fn replay_window(&mut self, max: usize) -> Result<Window, StoreError>;
+    /// Append one audit record of a kernel or shell swap. A record with a
+    /// `merge` key replaces the one with the same key, and counts it: it
+    /// is the newest, and its count is one more.
+    fn audit(&mut self, data: &str, at_ms: i64, merge: Option<&str>) -> Result<(), StoreError>;
+    /// The newest `max` audit records of swaps, oldest first, each with
+    /// its count.
+    fn audits(&mut self, max: usize) -> Result<Vec<(String, u64)>, StoreError>;
 }
 
 /// Open the journal of the computer in `dir` for the supervisor, on the

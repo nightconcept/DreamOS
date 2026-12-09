@@ -85,9 +85,17 @@ that much later than the one before (the app time test). A new backend joins
 feature of dream-kernel, into `target/fixtures/<name>/`:
 `fixture-small-files` (a 1 KiB file limit), `fixture-old-abi` (serves
 ABI 1.0 only), `fixture-diverge` (`open` gives upper case, so the shadow
-replay differs) and `fixture-unhealthy` (its health check fails). It
-writes passing receipts and signs shells with the test release key, which
-only a debug `dream` trusts. `tests/e2e/tests/abi.rs` holds the ABI
+replay differs), `fixture-unhealthy` (its health check fails),
+`fixture-host-calls` (host calls 2.0) and `fixture-bad-migrate` (its
+`migrate` fails); and one fixture shell, the drsh feature
+`fixture-marked`, whose `version` ends in `(fixture-marked)`, for a
+handover between two different shells. It writes passing receipts and
+signs shells with the test release key, which only a debug `dream`
+trusts. `DREAM_HOLD=keep` (debug builds only) holds a kernel stage
+before it keeps its files until its kernel was rolled back, for the test
+of a rollback during a stage. `kernel_release.py receipts` writes the
+receipts from saved suite output with no build and no run; a test stages
+what it writes and checks that a failed or empty suite signs nothing. `tests/e2e/tests/abi.rs` holds the ABI
 golden tests, named `abi_<major>_<minor>_*`: `just kernel-release` runs
 them per version against the candidate (`DREAM_TEST_KERNEL`, debug
 builds only) and writes the outcome into its receipt. A new ABI version

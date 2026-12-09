@@ -516,22 +516,38 @@ target/              every build and test output (gitignored)
     0600) as the header `Dream-Admin`, besides the bearer token (PRD
     S-05). Without it the call fails with `-32004`; a refused module
     fails with `-32005`. `kernel.status` and `kernel.rollback` (`module`)
-    are the other port operations (rollback needs the capability too).
+    are the other port operations (rollback through the port needs the
+    capability too). The builtin `kernel rollback [--shell]` needs none:
+    any terminal session may run it, and `/ws/terminal` is local and has
+    no token (see the threat model), so whoever runs as the user can roll
+    back. An agent's session (`shell.run`, `dream run`) is refused. A
+    rollback only ever goes to the last known good build, and it is
+    audited with who asked (`admin`, `session <id>` or `supervisor`).
   - The receipt (`dream-receipt/1`, written by `just kernel-release`,
     `scripts/kernel_release.py`) names the module and its SHA-256, the
     host-call version, the outcome of the ABI golden tests of each
     version (`tests/e2e/tests/abi.rs`) and of the full e2e suite.
   - Checks before activation: the receipt is bound to the bytes, its
-    suite passed, and its golden tests pass for every version the
-    candidate serves (`swap::covered`); the candidate's host calls
-    (`KernelCall::Info`) match the supervisor's; it serves the ABI of
+    suite passed (at least one test ran, none failed), it names the host
+    calls it was tested with, and its golden tests pass for every version
+    the candidate serves (`swap::covered`); the candidate's host calls
+    (`KernelCall::Info`) match the supervisor's and the receipt's; it
+    serves the ABI of
     `shell.wasm` and of each installed app (an administrator override
     must name the apps that would stop working; the shell's ABI cannot be
     overridden). Then a shadow replay: the newest 64 lines of the history
-    run, on a copy of the committed snapshot in memory (`MemStore`), a
-    still clock and no terminals, on the running kernel and on the
-    candidate; each line's output and the final files must be the same.
-    Nothing real changes.
+    run in order, on the running kernel and on the candidate, each in a
+    copy in memory (`MemStore`) of the files as they were before the
+    first of those lines ran, with a still clock and no terminals; each
+    line's output and the final files must be the same. The store keeps
+    what each change of a file replaced (the `undo` table, pruned to what
+    the newest 64 lines need), and each line the undo record its
+    transition began at, so the copy is the committed files with the
+    newer changes undone. Changes that came from no line (an agent's
+    `fs.write`, a timer) are undone too and not replayed, the same for
+    both kernels. Nothing real changes. A stage while the module is in
+    its watch window is refused: only a module that finished its window
+    becomes a last known good one.
   - Activation: `Shared::reserve` makes new lines wait (no input is lost:
     it queues), `Shared::swap` waits for the event boundary (no line,
     holder or app open: `KernelCall::Export`), takes the old instance's
@@ -544,12 +560,28 @@ target/              every build and test output (gitignored)
   - Watch and roll back: for 30 s after activation the module is
     watched. A health check (`KernelCall::Health`) runs at once and every
     second; a failed check or a trap in the window rolls back to the last
-    known good module, as `kernel rollback` does.
+    known good module, as `kernel rollback` does. An automatic rollback
+    of the kernel happens on the trapping session's thread; its records
+    and files are settled by a thread that takes the manager's `busy`
+    lock, which every stage, rollback and window end holds, so a stage
+    that is still writing its files finishes first, and says that its
+    kernel was rolled back.
   - Files in `computers/default/kernel/`: the active `kernel.wasm` with
     `kernel.receipt.json`, `shell.wasm` with `shell.wasm.sig` and
-    `shell.receipt.json`, and the known good copies in `good/` (none
-    there means the built-in one). Every attempt is audited as a journal
-    input of kind `kernel`; `kernel status` shows the newest 20.
+    `shell.receipt.json`, the known good copies in `good/` (none there,
+    with an active one, means the built-in one), and in `staged/` the
+    module in its watch window. The active module on disk changes only
+    when the window ends: then the active one moves to `good/` and the
+    staged one becomes active; a rollback in the window drops `staged/`.
+    A boot that finds `staged/` (Dream stopped in the window) runs that
+    module and watches it again for a full window, with the active one as
+    its known good one, so a trap after a crash still rolls back.
+  - Every attempt is audited in the `swaps` table of the computer's
+    database, which the journal's retention does not prune; refused
+    attempts by anyone but the administrator and the supervisor that are
+    alike (who, what and why) are one record with a count (`times`), so
+    refused calls cannot push the administrator's records out. `kernel
+    status` shows the newest 20.
   - A shell is accepted only with an ed25519 signature by a Dream release
     key: the key the build was given (`DREAM_RELEASE_PUBLIC_KEY`, hex) and,
     in a debug build only, the test suite's key. `scripts/ed25519.py`

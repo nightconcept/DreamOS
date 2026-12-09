@@ -421,6 +421,11 @@ impl Kernel {
     /// audit log. A state this kernel cannot migrate fails, and the swap
     /// does not happen.
     pub fn migrate(calls: HostCalls, handover: swap::Handover) -> Result<Kernel, BootError> {
+        if cfg!(feature = "fixture-bad-migrate") {
+            return Err(BootError::Version(
+                "the test fixture `fixture-bad-migrate` cannot migrate any state".to_owned(),
+            ));
+        }
         if handover.state != swap::STATE {
             return Err(BootError::Version(format!(
                 "this kernel cannot migrate kernel state {}; it knows state {}",

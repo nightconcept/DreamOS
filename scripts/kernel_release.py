@@ -2,6 +2,9 @@
 """Build a kernel release: kernel.wasm and shell.wasm with their test receipts.
 
   just kernel-release            build, test and write target/kernel/
+  kernel_release.py receipts --kernel K --shell S --suite OUT
+      [--golden 1.0=OUT ...] [--out DIR]
+      write the receipts from saved test output, with no build and no run
 
 It builds the DreamKernel and drsh as wasm, runs the full e2e suite with
 the candidate kernel as the built-in one (DREAM_TEST_KERNEL, read by a
@@ -15,9 +18,12 @@ receipt for each module, bound to its SHA-256:
 The supervisor refuses a staged module with no matching receipt (F9-04).
 shell.wasm.sig, the Dream release signature of the shell, is written only
 when DREAM_RELEASE_KEY names a seed file of the release key (see
-scripts/ed25519.py); without it the shell cannot be staged. The receipt
-says `pass` only if every test passed; the script then exits 0.
+scripts/ed25519.py), and only when the receipt says `pass`; without it the
+shell cannot be staged. The receipt says `pass` only if at least one test
+ran and every test passed, and every golden version ran a test and
+passed; the script then exits 0.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -38,8 +44,23 @@ def run(args, env=None):
     return subprocess.run(args, cwd=ROOT, env=env, check=False)
 
 
-def run_tests(args, env):
-    """Run a test command; give (passed, failed, exit code)."""
+def counts(lines):
+    """The (passed, failed) counts of cargo test or nextest output lines."""
+    passed = failed = 0
+    for line in lines:
+        result = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", line)
+        if result:
+            passed += int(result.group(1))
+            failed += int(result.group(2))
+        summary = re.search(r"Summary \[.*\] +\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?", line)
+        if summary:
+            passed = int(summary.group(1))
+            failed = int(summary.group(2) or 0)
+    return passed, failed
+
+
+def run_tests(args, env, log):
+    """Run a test command, keep its output in `log`; give (passed, failed, exit code)."""
     print("+", " ".join(args), flush=True)
     proc = subprocess.Popen(
         args,
@@ -51,19 +72,13 @@ def run_tests(args, env):
         encoding="utf-8",
         errors="replace",
     )
-    passed = failed = 0
     assert proc.stdout is not None
-    for line in proc.stdout:
-        sys.stdout.write(line)
-        result = re.search(r"test result: \w+\. (\d+) passed; (\d+) failed", line)
-        if result:
-            passed += int(result.group(1))
-            failed += int(result.group(2))
-        summary = re.search(r"Summary \[.*\] +\d+ tests? run: (\d+) passed(?:.*?(\d+) failed)?", line)
-        if summary:
-            passed = int(summary.group(1))
-            failed = int(summary.group(2) or 0)
+    with log.open("w", encoding="utf-8") as kept:
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            kept.write(line)
     code = proc.wait()
+    passed, failed = counts(log.read_text(encoding="utf-8").splitlines())
     if code != 0 and failed == 0:
         failed = 1
     return passed, failed, code
@@ -87,7 +102,85 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def outcome(passed, failed):
+    return "pass" if passed > 0 and failed == 0 else "fail"
+
+
+def write_receipts(kernel, shell, suite, golden, out, seed):
+    """Write the receipts of `kernel` and `shell` into `out` from the suite's
+    (passed, failed) and each golden version's (passed, failed), and sign
+    the shell with `seed` if it passed. Give the result, `pass` or `fail`."""
+    passed, failed = suite
+    graded = {version: outcome(*result) for version, result in golden.items()}
+    result = outcome(passed, failed)
+    if not graded or any(v != "pass" for v in graded.values()):
+        result = "fail"
+    host_calls = version_of("crates/dream-kernel/src/host.rs", "VERSION")
+    abi = version_of("crates/dream-kernel/src/abi.rs", "VERSION")
+    out.mkdir(parents=True, exist_ok=True)
+    for module, path in (("kernel", kernel), ("shell", shell)):
+        receipt = {
+            "format": FORMAT,
+            "module": module,
+            "sha256": sha256(path),
+            "host_calls": host_calls,
+            "abi": abi,
+            "golden": graded,
+            "suite": {"result": result, "passed": passed, "failed": failed},
+        }
+        written = out / f"{module}.receipt.json"
+        written.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        print(f"wrote {written}")
+    signature = out / "shell.wasm.sig"
+    signature.unlink(missing_ok=True)
+    if not seed:
+        print("DREAM_RELEASE_KEY is not set: shell.wasm is not signed, so it cannot be staged")
+    elif result != "pass":
+        print("the suite did not pass: shell.wasm is not signed")
+    else:
+        signer = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "ed25519.py"), "sign", seed, str(shell)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if signer.returncode != 0:
+            print(signer.stderr, file=sys.stderr)
+            return "fail"
+        signature.write_bytes(bytes.fromhex(signer.stdout.strip()))
+        print(f"wrote {signature}")
+    print(f"suite: {result} ({passed} passed, {failed} failed); golden: {graded}")
+    return result
+
+
+def receipts(args):
+    """`receipts`: write the receipts from saved test output."""
+    parser = argparse.ArgumentParser(prog="kernel_release.py receipts")
+    parser.add_argument("--kernel", required=True, type=Path)
+    parser.add_argument("--shell", required=True, type=Path)
+    parser.add_argument("--suite", required=True, type=Path, help="the output of the e2e suite")
+    parser.add_argument("--golden", action="append", default=[], help="<version>=<output file>")
+    parser.add_argument("--out", type=Path, default=OUT)
+    given = parser.parse_args(args)
+    read = lambda path: path.read_text(encoding="utf-8").splitlines()
+    golden = {}
+    for item in given.golden:
+        version, _, path = item.partition("=")
+        golden[version] = counts(read(Path(path)))
+    result = write_receipts(
+        given.kernel,
+        given.shell,
+        counts(read(given.suite)),
+        golden,
+        given.out,
+        os.environ.get("DREAM_RELEASE_KEY"),
+    )
+    return 0 if result == "pass" else 1
+
+
 def main():
+    if sys.argv[1:2] == ["receipts"]:
+        return receipts(sys.argv[2:])
     if run(["rustup", "target", "add", "wasm32-unknown-unknown"]).returncode != 0:
         return 1
     if run(["cargo", "build", "--workspace", "--locked"]).returncode != 0:
@@ -103,7 +196,7 @@ def main():
         suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
     else:
         suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
-    passed, failed, _ = run_tests(suite, env)
+    passed, failed, _ = run_tests(suite, env, OUT / "suite.log")
 
     golden = {}
     for version in golden_versions():
@@ -111,45 +204,11 @@ def main():
         ran, broke, code = run_tests(
             ["cargo", "test", "--locked", "-p", "dream-e2e", "--test", "abi", "--", prefix],
             env,
+            OUT / f"golden-{version}.log",
         )
-        golden[version] = "pass" if code == 0 and broke == 0 and ran > 0 else "fail"
+        golden[version] = (ran, broke if code == 0 else max(broke, 1))
 
-    host_calls = version_of("crates/dream-kernel/src/host.rs", "VERSION")
-    abi = version_of("crates/dream-kernel/src/abi.rs", "VERSION")
-    result = "pass" if failed == 0 and all(v == "pass" for v in golden.values()) else "fail"
-    for module, path in (("kernel", kernel), ("shell", shell)):
-        receipt = {
-            "format": FORMAT,
-            "module": module,
-            "sha256": sha256(path),
-            "host_calls": host_calls,
-            "abi": abi,
-            "golden": golden,
-            "suite": {"result": result, "passed": passed, "failed": failed},
-        }
-        out = OUT / f"{module}.receipt.json"
-        out.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
-        print(f"wrote {out.relative_to(ROOT)}")
-
-    seed = os.environ.get("DREAM_RELEASE_KEY")
-    signature = OUT / "shell.wasm.sig"
-    if seed:
-        signer = subprocess.run(
-            [sys.executable, str(ROOT / "scripts" / "ed25519.py"), "sign", seed, str(shell)],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if signer.returncode != 0:
-            print(signer.stderr, file=sys.stderr)
-            return 1
-        signature.write_bytes(bytes.fromhex(signer.stdout.strip()))
-        print(f"wrote {signature.relative_to(ROOT)}")
-    else:
-        signature.unlink(missing_ok=True)
-        print("DREAM_RELEASE_KEY is not set: shell.wasm is not signed, so it cannot be staged")
-
-    print(f"suite: {result} ({passed} passed, {failed} failed); golden: {golden}")
+    result = write_receipts(kernel, shell, (passed, failed), golden, OUT, os.environ.get("DREAM_RELEASE_KEY"))
     return 0 if result == "pass" else 1
 
 

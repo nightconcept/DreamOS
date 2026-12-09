@@ -190,6 +190,7 @@ struct Slot {
     instance: Option<Instance>,
     active: Module,
     good: Option<Module>,
+    fallback: Option<Module>,
     watched_until_ms: Option<u64>,
     swapping: bool,
 }
@@ -212,6 +213,10 @@ fn unhealthy(e: &wasmtime::Error, panic: Option<String>, when: &str) -> String {
         Stopped::Fuel => format!("it ran out of fuel {when}"),
         Stopped::Trap(why) => format!("it stopped {when}: {why}"),
     }
+}
+
+fn until(window: std::time::Duration) -> u64 {
+    clock::monotonic_ms().saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// What a module says about itself before it boots ([`KernelCall::Info`]).
@@ -280,6 +285,7 @@ impl Shared {
                 instance: Some(instance),
                 active: module,
                 good,
+                fallback: None,
                 watched_until_ms: None,
                 swapping: false,
             }),
@@ -328,6 +334,7 @@ impl Shared {
             && let Some(good) = slot.good.take()
         {
             slot.active = good;
+            slot.good = slot.fallback.take();
             slot.watched_until_ms = None;
             true
         } else {
@@ -558,17 +565,20 @@ impl Shared {
         instance.booted_ms = booted_ms;
         guard.instance = Some(instance);
         outcome?;
+        let in_its_window = Self::watching(guard);
         let old = std::mem::replace(&mut guard.active, module.clone());
         match watch {
             Some(window) => {
-                guard.good = Some(old);
-                guard.watched_until_ms = Some(
-                    clock::monotonic_ms()
-                        .saturating_add(u64::try_from(window.as_millis()).unwrap_or(u64::MAX)),
-                );
+                guard.fallback = guard.good.replace(old);
+                guard.watched_until_ms = Some(until(window));
             }
             None => {
-                guard.good = None;
+                guard.good = if in_its_window {
+                    guard.fallback.take()
+                } else {
+                    None
+                };
+                guard.fallback = None;
                 guard.watched_until_ms = None;
             }
         }
@@ -653,7 +663,26 @@ impl Shared {
     /// End the watch window: the kernel that runs stays, and a trap only
     /// restarts it.
     pub fn end_watch(&self) {
-        self.lock().watched_until_ms = None;
+        let mut slot = self.lock();
+        slot.watched_until_ms = None;
+        slot.fallback = None;
+    }
+
+    /// Watch the kernel that runs again for `window`, as a kernel just
+    /// swapped in, after a restart cut its watch window short: a trap in
+    /// it goes back to the good kernel, and `fallback` is then the good
+    /// one.
+    pub fn resume_watch(&self, fallback: Option<Module>, window: std::time::Duration) {
+        let mut slot = self.lock();
+        if slot.good.is_some() {
+            slot.fallback = fallback;
+            slot.watched_until_ms = Some(until(window));
+        }
+    }
+
+    /// The kernel a rollback in the watch window leaves as the good one.
+    pub fn fallback(&self) -> Option<Module> {
+        self.lock().fallback.clone()
     }
 
     /// The kernel module a rollback goes back to, if there is one.

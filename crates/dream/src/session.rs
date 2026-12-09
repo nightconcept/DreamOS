@@ -131,76 +131,31 @@ impl Computer {
             ShellModule::new(&engine, vm::SHELL)
                 .map_err(|e| format!("cannot start the built-in shell: {e}"))
         };
-        let (shell, shell_good, shell_stored) = match boot {
-            Boot::Rescue => (built_in_shell()?, None, false),
-            Boot::Active => match stored_shell(&engine, &dir, "") {
-                Some(Ok(shell)) => {
-                    let good = match stored_shell(&engine, &dir, "good/") {
-                        Some(Ok(good)) => (good, true),
-                        _ => (built_in_shell()?, false),
-                    };
-                    (shell, Some(good), true)
-                }
-                Some(Err(path)) => {
-                    eprintln!(
-                        "dream: the shell is sealed: {} is not a shell signed for a Dream release, so the built-in shell runs",
-                        path.display()
-                    );
-                    (built_in_shell()?, None, false)
-                }
-                None => (built_in_shell()?, None, false),
-            },
+        let shell = match boot {
+            Boot::Rescue => Layers::only(built_in_shell()?),
+            Boot::Active => shell_layers(&engine, &dir, built_in_shell)?,
         };
-        let stored = match boot {
-            Boot::Active => home::active_kernel(&dir),
-            Boot::Rescue => None,
+        let kernel = match boot {
+            Boot::Rescue => KernelLayers::built_in(&engine)?,
+            Boot::Active => kernel_layers(&engine, &dir)?,
         };
-        let (bytes, active) = match stored {
-            Some(path) => {
-                let bytes = home::read_kernel(&path).map_err(|why| cannot_start(&path, &why))?;
-                (bytes, Some(path))
-            }
-            None => (vm::built_in_kernel(), None),
-        };
+        let active = kernel.path.clone();
         let fail = |why: String| match &active {
             Some(path) => cannot_start(path, &why),
             None => format!("cannot start the built-in kernel: {why}"),
         };
-        let module = vm::compile(&engine, &bytes).map_err(fail)?;
-        let kernel_good = match &active {
-            None => None,
-            Some(_) => {
-                let good = home::read_module(&dir, "good/kernel.wasm")
-                    .and_then(Result::ok)
-                    .and_then(|bytes| {
-                        vm::compile(&engine, &bytes)
-                            .ok()
-                            .map(|m| (m, crate::swap::sha256(&bytes), true))
-                    });
-                Some(
-                    good.map_or_else(
-                        || {
-                            let bytes = vm::built_in_kernel();
-                            vm::compile(&engine, &bytes)
-                                .map(|m| (m, crate::swap::sha256(&bytes), false))
-                        },
-                        Ok,
-                    )
-                    .map_err(|e| format!("cannot start the built-in kernel: {e}"))?,
-                )
-            }
-        };
+        let module = kernel.module.clone().map_err(fail)?;
         let store = store::open(&dir)?;
         let old = dir.join("apps");
         let old_apps = home::old_apps(&old, dream_kernel::fs::MAX_FILE);
         let terminals = Arc::new(PageTerminals::default());
         let side = HostSide::new(store, terminals.clone());
-        let (kernel, moved) = Shared::boot(
+        let (shared, moved) = Shared::boot(
             &engine,
             module,
-            kernel_good.as_ref().map(|(m, ..)| m.clone()),
+            kernel.good.as_ref().map(|(m, _)| m.clone()),
             side,
-            shell.abi(),
+            shell.running.abi(),
             old_apps,
         )
         .map_err(|e| match e {
@@ -226,28 +181,32 @@ impl Computer {
             (Boot::Active, Some(path)) => Some(format!("active, {}", crate::banner::tilde(path))),
             (Boot::Active, None) => None,
         };
-        let kernel = Arc::new(kernel);
-        let shell_good_info = shell_good
-            .as_ref()
-            .map(|(good, stored)| (good.sha256().to_owned(), *stored));
-        let shells = Arc::new(Shells::new(shell, shell_good.map(|(good, _)| good)));
+        let shared = Arc::new(shared);
+        if let Some(fallback) = &kernel.watched {
+            shared.resume_watch(
+                fallback.as_ref().map(|(m, _)| m.clone()),
+                crate::swap::WATCH,
+            );
+        }
+        let shell_boot = shell.boot_part();
+        let shells = Arc::new(Shells::new(shell.running, shell.good.map(|(good, _)| good)));
+        if let Some(fallback) = shell.watched {
+            shells.resume_watch(fallback.map(|(f, _)| f), crate::swap::WATCH);
+        }
         let swaps = Manager::new(
             dir.clone(),
             admin,
             engine,
-            kernel.clone(),
+            shared.clone(),
             shells.clone(),
             crate::swap::Boot {
-                kernel_sha256: crate::swap::sha256(&bytes),
-                kernel_stored: active.is_some(),
-                kernel_good: kernel_good.map(|(_, sha, stored)| (sha, stored)),
-                shell_stored,
-                shell_good: shell_good_info,
+                kernel: kernel.boot_part(),
+                shell: shell_boot,
             },
         )?;
         Ok(Booted {
             computer: Arc::new(Computer {
-                kernel,
+                kernel: shared,
                 shells,
                 swaps,
                 terminals,
@@ -279,6 +238,219 @@ fn stored_shell(
             .flatten()
     });
     Some(shell.ok_or(path))
+}
+
+struct Layers<T> {
+    running: T,
+    stored: bool,
+    good: Option<(T, bool)>,
+    watched: Option<Option<(T, bool)>>,
+}
+
+impl<T> Layers<T> {
+    fn only(running: T) -> Layers<T> {
+        Layers {
+            running,
+            stored: false,
+            good: None,
+            watched: None,
+        }
+    }
+
+    fn of(
+        staged: Option<T>,
+        active: Option<T>,
+        good: Option<T>,
+        built_in: impl Fn() -> Result<T, String>,
+    ) -> Result<Layers<T>, String> {
+        let good_of_active = |good: Option<T>| -> Result<(T, bool), String> {
+            Ok(match good {
+                Some(good) => (good, true),
+                None => (built_in()?, false),
+            })
+        };
+        Ok(match (staged, active) {
+            (Some(staged), Some(active)) => Layers {
+                running: staged,
+                stored: true,
+                good: Some((active, true)),
+                watched: Some(Some(good_of_active(good)?)),
+            },
+            (Some(staged), None) => Layers {
+                running: staged,
+                stored: true,
+                good: Some((built_in()?, false)),
+                watched: Some(None),
+            },
+            (None, Some(active)) => Layers {
+                running: active,
+                stored: true,
+                good: Some(good_of_active(good)?),
+                watched: None,
+            },
+            (None, None) => Layers::only(built_in()?),
+        })
+    }
+}
+
+impl Layers<ShellModule> {
+    fn boot_part(&self) -> crate::swap::BootPart {
+        let of = |(m, stored): &(ShellModule, bool)| (m.sha256().to_owned(), *stored);
+        crate::swap::BootPart {
+            running: (self.running.sha256().to_owned(), self.stored),
+            good: self.good.as_ref().map(of),
+            watched: self.watched.as_ref().map(|f| f.as_ref().map(of)),
+        }
+    }
+}
+
+fn finish_a_promotion(dir: &std::path::Path, part: dream_kernel::swap::Part, same: bool) -> bool {
+    if !same {
+        return false;
+    }
+    if let Err(e) = Manager::drop_staged(dir, part) {
+        eprintln!("dream: {e}");
+    }
+    true
+}
+
+fn shell_layers(
+    engine: &wasmtime::Engine,
+    dir: &std::path::Path,
+    built_in: impl Fn() -> Result<ShellModule, String>,
+) -> Result<Layers<ShellModule>, String> {
+    let sealed = |found: Option<Result<ShellModule, PathBuf>>, instead: &str| match found {
+        Some(Ok(shell)) => Some(shell),
+        Some(Err(path)) => {
+            eprintln!(
+                "dream: the shell is sealed: {} is not a shell signed for a Dream release, so {instead}",
+                path.display()
+            );
+            None
+        }
+        None => None,
+    };
+    let active = sealed(stored_shell(engine, dir, ""), "the built-in shell runs");
+    let staged = sealed(stored_shell(engine, dir, "staged/"), "it does not run").filter(|staged| {
+        let same = active
+            .as_ref()
+            .is_some_and(|active| active.sha256() == staged.sha256());
+        !finish_a_promotion(dir, dream_kernel::swap::Part::Shell, same)
+    });
+    let good = match active {
+        Some(_) => sealed(stored_shell(engine, dir, "good/"), "it does not run"),
+        None => None,
+    };
+    Layers::of(staged, active, good, built_in)
+}
+
+struct KernelLayers {
+    module: Result<wasmtime::Module, String>,
+    bytes: Vec<u8>,
+    path: Option<PathBuf>,
+    good: Option<(wasmtime::Module, (String, bool))>,
+    watched: Option<Option<(wasmtime::Module, (String, bool))>>,
+}
+
+impl KernelLayers {
+    fn built_in(engine: &wasmtime::Engine) -> Result<KernelLayers, String> {
+        let bytes = vm::built_in_kernel();
+        Ok(KernelLayers {
+            module: vm::compile(engine, &bytes),
+            bytes,
+            path: None,
+            good: None,
+            watched: None,
+        })
+    }
+
+    fn boot_part(&self) -> crate::swap::BootPart {
+        crate::swap::BootPart {
+            running: (crate::swap::sha256(&self.bytes), self.path.is_some()),
+            good: self.good.as_ref().map(|(_, g)| g.clone()),
+            watched: self
+                .watched
+                .as_ref()
+                .map(|f| f.as_ref().map(|(_, g)| g.clone())),
+        }
+    }
+}
+
+fn kernel_layers(engine: &wasmtime::Engine, dir: &std::path::Path) -> Result<KernelLayers, String> {
+    let Some(path) = home::active_kernel(dir) else {
+        return staged_kernel(engine, dir, None);
+    };
+    let bytes = home::read_kernel(&path).map_err(|why| cannot_start(&path, &why))?;
+    staged_kernel(engine, dir, Some((path, bytes)))
+}
+
+fn staged_kernel(
+    engine: &wasmtime::Engine,
+    dir: &std::path::Path,
+    active: Option<(PathBuf, Vec<u8>)>,
+) -> Result<KernelLayers, String> {
+    let compiled = |bytes: &[u8]| {
+        vm::compile(engine, bytes)
+            .ok()
+            .map(|m| (m, crate::swap::sha256(bytes)))
+    };
+    let staged = home::read_module(dir, "staged/kernel.wasm")
+        .and_then(Result::ok)
+        .filter(|staged| {
+            let same = active.as_ref().is_some_and(|(_, bytes)| bytes == staged);
+            !finish_a_promotion(dir, dream_kernel::swap::Part::Kernel, same)
+        })
+        .and_then(|bytes| {
+            let (module, sha) = compiled(&bytes)?;
+            Some((
+                home::module_file(dir, "staged/kernel.wasm"),
+                bytes,
+                module,
+                sha,
+            ))
+        });
+    let built_in = || {
+        let bytes = vm::built_in_kernel();
+        compiled(&bytes)
+            .map(|(m, sha)| (m, (sha, false)))
+            .ok_or_else(|| "cannot start the built-in kernel".to_owned())
+    };
+    let good = || {
+        home::read_module(dir, "good/kernel.wasm")
+            .and_then(Result::ok)
+            .and_then(|bytes| compiled(&bytes))
+            .map(|(m, sha)| (m, (sha, true)))
+            .map_or_else(built_in, Ok)
+    };
+    let stored = |(path, bytes): (PathBuf, Vec<u8>)| {
+        let module = vm::compile(engine, &bytes);
+        let sha = crate::swap::sha256(&bytes);
+        (path, bytes, module, sha)
+    };
+    Ok(match (staged, active.map(stored)) {
+        (Some((path, bytes, module, _)), Some((_, _, Ok(active), sha))) => KernelLayers {
+            module: Ok(module),
+            bytes,
+            path: Some(path),
+            good: Some((active, (sha, true))),
+            watched: Some(Some(good()?)),
+        },
+        (Some((path, bytes, module, _)), None) => KernelLayers {
+            module: Ok(module),
+            bytes,
+            path: Some(path),
+            good: Some(built_in()?),
+            watched: Some(None),
+        },
+        (_, Some((path, bytes, module, _))) => KernelLayers {
+            module,
+            bytes,
+            path: Some(path),
+            good: Some(good()?),
+            watched: None,
+        },
+        (None, None) => KernelLayers::built_in(engine)?,
+    })
 }
 
 fn cannot_start(path: &std::path::Path, why: &str) -> String {
