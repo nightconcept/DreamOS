@@ -107,6 +107,24 @@ enough.
   checks receipts, and host files are the user's trust. A shell still
   needs its release signature there.
 
+
+## Supervisor upgrades (F9-06)
+
+`supervisor.upgrade` runs a host binary of the caller's choosing as the
+supervisor, so it is the strongest call on the port.
+
+- **Administrator only.** It needs the `Dream-Admin` header, like
+  `kernel.stage`; the agent token alone is refused (-32004) and logged.
+  `dream upgrade` reads the key from `DREAM_HOME/admin`, the same trust as
+  the user.
+- **Tested binaries only.** The binary needs a test receipt bound to its
+  SHA-256 with a passing suite. Like a kernel receipt it is not signed: it
+  stops a mistake, not an administrator. Dream copies the binary into
+  `computers/default/supervisor/<sha12>/` and checks that copy, so a
+  later change to the given path cannot swap what runs.
+- **Sockets stay private.** The listening sockets go only to the
+  launcher's own child (fds kept across exec on Unix; a duplicate for that
+  child's pid on Windows); nothing else inherits them.
 ## The terminal socket (F4-04)
 
 `/ws/terminal` runs lines like the agent port, with no token, and a

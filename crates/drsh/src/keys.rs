@@ -4,7 +4,7 @@
 //! An escape sequence that a message cuts off is dropped.
 
 /// One key the line editor knows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Char(char),
     Enter,

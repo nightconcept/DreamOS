@@ -68,6 +68,14 @@ pub trait Journal: Send {
     /// The newest `max` audit records of swaps, oldest first, each with
     /// its count.
     fn audits(&mut self, max: usize) -> Result<Vec<(String, u64)>, StoreError>;
+    /// Keep `data`, the sessions and kernel state a supervisor upgrade
+    /// parks (F9-06), with the newest input of the journal, in one
+    /// commit.
+    fn park(&mut self, data: &str) -> Result<(), StoreError>;
+    /// The parked state, if there is one and no input came after it.
+    fn parked(&mut self) -> Result<Option<String>, StoreError>;
+    /// Drop the parked state: the new supervisor took it over.
+    fn unpark(&mut self) -> Result<(), StoreError>;
 }
 
 /// Open the journal of the computer in `dir` for the supervisor, on the

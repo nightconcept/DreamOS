@@ -314,6 +314,16 @@ impl ShellVm {
         exported.ok().flatten()
     }
 
+    /// The session's state to park for a supervisor upgrade, with its
+    /// line that waits; the state a shell swap hands over if this build
+    /// of the shell cannot park. `None` if it has neither.
+    pub fn park(&mut self) -> Option<Handover> {
+        let parked: wasmtime::Result<Option<Handover>> =
+            self.guest
+                .invoke(&mut self.store, &ShellCall::Park, vm::SHELL_FUEL);
+        parked.ok().flatten().or_else(|| self.export())
+    }
+
     /// Go on from the state another build of the shell exported.
     pub fn adopt(&mut self, handover: Handover) -> Result<(), String> {
         let adopted: wasmtime::Result<serde_json::Value> = self.guest.invoke(

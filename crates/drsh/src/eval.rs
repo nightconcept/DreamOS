@@ -56,7 +56,7 @@ const MAX_WAIT_MS: u64 = 86_400_000;
 pub type Vars = BTreeMap<String, Value>;
 
 /// A line that ran.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Success {
     /// The text to print, empty or ending with a line break.
     pub output: String,

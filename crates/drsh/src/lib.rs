@@ -120,6 +120,27 @@ pub struct Handover {
     pub version: String,
     pub stamp: Option<String>,
     pub config: ShellConfig,
+    /// The line that waits (`sleep`) and the keys typed meanwhile, when
+    /// the state is parked for a supervisor upgrade ([`State::park`]);
+    /// never at a shell swap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<Box<Waiting>>,
+}
+
+/// A line that waits, parked with its session for a supervisor upgrade
+/// (F9-06): what it printed and binds when its wait ends, and the keys
+/// typed while it waits.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Waiting {
+    running: Running,
+    typed: Vec<Key>,
+}
+
+impl Waiting {
+    /// The timer the line waits for: the supervisor sets it again.
+    pub fn timer(&self) -> u64 {
+        self.running.timer
+    }
 }
 
 /// The state of one shell session.
@@ -161,7 +182,7 @@ struct Outcome {
     took_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Running {
     timer: u64,
     started: Time,
@@ -265,7 +286,15 @@ impl Drsh {
     /// Go on from the state that another build of the shell handed over
     /// at a shell swap ([`State::handover`]).
     pub fn adopt(handover: Handover) -> State {
+        let (running, typed) = handover.waiting.map_or((None, Vec::new()), |w| {
+            let w = *w;
+            (Some(w.running), w.typed)
+        });
+        let next_timer = running.as_ref().map_or(0, |r| r.timer);
         State {
+            running,
+            typed,
+            next_timer,
             config: handover.config,
             editor: Editor::resumed(&handover.line, handover.cursor),
             history: History::resumed(handover.history, handover.count),
@@ -352,11 +381,17 @@ impl State {
     /// The state to hand another build of the shell at a shell swap;
     /// `None` while a line runs or waits, or keys wait to run.
     pub fn handover(&self) -> Option<Handover> {
-        if self.running.is_some()
-            || !self.typed.is_empty()
-            || !self.keys_of_the_next_lines.is_empty()
-            || self.fault.is_some()
-        {
+        if self.running.is_some() || !self.typed.is_empty() {
+            return None;
+        }
+        self.park()
+    }
+
+    /// The state to park for a supervisor upgrade (F9-06): as
+    /// [`State::handover`], with the line that waits, if one does, and
+    /// the keys typed meanwhile. `None` while keys of a paste wait to run.
+    pub fn park(&self) -> Option<Handover> {
+        if !self.keys_of_the_next_lines.is_empty() || self.fault.is_some() {
             return None;
         }
         Some(Handover {
@@ -381,6 +416,12 @@ impl State {
             version: self.version.clone(),
             stamp: self.stamp.clone(),
             config: self.config,
+            waiting: self.running.clone().map(|running| {
+                Box::new(Waiting {
+                    running,
+                    typed: self.typed.clone(),
+                })
+            }),
         })
     }
 

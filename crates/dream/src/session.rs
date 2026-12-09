@@ -30,6 +30,7 @@ use crate::clock;
 use crate::console::Console;
 use crate::home;
 use crate::kernel::{BootFailure, HostSide, Shared, Stop};
+use crate::park::{Member, Parked, ParkedSession, Parking, Phase};
 use crate::shell::{Reach, ShellModule, ShellVm, Shells, Supervisor};
 use crate::store::{self, StoreError};
 use crate::swap::Manager;
@@ -96,7 +97,10 @@ pub struct Computer {
     shells: Arc<Shells>,
     swaps: Arc<Manager>,
     terminals: Arc<PageTerminals>,
-    _lock: home::Lock,
+    lock: Mutex<Option<home::Lock>>,
+    dir: PathBuf,
+    parking: Arc<Parking>,
+    parked: Mutex<BTreeMap<u64, ParkedSession>>,
 }
 
 /// How the computer boots.
@@ -124,8 +128,18 @@ impl Computer {
     /// module on Wasmtime, and boot it with the supervisor's host calls.
     /// If the old host folder of apps is there, the kernel moves its apps
     /// into `/apps`, and then the folder is renamed (see [`AppsMove`]).
-    pub fn boot(dir: PathBuf, boot: Boot, admin: String) -> Result<Booted, String> {
+    ///
+    /// If a supervisor upgrade parked the computer's sessions in the store
+    /// ([`Parked`]), the kernel resumes them instead of a boot. If it
+    /// cannot, a supervisor that a launcher started (`launched`) fails, so
+    /// the launcher goes back to the previous one; any other boots afresh,
+    /// and says so.
+    pub fn boot(dir: PathBuf, boot: Boot, admin: String, launched: bool) -> Result<Booted, String> {
         let lock = home::lock_computer(&dir)?;
+        let parked = read_parked(&dir);
+        if let Some(parked) = &parked {
+            clock::carry_on_from(parked.monotonic_ms);
+        }
         let engine = vm::engine()?;
         let built_in_shell = || {
             ShellModule::new(&engine, vm::SHELL)
@@ -149,22 +163,51 @@ impl Computer {
         let old = dir.join("apps");
         let old_apps = home::old_apps(&old, dream_kernel::fs::MAX_FILE);
         let terminals = Arc::new(PageTerminals::default());
-        let side = HostSide::new(store, terminals.clone());
-        let (shared, moved) = Shared::boot(
-            &engine,
-            module,
-            kernel.good.as_ref().map(|(m, _)| m.clone()),
-            side,
-            shell.running.abi(),
-            old_apps,
-        )
-        .map_err(|e| match e {
+        let good = kernel.good.as_ref().map(|(m, _)| m.clone());
+        let boot_failure = |e| match e {
             BootFailure::Kernel(why) => fail(why),
             BootFailure::Store(why) => {
                 format!("cannot boot the computer in {}: {why}", dir.display())
             }
             BootFailure::Layout(why) => why,
-        })?;
+        };
+        let resumed = parked.map(|parked| {
+            let side = HostSide::new(
+                store::open(&dir).map_err(BootFailure::Store)?,
+                terminals.clone(),
+            );
+            Shared::resume(
+                &engine,
+                module.clone(),
+                good.clone(),
+                side,
+                shell.running.abi(),
+                &parked.kernel,
+            )
+            .map(|shared| (shared, parked.sessions))
+        });
+        let (shared, moved, parked) = match resumed {
+            Some(Ok((shared, sessions))) => (shared, None, sessions),
+            Some(Err(e)) if launched => {
+                return Err(format!(
+                    "cannot resume the sessions that the upgrade parked: {}",
+                    boot_failure(e)
+                ));
+            }
+            resumed => {
+                if let Some(Err(e)) = resumed {
+                    eprintln!(
+                        "dream: cannot resume the sessions that an upgrade parked ({}); Dream boots afresh",
+                        boot_failure(e)
+                    );
+                }
+                let side = HostSide::new(store, terminals.clone());
+                let (shared, moved) =
+                    Shared::boot(&engine, module, good, side, shell.running.abi(), old_apps)
+                        .map_err(boot_failure)?;
+                (shared, moved, Vec::new())
+            }
+        };
         let apps = moved.map(|moved| AppsMove {
             renamed: home::retire_old_apps(&old),
             old,
@@ -210,7 +253,10 @@ impl Computer {
                 shells,
                 swaps,
                 terminals,
-                _lock: lock,
+                lock: Mutex::new(Some(lock)),
+                dir,
+                parking: Arc::new(Parking::default()),
+                parked: Mutex::new(parked.into_iter().map(|p| (p.id, p)).collect()),
             }),
             apps,
             kernel: kernel_line,
@@ -220,6 +266,85 @@ impl Computer {
     /// The supervisor's kernel and shell swaps of this computer.
     pub fn swaps(&self) -> &Arc<Manager> {
         &self.swaps
+    }
+
+    /// The computer's kernel.
+    pub fn kernel(&self) -> &Arc<Shared> {
+        &self.kernel
+    }
+
+    /// The computer's folder, `DREAM_HOME/computers/default`.
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    /// Its terminal sessions, as a supervisor upgrade parks them.
+    pub fn parking(&self) -> &Arc<Parking> {
+        &self.parking
+    }
+
+    /// Is a supervisor upgrade under way, so no session may start?
+    pub fn upgrading(&self) -> bool {
+        self.parking.phase() != Phase::Serving
+    }
+
+    /// Let go of the computer's lock, for the supervisor that takes over
+    /// after an upgrade fenced this one's kernel.
+    pub fn release(&self) {
+        drop(
+            self.lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
+    }
+
+    fn claim(&self, key: Option<&str>, kind: Client) -> Option<ParkedSession> {
+        let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+        let id = parked
+            .values()
+            .find(|p| p.kind == kind && (kind == Client::Agent || Some(p.key.as_str()) == key))
+            .map(|p| p.id)?;
+        parked.remove(&id)
+    }
+
+    /// End every parked session that no tab or agent took back: each one
+    /// ends as a closed tab's does.
+    pub fn end_unclaimed(&self) {
+        let left: Vec<u64> = {
+            let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *parked).into_keys().collect()
+        };
+        for id in left {
+            self.kernel.close(id);
+        }
+    }
+
+    /// Drop the parked record from the store: this supervisor took it over
+    /// for good.
+    pub fn settle_parked(&self) -> Result<(), String> {
+        store::journal(&self.dir)?
+            .unpark()
+            .map_err(|e| format!("cannot drop the parked sessions: {e}"))
+    }
+}
+
+fn read_parked(dir: &std::path::Path) -> Option<Parked> {
+    let text = match store::journal(dir).and_then(|mut j| j.parked().map_err(|e| e.0)) {
+        Ok(text) => text?,
+        Err(why) => {
+            eprintln!("dream: cannot read the sessions an upgrade parked: {why}");
+            return None;
+        }
+    };
+    match serde_json::from_str(&text) {
+        Ok(parked) => Some(parked),
+        Err(e) => {
+            eprintln!(
+                "dream: the sessions an upgrade parked do not load ({e}); Dream boots afresh"
+            );
+            None
+        }
     }
 }
 
@@ -572,6 +697,9 @@ pub enum Refusal {
     Full,
     /// Its shell or the kernel did not start: why.
     Failed(String),
+    /// A supervisor upgrade is under way: the tab comes back to the new
+    /// supervisor.
+    Upgrading,
 }
 
 impl DreamHost {
@@ -630,6 +758,68 @@ impl DreamHost {
             computer,
             term,
             interrupt,
+        })
+    }
+
+    fn resume(computer: Arc<Computer>, size: Size, parked: ParkedSession) -> Result<Self, Refusal> {
+        let term = Arc::new(PageTerminal {
+            size: Mutex::new(size),
+            kill: Notify::new(),
+            console: Arc::new(Console::default()),
+        });
+        let console = (parked.kind == Client::Browser).then(|| term.console.clone());
+        let interrupt = Interrupt::default();
+        let (shell_generation, module) = computer.shells.current();
+        let started = module
+            .start(
+                Reach {
+                    session: parked.id,
+                    kind: parked.kind,
+                    kernel: Some(computer.kernel.clone()),
+                    supervisor: Some(computer.swaps.clone() as Arc<dyn Supervisor>),
+                    console,
+                    shadow: false,
+                },
+                QuickJs::new(interrupt.clone()),
+            )
+            .and_then(|mut shell| {
+                shell.adopt(parked.shell)?;
+                Ok(shell)
+            });
+        let shell = match started {
+            Ok(shell) => shell,
+            Err(why) => {
+                computer.kernel.close(parked.id);
+                return Err(Refusal::Failed(why));
+            }
+        };
+        computer.terminals.set(parked.id, Some(term.clone()));
+        Ok(DreamHost {
+            id: parked.id,
+            key: parked.key,
+            kind: parked.kind,
+            shell,
+            shell_generation,
+            computer,
+            term,
+            interrupt,
+        })
+    }
+
+    fn park(&mut self, timer: Option<(u64, i64)>, keys: String) -> Result<ParkedSession, String> {
+        let shell = self.shell.park().ok_or_else(|| {
+            format!(
+                "session {} cannot be parked: its shell gives no state to hand over",
+                self.id
+            )
+        })?;
+        Ok(ParkedSession {
+            id: self.id,
+            key: self.key.clone(),
+            kind: self.kind,
+            shell,
+            timer,
+            keys,
         })
     }
 
@@ -841,13 +1031,76 @@ pub(crate) fn start_input(client: Client) -> Input {
     }
 }
 
+type Timer = Option<(u64, i64, Pin<Box<Sleep>>)>;
+
+fn timer_in(id: u64, after_ms: u64) -> (u64, i64, Pin<Box<Sleep>>) {
+    let due = clock::unix_ms().saturating_add(i64::try_from(after_ms).unwrap_or(i64::MAX));
+    (
+        id,
+        due,
+        Box::pin(tokio::time::sleep(Duration::from_millis(after_ms))),
+    )
+}
+
+/// Where a terminal session that a supervisor upgrade parked goes on: the
+/// timer its waiting line waits for, and the keys that had not run.
+pub struct Resumed {
+    timer: Option<(u64, i64)>,
+    keys: String,
+}
+
+/// Open the session of a terminal socket of `size`: the session that an
+/// upgrade parked with the saved `key`, if there is one; else a session
+/// as [`DreamHost::new`] opens it.
+pub fn open_terminal(
+    computer: Arc<Computer>,
+    size: Size,
+    key: Option<&str>,
+) -> Result<(DreamHost, Option<Resumed>), Refusal> {
+    if computer.upgrading() {
+        return Err(Refusal::Upgrading);
+    }
+    if let Some(parked) = computer.claim(key, Client::Browser) {
+        let resumed = Resumed {
+            timer: parked.timer,
+            keys: parked.keys.clone(),
+        };
+        return DreamHost::resume(computer, size, parked).map(|host| (host, Some(resumed)));
+    }
+    DreamHost::new(computer, size, key, Client::Browser).map(|host| (host, None))
+}
+
+const UPGRADING: &str = "Dream is upgrading its supervisor; this tab reconnects in a moment.";
+
+const CLOSE_UPGRADING: u16 = 1012;
+
+/// Say that Dream is upgrading, and close the socket with code 1012, so
+/// the page reconnects to the new supervisor.
+pub async fn refuse_upgrading(mut socket: WebSocket) {
+    let note = Role::Muted.paint(UPGRADING);
+    let _ = socket
+        .send(Message::Text(format!("\r\n{note}\r\n").into()))
+        .await;
+    let close = axum::extract::ws::CloseFrame {
+        code: CLOSE_UPGRADING,
+        reason: "Dream is upgrading".into(),
+    };
+    let _ = socket.send(Message::Close(Some(close))).await;
+}
+
 /// Run one terminal session until the socket closes.
 ///
 /// Text messages are keystrokes. A binary message is a JSON control message;
 /// the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
 /// from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
-pub async fn run(mut socket: WebSocket, host: DreamHost) {
-    let mut timer: Option<(u64, Pin<Box<Sleep>>)> = None;
+/// A session that an upgrade parked (`resumed`) goes on: its waiting line
+/// waits again, or it greets as a reconnected tab does.
+pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed>) {
+    let Some(mut member) = host.computer.parking.join(host.id) else {
+        refuse_upgrading(socket).await;
+        return;
+    };
+    let mut timer: Timer = None;
     let start = start_input(Client::Browser);
     // Messages that came while an update ran, in order.
     let mut queue: VecDeque<Received> = VecDeque::new();
@@ -863,11 +1116,27 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
     {
         return;
     }
-    let Some((mut host, effects)) = update(&mut socket, host, start, &mut queue).await else {
-        return;
-    };
-    if apply(&mut socket, &mut timer, effects).await.is_err() {
-        return;
+    let mut greet = true;
+    if let Some(resumed) = resumed {
+        if let Some((id, due)) = resumed.timer {
+            let after = u64::try_from(due.saturating_sub(clock::unix_ms())).unwrap_or(0);
+            timer = Some(timer_in(id, after));
+            greet = false;
+        }
+        if !resumed.keys.is_empty() {
+            queue.push_back(Some(Ok(Message::Text(resumed.keys.into()))));
+        }
+    }
+    let mut host = host;
+    if greet {
+        let effects;
+        (host, effects) = match update(&mut socket, host, start, &mut queue).await {
+            Some(done) => done,
+            None => return,
+        };
+        if apply(&mut socket, &mut timer, effects).await.is_err() {
+            return;
+        }
     }
     let term = host.term.clone();
     loop {
@@ -878,6 +1147,12 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
             .is_ok()
         {
             end_killed(&mut socket, &host).await;
+            return;
+        }
+        if member.phase() == Phase::Collecting
+            && !park_here(&mut socket, &mut host, &timer, &mut queue, &mut member).await
+        {
+            refuse_upgrading(socket).await;
             return;
         }
         let input = if let Some(message) = queue.pop_front() {
@@ -892,6 +1167,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
                     end_killed(&mut socket, &host).await;
                     return;
                 }
+                () = member.changed() => continue,
                 message = socket.recv() => match next(message, &mut host, &mut drop_ctrl_c) {
                     Next::Input(input) => input,
                     Next::Skip => continue,
@@ -899,7 +1175,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
                 },
                 id = async {
                     match timer.as_mut() {
-                        Some((id, sleep)) => {
+                        Some((id, _, sleep)) => {
                             sleep.as_mut().await;
                             *id
                         }
@@ -927,6 +1203,39 @@ pub async fn run(mut socket: WebSocket, host: DreamHost) {
         }
         if apply(&mut socket, &mut timer, effects).await.is_err() {
             return;
+        }
+    }
+}
+
+async fn park_here(
+    socket: &mut WebSocket,
+    host: &mut DreamHost,
+    timer: &Timer,
+    queue: &mut VecDeque<Received>,
+    member: &mut Member,
+) -> bool {
+    let keys: String = queue
+        .iter()
+        .filter_map(|message| match message {
+            Some(Ok(Message::Text(text))) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let due = timer.as_ref().map(|(id, due, _)| (*id, *due));
+    member.report(host.park(due, keys));
+    let mut open = true;
+    loop {
+        match member.phase() {
+            Phase::Serving => return true,
+            Phase::Gone => return false,
+            Phase::Collecting => {}
+        }
+        tokio::select! {
+            () = member.changed() => {}
+            message = socket.recv(), if open => {
+                open = matches!(message, Some(Ok(_)));
+                queue.push_back(message);
+            }
         }
     }
 }
@@ -1075,17 +1384,14 @@ async fn end_session(socket: &mut WebSocket, why: &str) {
 
 async fn apply(
     socket: &mut WebSocket,
-    timer: &mut Option<(u64, Pin<Box<Sleep>>)>,
+    timer: &mut Timer,
     effects: Vec<Effect>,
 ) -> Result<(), axum::Error> {
     for effect in effects {
         match effect {
             Effect::Output(text) => socket.send(Message::Text(text.into())).await?,
             Effect::Timer { id, after_ms } => {
-                *timer = Some((
-                    id,
-                    Box::pin(tokio::time::sleep(Duration::from_millis(after_ms))),
-                ));
+                *timer = Some(timer_in(id, after_ms));
             }
             Effect::Reply(_) => {}
         }
@@ -1122,8 +1428,50 @@ impl AgentError {
 /// The agents' session, if one runs: [`call`] takes it while a call runs.
 pub type AgentSlot = tokio::sync::Mutex<Option<Agent>>;
 
+const UPGRADING_CALL: &str =
+    "Dream is upgrading its supervisor; nothing of this call ran. Call again in a moment.";
+
+/// The agents' session held for a supervisor upgrade: no call runs while
+/// it is held. Dropping it after the new supervisor took over ends the
+/// old one's session.
+pub type HeldAgent<'a> = tokio::sync::MutexGuard<'a, Option<Agent>>;
+
+/// Park the agents' session for a supervisor upgrade: wait at most
+/// `within` for the call that runs to end, and give its state, if it
+/// runs, with the slot held.
+pub async fn park_agent(
+    slot: &AgentSlot,
+    within: Duration,
+) -> Result<(HeldAgent<'_>, Option<ParkedSession>), String> {
+    let mut held = tokio::time::timeout(within, slot.lock())
+        .await
+        .map_err(|_| {
+            format!(
+                "the agents' session still ran a call when the wait for an event boundary ended ({} s); nothing changed",
+                within.as_secs()
+            )
+        })?;
+    let parked = match held.as_mut() {
+        Some(agent) if agent.host.killed_by().is_none() => {
+            Some(agent.host.park(None, String::new())?)
+        }
+        _ => None,
+    };
+    Ok((held, parked))
+}
+
 impl Agent {
     async fn start(computer: Arc<Computer>) -> Result<Agent, AgentError> {
+        if let Some(parked) = computer.claim(None, Client::Agent) {
+            return DreamHost::resume(computer, Size::default(), parked)
+                .map(|host| Agent { host })
+                .map_err(|refusal| match refusal {
+                    Refusal::Failed(why) => AgentError::Ended(format!(
+                        "the agents' session did not go on after the upgrade ({why}). Nothing of this call was saved."
+                    )),
+                    Refusal::Full | Refusal::Upgrading => AgentError::Full,
+                });
+        }
         let host =
             DreamHost::new(computer, Size::default(), None, Client::Agent).map_err(|refusal| {
                 match refusal {
@@ -1131,6 +1479,7 @@ impl Agent {
                     Refusal::Failed(why) => AgentError::Ended(format!(
                         "the agents' session did not start ({why}). Nothing of this call was saved."
                     )),
+                    Refusal::Upgrading => AgentError::Ended(UPGRADING_CALL.to_owned()),
                 }
             })?;
         let (host, _) = step(host, start_input(Client::Agent)).await?;
@@ -1151,6 +1500,9 @@ pub async fn call(
         return Ok(Err(refused));
     }
     let mut slot = slot.lock().await;
+    if computer.upgrading() {
+        return Err(AgentError::Ended(UPGRADING_CALL.to_owned()));
+    }
     let agent = match slot.take() {
         Some(agent) if agent.host.killed_by().is_none() => agent,
         _ => Agent::start(computer.clone()).await?,

@@ -836,6 +836,46 @@ impl super::Journal for Sqlite {
         rows.reverse();
         Ok(rows)
     }
+
+    fn park(&mut self, data: &str) -> Result<(), StoreError> {
+        let fail = err("park the sessions");
+        let tx = self.db.transaction().map_err(&fail)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('parked', ?1)",
+            [data],
+        )
+        .map_err(&fail)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value)
+             SELECT 'parked_input', CAST(COALESCE(MAX(id), 0) AS TEXT) FROM inputs",
+            [],
+        )
+        .map_err(&fail)?;
+        tx.commit().map_err(fail)
+    }
+
+    fn parked(&mut self) -> Result<Option<String>, StoreError> {
+        self.db
+            .query_row(
+                "SELECT p.value FROM meta p, meta i
+                 WHERE p.key = 'parked' AND i.key = 'parked_input'
+                   AND CAST(i.value AS INTEGER) = (SELECT COALESCE(MAX(id), 0) FROM inputs)",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err("read the parked sessions"))
+    }
+
+    fn unpark(&mut self) -> Result<(), StoreError> {
+        self.db
+            .execute(
+                "DELETE FROM meta WHERE key IN ('parked', 'parked_input')",
+                [],
+            )
+            .map(|_| ())
+            .map_err(err("drop the parked sessions"))
+    }
 }
 
 #[cfg(test)]

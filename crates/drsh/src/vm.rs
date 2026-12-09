@@ -35,6 +35,10 @@ pub enum ShellCall {
     /// swap: answers `Option<`[`crate::Handover`]`>`, `None` while a line
     /// runs or waits.
     Export,
+    /// The session's state to park for a supervisor upgrade (F9-06):
+    /// answers `Option<`[`crate::Handover`]`>`, with the line that waits,
+    /// if one does ([`crate::State::park`]).
+    Park,
     /// Go on from the state another build of the shell exported
     /// ([`crate::Drsh::adopt`]); answers `null`.
     Adopt { handover: crate::Handover },

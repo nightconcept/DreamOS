@@ -322,6 +322,85 @@ impl Shared {
         Ok((shared, booted.moved))
     }
 
+    /// Start the kernel `module` and let it take over the computer from
+    /// the kernel of the supervisor that a supervisor upgrade replaced
+    /// (F9-06): it migrates that kernel's `handover`, loads the computer
+    /// from the store's last commit, and adopts its sessions, with their
+    /// ids and their lines that wait. `good` is as for [`Shared::boot`].
+    pub fn resume(
+        engine: &Engine,
+        module: Module,
+        good: Option<Module>,
+        side: HostSide,
+        shell_abi: Version,
+        handover: &Handover,
+    ) -> Result<Shared, BootFailure> {
+        let served = info(engine, &module).map_err(BootFailure::Kernel)?;
+        if !served
+            .abi
+            .iter()
+            .any(|v| v.major == shell_abi.major && shell_abi.minor <= v.minor)
+        {
+            return Err(BootFailure::Kernel(format!(
+                "it does not serve the shell's syscall ABI {shell_abi}"
+            )));
+        }
+        let shared = Shared {
+            runtime: Runtime {
+                linker: linker(engine).map_err(BootFailure::Kernel)?,
+                engine: engine.clone(),
+            },
+            slot: Mutex::new(Slot {
+                instance: None,
+                active: module.clone(),
+                good,
+                fallback: None,
+                watched_until_ms: None,
+                swapping: false,
+            }),
+            turn: Condvar::new(),
+            shadow: side.shadow,
+            on_rollback: std::sync::OnceLock::new(),
+        };
+        let mut instance = shared
+            .migrate(&module, side, handover)
+            .map_err(|failed| BootFailure::Kernel(failed.1))?;
+        instance.sessions = handover
+            .sessions
+            .iter()
+            .map(|s| (s.id, s.clone()))
+            .collect();
+        instance.booted_ms = handover.booted_ms;
+        shared.lock().instance = Some(instance);
+        Ok(shared)
+    }
+
+    /// The kernel's state at an event boundary (after
+    /// [`Shared::reserve`]), for a supervisor upgrade: wait at most
+    /// `within` for the updates that run to end, while new ones wait.
+    /// Nothing changes: [`Shared::fence`] then stops the kernel.
+    pub fn export(
+        &self,
+        _reserved: &Reservation,
+        within: std::time::Duration,
+    ) -> Result<Handover, String> {
+        let deadline = clock::monotonic_ms()
+            .saturating_add(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        let (guard, handover) = self.at_boundary(self.lock(), deadline);
+        drop(guard);
+        self.turn.notify_all();
+        handover
+    }
+
+    /// Stop the kernel for good, as a supervisor upgrade hands the
+    /// computer to the new supervisor: its instance is dropped, so it can
+    /// never run or commit again. Every later call is [`Stop::Lost`].
+    pub fn fence(&self, _reserved: &Reservation) {
+        let old = self.lock().instance.take();
+        drop(old);
+        self.turn.notify_all();
+    }
+
     /// Call `hook` after each automatic rollback of a watched kernel.
     pub fn on_rollback(&self, hook: OnRollback) {
         let _ = self.on_rollback.set(hook);
