@@ -41,12 +41,16 @@ wasm-check:
 # e2e suite against the real binary (the only gate; CI runs this)
 test:
     cargo build -p dream --locked
+    cargo test --workspace --locked --no-run --quiet
+    if command -v sync >/dev/null; then sync; fi
     if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked --no-tests=pass; else cargo test --workspace --locked; fi
     if [ -f tests/browser/package.json ]; then cd tests/browser && npm ci --silent && npx playwright test --pass-with-no-tests --output ../../target/browser/test-results; fi
 
 # the whole suite with no early stop: every Rust binary and the browser tests run, then it fails if any failed (loop.py merge runs this)
 test-full:
     cargo build -p dream --locked
+    cargo test --workspace --locked --no-run --quiet
+    if command -v sync >/dev/null; then sync; fi
     rc=0; if command -v cargo-nextest >/dev/null; then cargo nextest run --workspace --locked --no-tests=pass --no-fail-fast || rc=1; else cargo test --workspace --locked --no-fail-fast || rc=1; fi; if [ -f tests/browser/package.json ]; then (cd tests/browser && npm ci --silent && npx playwright test --pass-with-no-tests --output ../../target/browser/test-results) || rc=1; fi; exit $rc
 
 # build the container image (default dream:dev; docker/Dockerfile: static musl dream on Alpine), under the loop lock

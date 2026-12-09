@@ -1394,6 +1394,15 @@ fn the_post_merge_suite_runs_whole_so_one_flaky_failure_cannot_hide_a_real_one()
     ] {
         assert!(recipe.contains(part), "{part} in {recipe}");
     }
+    let built = recipe
+        .find("cargo test --workspace --locked --no-run")
+        .expect("the test binaries are built first");
+    let synced = recipe.find("then sync; fi").expect("the build is synced");
+    let run = recipe.find("rc=0;").expect("the run");
+    assert!(
+        built < synced && synced < run,
+        "build, sync, then run: {recipe}"
+    );
 
     let s = Scratch::new();
     let head = s.passed("None.\n");
