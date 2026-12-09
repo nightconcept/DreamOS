@@ -162,7 +162,7 @@ command and its output from `transcript.txt`, and give the evidence folder
 
 ## Panel rounds
 
-The orchestrator may run you as one seat of a panel (Opus, adversarial Opus, Sonnet, sometimes a Codex seat) on a
+The orchestrator may run you as one seat of a panel (Opus, adversarial Opus, Sonnet) on a
 risky item. It names your seat and lens in the prompt. Write your file to
 `.claude/loop/reviews/<id>-r<N>-<seat>.md`. Try to break the change from
 your lens. The orchestrator reruns each finding's command, keeps the
