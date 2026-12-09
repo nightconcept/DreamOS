@@ -37,3 +37,15 @@ upgrade to a binary that exits at once (the e2e fixture
 - A broken binary: the log says `rolled back: it failed its health check:
   …` with the binary's own stderr, and the old supervisor serves again.
 - `tests/e2e/tests/upgrade.rs` and `tests/browser/upgrade.spec.mjs`.
+
+## Known limits
+
+- The first fallback goes back to the binary that `dream up` was started
+  from, by its path: if that file was replaced since, the fallback runs
+  the replacement.
+- A new binary that changes the store's schema cannot be rolled back to
+  an older one that does not know it.
+- One computer (`default`) and one upgrade at a time; an upgrade waits
+  for no kernel swap and is refused while one is under way.
+- The pause is measured on the reference machine; a much slower host may
+  exceed 2 s.
