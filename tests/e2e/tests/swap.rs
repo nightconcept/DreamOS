@@ -449,13 +449,15 @@ fn a_trap_in_the_line_that_runs_kernel_rollback_rolls_back_once() -> Result<(), 
     let built_in = dream.kernel_status()?["kernel"]["sha256"].clone();
     let small = fs::read(fixture_kernel("small-files")?)?;
     activated(&stage_kernel(&dream, &small)?);
+    let active = kernel_files(&dream).join("kernel.wasm");
     wait_until(
         "the small-files kernel is proven",
         Duration::from_secs(90),
         || {
-            dream
-                .kernel_status()
-                .is_ok_and(|s| s["kernel"]["watched_until"].is_null())
+            active.exists()
+                && dream
+                    .kernel_status()
+                    .is_ok_and(|s| s["kernel"]["watched_until"].is_null())
         },
     )?;
     let built = fs::read(built_kernel())?;
