@@ -138,6 +138,7 @@ pub struct Launch {
     temp: TempDir,
     args: Vec<OsString>,
     env: Vec<(OsString, Option<OsString>)>,
+    bin: Option<PathBuf>,
 }
 
 impl Launch {
@@ -157,6 +158,12 @@ impl Launch {
     pub fn env(mut self, key: impl AsRef<OsStr>, value: impl AsRef<OsStr>) -> Self {
         self.env
             .push((key.as_ref().to_owned(), Some(value.as_ref().to_owned())));
+        self
+    }
+
+    /// Start this `dream` binary instead of [`dream_bin`].
+    pub fn binary(mut self, path: impl Into<PathBuf>) -> Self {
+        self.bin = Some(path.into());
         self
     }
 
@@ -216,6 +223,7 @@ impl Dream {
             temp,
             args: ["up", "--port", "0"].map(OsString::from).to_vec(),
             env: Vec::new(),
+            bin: None,
         })
     }
 
@@ -231,7 +239,7 @@ impl Dream {
     }
 
     fn spawn(launch: Launch) -> Result<Dream, Error> {
-        let bin = dream_bin();
+        let bin = launch.bin.clone().unwrap_or_else(dream_bin);
         // A path that does not exist yet: dream creates its home.
         let mut home = launch.temp.path().join("home");
         let mut command = Command::new(&bin);

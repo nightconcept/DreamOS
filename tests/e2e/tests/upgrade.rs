@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use dream_e2e::swap::sha256;
+use dream_e2e::swap::{rpc_at, sha256};
 use dream_e2e::{Dream, Error, Stopwatch, Terminal, dream_bin, plain, wait_for};
 use serde_json::{Value, json};
 
@@ -56,6 +56,56 @@ fn upgrade(dream: &Dream, binary: &Path, receipt: Option<Value>) -> Result<Value
         params["receipt"] = receipt;
     }
     dream.rpc_as(true, "supervisor.upgrade", params)
+}
+
+const GATE: &str = r#"export default command({
+  name: "gate",
+  description: "Wait for one key",
+  abi: "1.1",
+  caps: ["term"],
+  run() {
+    sys.term.write("gate> ");
+    sys.term.read();
+    return "";
+  },
+});
+"#;
+
+fn upgrade_while(
+    dream: &Dream,
+    binary: &Path,
+    receipt: Value,
+    meanwhile: impl FnOnce() -> Result<(), Error>,
+) -> Result<Value, Error> {
+    let (url, token, key) = (dream.url().to_owned(), dream.token()?, dream.admin_key()?);
+    let params = json!({ "binary": binary.display().to_string(), "receipt": receipt });
+    std::thread::scope(|scope| {
+        let upgrading =
+            scope.spawn(|| rpc_at(&url, &token, Some(&key), "supervisor.upgrade", params));
+        wait_for("the supervisor to park its sessions", WAIT, || {
+            let reply = dream.rpc("shell.run", json!({ "line": "1" }))?;
+            Ok(reply
+                .to_string()
+                .contains("upgrading its supervisor")
+                .then_some(()))
+        })?;
+        meanwhile()?;
+        upgrading
+            .join()
+            .map_err(|_| Error::new("the upgrade thread panicked"))?
+    })
+}
+
+fn kept_copy_of(binary: &Path) -> Result<PathBuf, Error> {
+    Ok(Path::new("supervisor").join(&sha256(&fs::read(binary)?)[..12]))
+}
+
+fn runs_kept_copy(status: &Value, kept: &Path) -> bool {
+    status["binary"]
+        .as_str()
+        .map(PathBuf::from)
+        .and_then(|runs| runs.parent().map(|dir| dir.ends_with(kept)))
+        .unwrap_or(false)
 }
 
 fn status(dream: &Dream) -> Result<Value, Error> {
@@ -105,15 +155,16 @@ fn an_upgrade_keeps_every_live_session_its_variables_files_and_history() -> Resu
     ok(&mut term, "mkdir notes; cd notes", "")?;
     ok(&mut term, "'a file' | save a.txt", "")?;
     let id_before = out(&mut term, "ps | where kind == browser | get id | to text")?;
+    dream.install_app("gate", GATE)?;
     let mut waiting = session(&dream)?;
     let waiting_key = waiting.session_key(WAIT)?;
-    let line = "'parked' | save parked.txt; sleep 20sec";
+    let line = "gate; 'parked' | save parked.txt; sleep 20sec";
     waiting.send(&format!("{line}\r"))?;
-    waiting.expect(&format!("❯\x1b[0m {line}"), WAIT)?;
+    waiting.expect("gate> ", WAIT)?;
     let agent = dream.rpc("shell.run", json!({ "line": "let answer = 42" }))?;
     assert!(agent.get("error").is_none(), "{agent}");
 
-    let reply = upgrade(&dream, &binary, Some(receipt))?;
+    let reply = upgrade_while(&dream, &binary, receipt, || waiting.send("k"))?;
     let paused = Stopwatch::start();
     assert!(reply.get("error").is_none(), "{reply}");
     let text = reply["result"]["text"].as_str().unwrap_or_default();
@@ -167,15 +218,9 @@ fn an_upgrade_keeps_every_live_session_its_variables_files_and_history() -> Resu
     assert_eq!(record["outcome"], "upgraded", "{record}");
     let after = status(&dream)?;
     assert_ne!(after["pid"], before["pid"], "a new supervisor runs");
-    let sha = sha256(&fs::read(&binary)?);
-    let kept = Path::new("supervisor").join(&sha[..12]);
-    let runs = after["binary"]
-        .as_str()
-        .map(PathBuf::from)
-        .unwrap_or_default();
     assert!(
-        runs.parent().is_some_and(|dir| dir.ends_with(&kept)),
-        "the kept copy of the new binary runs: {runs:?}"
+        runs_kept_copy(&after, &kept_copy_of(&binary)?),
+        "the kept copy of the new binary runs: {after}"
     );
     assert!(dream.get("/")?.status == 200, "the same URL serves");
     Ok(())
@@ -213,11 +258,100 @@ fn a_broken_new_binary_rolls_back_to_the_old_one_and_says_why() -> Result<(), Er
     let mut term = reconnect(&dream, &key, "❯")?;
     ok(&mut term, "$kept", "still here")?;
     let after = status(&dream)?;
-    assert_eq!(
-        after["binary"], before["binary"],
-        "the old binary runs again"
+    assert!(
+        runs_kept_copy(&after, &kept_copy_of(&dream_bin())?),
+        "the kept copy of the old binary runs again: {after} (was {before})"
     );
     assert_ne!(after["pid"], before["pid"]);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rollback_runs_the_old_binary_after_its_file_was_replaced_by_a_rebuild() -> Result<(), Error> {
+    let temp = tempfile::tempdir()?;
+    let start = temp.path().join("dream");
+    fs::copy(dream_bin(), &start)?;
+    let dream = Dream::launch()?.binary(&start).start()?;
+    let mut term = session(&dream)?;
+    let key = term.session_key(WAIT)?;
+    ok(&mut term, "let kept = 'still here'", "")?;
+    fs::remove_file(&start)?;
+    fs::copy(BROKEN, &start)?;
+    let broken = new_binary(temp.path(), Path::new(BROKEN))?;
+    let reply = upgrade(&dream, &broken, Some(receipt(&broken)?))?;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let id = reply["result"]["value"]["id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+
+    let record = outcome(&dream, &id)?;
+    assert!(
+        record["outcome"]
+            .as_str()
+            .is_some_and(|o| o.starts_with("rolled back: ")),
+        "{record}"
+    );
+    let mut term = reconnect(&dream, &key, "❯")?;
+    ok(&mut term, "$kept", "still here")?;
+    assert!(
+        runs_kept_copy(&status(&dream)?, &kept_copy_of(&dream_bin())?),
+        "the kept copy of the binary Dream started from runs again"
+    );
+    Ok(())
+}
+
+#[test]
+fn keys_typed_while_the_sessions_park_run_after_the_upgrade() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("gate", GATE)?;
+    let temp = tempfile::tempdir()?;
+    let binary = new_binary(temp.path(), &dream_bin())?;
+    let mut term = session(&dream)?;
+    let key = term.session_key(WAIT)?;
+    ok(&mut term, "let x = 'before'", "")?;
+    let mut busy = session(&dream)?;
+    busy.send("gate\r")?;
+    busy.expect("gate> ", WAIT)?;
+
+    let reply = upgrade_while(&dream, &binary, receipt(&binary)?, || {
+        term.send("let typed = 'during the drain'\r")?;
+        busy.send("k")
+    })?;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert_eq!(term.close_code(WAIT)?, Some(1012), "{}", term.screen());
+
+    let mut term = reconnect(&dream, &key, "❯")?;
+    ok(&mut term, "$x", "before")?;
+    ok(&mut term, "$typed", "during the drain")?;
+    assert!(
+        out(&mut term, "history | get command | to text")?.contains("let typed"),
+        "the typed line is in the history"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_second_upgrade_carries_the_sessions_no_tab_took_back_yet() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let temp = tempfile::tempdir()?;
+    let binary = new_binary(temp.path(), &dream_bin())?;
+    let mut term = session(&dream)?;
+    let key = term.session_key(WAIT)?;
+    ok(&mut term, "let v = 'one'", "")?;
+    for round in 0..2 {
+        let reply = upgrade(&dream, &binary, Some(receipt(&binary)?))?;
+        assert!(reply.get("error").is_none(), "round {round}: {reply}");
+        let id = reply["result"]["value"]["id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let record = outcome(&dream, &id)?;
+        assert_eq!(record["outcome"], "upgraded", "round {round}: {record}");
+    }
+    let mut term = reconnect(&dream, &key, "❯")?;
+    ok(&mut term, "$v", "one")?;
     Ok(())
 }
 
@@ -263,9 +397,40 @@ fn an_upgrade_without_a_receipt_is_refused_and_nothing_stops() -> Result<(), Err
         "{stderr}"
     );
 
+    let long = format!("/{}", "x".repeat(100_000));
+    for _ in 0..25 {
+        let reply = dream.rpc_as(
+            false,
+            "supervisor.upgrade",
+            json!({ "binary": long, "receipt": receipt(&binary)? }),
+        )?;
+        assert_eq!(reply["error"]["code"], -32004, "{reply}");
+    }
+
     ok(&mut term, "$x", "1")?;
     let after = status(&dream)?;
     assert_eq!(after["pid"], before["pid"], "the same supervisor runs");
+    let log = after["log"].as_array().cloned().unwrap_or_default();
+    assert!(
+        log.iter().any(|r| r["by"] == "admin"
+            && r["outcome"]
+                .as_str()
+                .is_some_and(|o| o.starts_with("refused: it has no test receipt"))),
+        "the administrator's records stay: {log:?}"
+    );
+    let agent: Vec<&Value> = log.iter().filter(|r| r["by"] == "agent").collect();
+    assert_eq!(
+        agent.len(),
+        1,
+        "one record counts the agent's refusals: {log:?}"
+    );
+    assert_eq!(agent[0]["times"], 26, "{log:?}");
+    let shown = agent[0]["binary"].as_str().unwrap_or_default();
+    assert!(
+        shown.chars().count() <= 257,
+        "the binary is cut: {}",
+        shown.len()
+    );
     let log = after["log"].as_array().cloned().unwrap_or_default();
     assert!(
         log.iter().all(|r| r["outcome"]

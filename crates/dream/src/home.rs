@@ -726,11 +726,16 @@ pub fn upgrade_log(computer: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Add `record` (one line of JSON) to the upgrade log, which keeps the
-/// newest [`MAX_UPGRADE_LOG`].
-pub fn log_upgrade(computer: &Path, record: &str) {
+static UPGRADE_LOG_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Change the upgrade log's lines with `edit` (one JSON object a line),
+/// and keep the newest [`MAX_UPGRADE_LOG`].
+pub fn log_upgrade(computer: &Path, edit: impl FnOnce(&mut Vec<String>)) {
+    let _one = UPGRADE_LOG_WRITE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut lines = upgrade_log(computer);
-    lines.push(record.to_owned());
+    edit(&mut lines);
     let start = lines.len().saturating_sub(MAX_UPGRADE_LOG);
     let text: String = lines
         .get(start..)
@@ -815,6 +820,22 @@ pub fn read_staged(module: &Path) -> Result<Staged, String> {
         receipt,
         signature,
     })
+}
+
+/// The binary that runs, if it is a copy that an upgrade of the computer
+/// in `computer` kept (`supervisor/<sha12>/dream`) and is still there.
+pub fn running_kept_binary(computer: &Path) -> Option<PathBuf> {
+    let path = current_binary().ok()?;
+    (path.starts_with(supervisor_dir(computer)) && path.is_file()).then_some(path)
+}
+
+/// The bytes of the binary that runs, also when its file was replaced or
+/// removed since it started (on Linux, through `/proc/self/exe`).
+pub fn read_running_binary() -> Result<Vec<u8>, String> {
+    if cfg!(target_os = "linux") {
+        return read_binary(Path::new("/proc/self/exe"));
+    }
+    read_binary(&current_binary()?)
 }
 
 /// The supervisor binary that runs.

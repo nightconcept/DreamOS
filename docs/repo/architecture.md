@@ -645,7 +645,15 @@ target/              every build and test output (gitignored)
     in and parks (`park.rs`: its drsh state through `ShellCall::Park`,
     including a line that waits on a timer and the keys typed ahead), the
     agent session parks too, and at an event boundary the kernel is
-    exported (`KernelCall::Export`). The `Parked` record (kernel, sessions,
+    exported (`KernelCall::Export`). Once every session is at its boundary
+    they seal: each sends its page `{"hold":true}`, takes the keys sent
+    until the page answers `{"held":true}` (or 250 ms), and parks them too;
+    the page holds later keys and sends them when a session sends its key
+    again (or `{"hold":false}` if the upgrade did not happen). Sessions
+    parked by the last upgrade that no tab took back yet are parked again.
+    Before it parks, the upgrade keeps a copy of the running binary
+    (`/proc/self/exe` on Linux) next to the new one, as the request's
+    `previous`. The `Parked` record (kernel, sessions,
     the monotonic clock) is committed to the store's `meta` table with the
     journal's last input id; the request goes to
     `computers/default/supervisor/upgrade.json`. Sockets close with code
@@ -661,8 +669,8 @@ target/              every build and test output (gitignored)
     which the child opens with `WSASocketW`), so the URL and port never go
     away. A child that upgrades exits with 75 and the launcher starts the
     requested binary. The child must pass the `/hello` proof within 30 s;
-    if it exits or times out first, the launcher starts the previous binary
-    (which resumes the same parked record) and logs `rolled back: <why>`
+    if it exits or times out first, the launcher starts the kept copy of the
+    previous binary (which resumes the same parked record) and logs `rolled back: <why>`
     with the child's last stderr lines; it also says so on its stderr. On
     success it writes `healthy` to the child, which drops the parked record,
     and logs `upgraded` with the pause. A child whose stdin ends (the
@@ -677,7 +685,9 @@ target/              every build and test output (gitignored)
   - The new binaries are kept as
     `computers/default/supervisor/<sha256[..12]>/dream[.exe]` (the last
     few), and `log.jsonl` there keeps the newest 20 records (`at_ms`, `id`,
-    `by`, `binary`, `sha256`, `outcome`, `paused_ms`).
+    `by`, `binary`, `sha256`, `outcome`, `paused_ms`, `times`). Refusals of
+    a caller without the administrator key for the same reason are one
+    record that counts them (`times`).
 - `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
   Dependencies: serde (derive) and serde_json (`unbounded_depth`: the
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
