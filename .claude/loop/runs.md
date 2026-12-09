@@ -365,3 +365,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 14:44 | F9-04 | reviewer | fable | item/F9-04 | seat fable r1: CHANGES_REQUESTED (double stage poisons last-good; rollback races stage; watch window lost on restart; rollback needs no credential; tests)
 - 2026-12-08 14:46 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r1 (panel merged; 8 P1: double stage poisons last-good, rollback/stage race, watch lost on restart, replay misses writes, audit erasable, rollback docs, tests, recipe)
 - 2026-12-08 14:46 | F9-04 | fixer | opus | item/F9-04 | started r1
+- 2026-12-08 17:11 | F9-04 | fixer | opus | item/F9-04 | r1 fixer stopped at the weekly usage limit (reset 17:00); resumed at 17:11 with its 21 uncommitted changes
+- 2026-12-08 17:35 | F9-04 | fixer | opus | item/F9-04 | done r1 dad9c72 (all 8 P1; replay from pre-state via undo table; staged/ watch survives restart; one busy lock)
+- 2026-12-08 17:35 | F9-04 | reviewer | opus | item/F9-04 | started r2; pushed item/F9-04 and started CI on dad9c72
