@@ -4,7 +4,8 @@
 //! and calls their tools over stdio, and applies Claude Code's tool rules:
 //! `--tools`, `--restricted`, `--allowedTools`, `--disallowedTools` and
 //! `--permission-mode`, with `Bash(<command>)` rules where `*` stands for
-//! any text and a trailing ` *` also matches the bare command, and `--restricted`
+//! any text and a trailing ` *` also matches the bare command, a trailing
+//! ` #` comment is dropped as the shell drops it, and `--restricted`
 //! confining the file tools to the working directory. A host tool that
 //! those rules let through really acts on the host, so a test sees a
 //! bridge that grants one.
@@ -84,6 +85,12 @@ fn names(value: &str) -> Vec<String> {
 }
 
 const SHELL_OPERATORS: [char; 9] = ['&', ';', '|', '<', '>', '`', '$', '\n', '\r'];
+
+fn without_comment(command: &str) -> &str {
+    command
+        .find(" #")
+        .map_or(command, |at| command[..at].trim_end())
+}
 
 fn rule_matches(rule: &str, tool: &str, command: Option<&str>) -> bool {
     if rule == tool {
@@ -201,7 +208,7 @@ impl Options {
     }
 
     fn permits(&self, tool: &str, input: &Json) -> bool {
-        let command = input["command"].as_str();
+        let command = input["command"].as_str().map(without_comment);
         if self
             .disallowed
             .iter()
@@ -479,7 +486,9 @@ impl Session {
 }
 
 fn run(command: &str) -> (String, bool) {
-    let mut words = command.split(' ').filter(|word| !word.is_empty());
+    let mut words = without_comment(command)
+        .split(' ')
+        .filter(|word| !word.is_empty());
     let Some(program) = words.next() else {
         return ("no command".to_owned(), true);
     };

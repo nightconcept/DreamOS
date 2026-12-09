@@ -195,14 +195,34 @@ session, so it is set where the person sits, not where the page is.
   options run any program (`just --command <program>`) or another
   justfile (`just --justfile <file>`), so `--disallowedTools` also
   refuses `Bash(just -*)`, `Bash(just --*)` and their `mise exec --`
-  forms as a second wall. Every other command, and `PowerShell`, web
-  and agent tools, are refused with no prompt. `--restricted` also
+  forms as a second wall. Claude Code itself also runs, with no rule,
+  commands it judges read-only (version 2.1.336 ran `ps -ef`, `id -un`,
+  `uname -a` and `echo $HOME` in repo mode), and some of those read the
+  host outside the checkout: the process list, the user and host names,
+  and any variable of the inherited environment. Claude Code has no
+  switch that turns this off, so `--disallowedTools` also refuses, by
+  name, each read-only command that version auto-allows (`ps`, `id`,
+  `uname`, `echo`, `printf`, `hostname`, `date`, `git`, `gh`, `cat`,
+  `ls`, `find`, wrappers such as `timeout` and `command`, and the rest
+  of `HOST_READERS` in `claude.rs`), and any command with `$` or a
+  backtick in it. A real Claude Code 2.1.336 run refused all of these
+  and still ran `just build`. That list is all that closes it: a
+  read-only command it misses, or one a later Claude Code adds, still
+  runs, and it can read the process list, user and host names, or
+  environment variables. That gap is accepted as part of the user's own
+  authority below. `PowerShell`, web and agent tools are refused with
+  no prompt. `--restricted` also
   ignores the checkout's own Claude Code settings, and lets only a
   person approve writes to git and tool settings files. `just
   kernel-stage` runs `dream stage`, which reads `DREAM_HOME/admin` and
   stages through the port as `admin`, audited like any stage. The scope
   is a convenience, not a sandbox: the session can edit the justfile and
-  the code its recipes build and run, and an edited recipe still runs as
+  the code its recipes build and run. Config files in the checkout run
+  code before any recipe does: `mise.toml` and `mise.local.toml` (`[env]`
+  with `{{exec()}}` templates or `_.source`, and `JUST_*` or `MISE_*`
+  variables set there, all read by `mise exec -- just`),
+  `.cargo/config.toml` (`rustc-wrapper`, runners), and `build.rs` and
+  proc macros. An edited recipe or config still runs as
   the user, with the user's network, the inherited environment and every
   file the user can read, `DREAM_HOME/admin` and the token included. So
   repo mode is the user's own authority on the host, and is treated as
