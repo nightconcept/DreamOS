@@ -368,3 +368,6 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-08 17:11 | F9-04 | fixer | opus | item/F9-04 | r1 fixer stopped at the weekly usage limit (reset 17:00); resumed at 17:11 with its 21 uncommitted changes
 - 2026-12-08 17:35 | F9-04 | fixer | opus | item/F9-04 | done r1 dad9c72 (all 8 P1; replay from pre-state via undo table; staged/ watch survives restart; one busy lock)
 - 2026-12-08 17:35 | F9-04 | reviewer | opus | item/F9-04 | started r2; pushed item/F9-04 and started CI on dad9c72
+- 2026-12-08 18:11 | F9-04 | orchestrator | - | item/F9-04 | CI red on dad9c72: Windows a_kernel_that_traps_in_its_watch_window_is_rolled_back_automatically (still staged); held for the r2 verdict
+- 2026-12-08 18:31 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r2 (P1 kernel rollback lets the next line run on the old kernel; + Windows CI auto-rollback still staged)
+- 2026-12-08 18:31 | F9-04 | fixer | sonnet | item/F9-04 | started r2
