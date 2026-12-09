@@ -29,7 +29,10 @@ token, 409 when another `dream chat` is attached.
 
 `dream chat --repo <path>` is repo mode (F9-07): Claude Code starts in
 that checkout with the file tools (confined to it by `--restricted`) and
-`Bash` for `just` and `mise exec -- just` only, and `DREAM_HOME` in its
+`Bash` for the exact commands `just <recipe>` and `mise exec -- just
+<recipe>` of `build`, `check`, `test`, `fmt`, `lint`, `ready`,
+`kernel-release` and `kernel-stage` only (no argument or option: `sh just
+--command id` is refused), and `DREAM_HOME` in its
 environment, so `just kernel-release` and `just kernel-stage` (`dream
 stage target/kernel/kernel.wasm`, as the administrator) work from the box.
 The box shows `repo mode <path>` under its head, and the corner button has
@@ -62,7 +65,8 @@ kill %1
 
 The stand-in's script: `run <line>` calls `dream_run`; `write <path>` and
 `bash <path>` try the host tools `Write` and `Bash`; `sh <command>` runs
-a command with `Bash` (repo mode allows `just ...`); `fail` ends the turn
+a command with `Bash` (repo mode allows `just build` and the other
+recipes, exactly); `fail` ends the turn
 with an error; `quit` exits with status 3; anything else gets `You said:
 ...`. With a real Claude Code (logged in), run `dream chat` with no flag
 and ask in the box, for example "save 'hello' to hello.txt in Dream".
@@ -108,7 +112,7 @@ Tests: `tests/e2e/tests/chat.rs`, `tests/e2e/tests/chat_repo.rs` and `tests/brow
   64 KiB, with a note of how much was cut; a message is at most 64 KiB.
 - No stop button: Ctrl-C on `dream chat` ends the session.
 - Without `--repo`, Claude Code has no host tool at all. With it, the
-  scope is the checkout and `just`, but a recipe runs code from the
+  scope is the checkout and the named `just` recipes, but a recipe runs code from the
   checkout as the user (see the threat model).
 - On Windows, `--claude` must name an `.exe` (a `claude.cmd` shim is not
   found by name).

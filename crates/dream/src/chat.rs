@@ -211,16 +211,32 @@ impl Chat {
 
 const MAX_REPO: usize = 4096;
 
+/// Whether `text` reads as it is: no control character and no invisible
+/// format character (bidi overrides and isolates, zero-width marks), so a
+/// checkout's name in the box cannot pose as another.
+pub fn is_plain_label(text: &str) -> bool {
+    !text.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+                    | '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{206F}'
+                    | '\u{FEFF}'
+                    | '\u{FFF9}'..='\u{FFFB}'
+            )
+    })
+}
+
 fn repo_of(headers: &HeaderMap) -> Result<Option<String>, &'static str> {
     let Some(value) = headers.get(crate::claude::REPO_HEADER) else {
         return Ok(None);
     };
     match std::str::from_utf8(value.as_bytes()) {
-        Ok(repo)
-            if !repo.is_empty()
-                && repo.len() <= MAX_REPO
-                && !repo.chars().any(char::is_control) =>
-        {
+        Ok(repo) if !repo.is_empty() && repo.len() <= MAX_REPO && is_plain_label(repo) => {
             Ok(Some(repo.to_owned()))
         }
         _ => Err("Dream-Chat-Repo must name the checkout in plain text"),

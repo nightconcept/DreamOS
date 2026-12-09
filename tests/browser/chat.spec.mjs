@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -185,7 +185,7 @@ for (const scheme of ["dark", "light"]) {
 for (const scheme of ["dark", "light"]) {
   for (const [device, width, height] of [["desktop", 1280, 800], ["phone", 390, 844]]) {
     test(`repo mode: the box and the corner button mark the session and name its checkout, on a ${device} in ${scheme}`, async ({ page }) => {
-      const repo = mkdtempSync(join(tmpdir(), "dream-repo-"));
+      const repo = realpathSync.native(mkdtempSync(join(tmpdir(), "dream-repo-")));
       try {
         dream = await startDream({ home });
         bridge = await startBridge({ home, args: ["--repo", repo] });

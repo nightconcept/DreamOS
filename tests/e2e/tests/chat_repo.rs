@@ -100,7 +100,7 @@ fn checkout() -> Result<TempDir, Error> {
     std::fs::write(
         dir.path().join("justfile"),
         format!(
-            "set shell := [\"bash\", \"-c\"]\nset windows-shell := [\"bash\", \"-c\"]\n\nbuild:\n    echo built > built.txt\n\nstage:\n    '{}' stage kernel.wasm\n",
+            "set shell := [\"bash\", \"-c\"]\nset windows-shell := [\"bash\", \"-c\"]\n\nbuild:\n    echo built > built.txt\n\nkernel-stage:\n    '{}' stage kernel.wasm\n",
             dream.display()
         ),
     )?;
@@ -124,7 +124,12 @@ fn repo_bridge(
 }
 
 fn shown(path: &Path) -> String {
-    path.display().to_string()
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = real.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(disk) if disk.as_bytes().get(1) == Some(&b':') => disk.to_owned(),
+        _ => text,
+    }
 }
 
 #[test]
@@ -134,9 +139,10 @@ fn dream_chat_repo_gives_the_session_tools_scoped_to_the_checkout_and_the_box_ma
     let repo = checkout()?;
     let log = tempfile::tempdir()?;
     let log_file = log.path().join("stand-in.jsonl");
+    std::fs::create_dir(repo.path().join("sub"))?;
     let (mut page, bridge) = repo_bridge(
         &dream,
-        repo.path(),
+        &repo.path().join("sub").join(".."),
         &[("CLAUDE_STAND_IN_LOG", log_file.as_os_str())],
     )?;
     bridge.expect_output(&format!("in repo mode on {}", shown(repo.path())), WAIT)?;
@@ -185,15 +191,45 @@ fn dream_chat_repo_gives_the_session_tools_scoped_to_the_checkout_and_the_box_ma
         assert_eq!(result["error"], true, "{tool}: {result}");
         assert!(!target.exists(), "{tool} wrote {}", target.display());
     }
-    let result = turn(&mut page, "sh cargo --version", WAIT)?;
-    assert_eq!(result["error"], true, "{result}");
-    assert!(
-        result["text"]
-            .as_str()
-            .is_some_and(|t| t.contains("haven't granted")),
-        "{result}"
-    );
+    let ran = outside.path().join("ran-outside.txt");
+    let other_justfile = outside.path().join("justfile");
+    std::fs::write(
+        &other_justfile,
+        format!(
+            "set shell := [\"bash\", \"-c\"]\nset windows-shell := [\"bash\", \"-c\"]\n\nx:\n    echo ran > '{}'\n",
+            ran.display()
+        ),
+    )?;
+    let touch = format!("--command touch {}", ran.display());
+    let justfile = format!("--justfile {} x", other_justfile.display());
+    for command in [
+        "cargo --version".to_owned(),
+        format!("just {touch}"),
+        format!("mise exec -- just {touch}"),
+        format!("just -c touch {}", ran.display()),
+        format!("just {justfile}"),
+        format!("mise exec -- just {justfile}"),
+        format!("just build {justfile}"),
+        "just build x".to_owned(),
+    ] {
+        let result = turn(&mut page, &format!("sh {command}"), WAIT)?;
+        assert_eq!(result["error"], true, "{command}: {result}");
+        assert!(
+            result["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("haven't granted")),
+            "{command}: {result}"
+        );
+        assert!(
+            !ran.exists(),
+            "`{command}` ran a program outside the checkout"
+        );
+    }
 
+    assert!(
+        !repo.path().join("built.txt").exists(),
+        "a refused just command ran"
+    );
     let result = turn(&mut page, "sh just build", WAIT)?;
     assert_eq!(result["error"], false, "{result}");
     assert_eq!(
@@ -216,7 +252,7 @@ fn a_repo_session_stages_the_kernel_it_built_through_the_port_as_the_administrat
     )?;
     let (mut page, _bridge) = repo_bridge(&dream, repo.path(), &[])?;
 
-    let result = turn(&mut page, "sh just stage", STAGE_WAIT)?;
+    let result = turn(&mut page, "sh just kernel-stage", STAGE_WAIT)?;
     assert_eq!(result["error"], false, "{result}");
     assert!(
         result["text"]
@@ -488,6 +524,24 @@ fn dream_chat_repo_needs_a_folder_and_fails_in_one_line() -> Result<(), Error> {
     let dir = tempfile::tempdir()?;
     let file = dir.path().join("a-file");
     std::fs::write(&file, "")?;
+    let disguised = dir.path().join("checkout\u{202E}txt.exe");
+    std::fs::create_dir(&disguised)?;
+    let out = Command::new(dream_bin())
+        .args([
+            OsStr::new("chat"),
+            OsStr::new("--claude"),
+            OsStr::new(STAND_IN),
+        ])
+        .arg("--repo")
+        .arg(&disguised)
+        .env("DREAM_HOME", dream.home())
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("cannot be shown in the chat box") && stderr.lines().count() == 1,
+        "{stderr}"
+    );
     for repo in [dir.path().join("missing"), file] {
         let out = Command::new(dream_bin())
             .args([

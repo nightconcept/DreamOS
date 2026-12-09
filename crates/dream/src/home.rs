@@ -575,15 +575,27 @@ pub fn chat_dir(home: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// `path` made absolute, or why it is not a folder: `dream chat --repo`
-/// runs Claude Code in it.
+/// `path` resolved to its real absolute path, with no `..` and no
+/// symbolic link, or why it is not a folder: `dream chat --repo` runs
+/// Claude Code in it and names it in the chat box.
 pub fn folder(path: &Path) -> Result<PathBuf, String> {
-    let path = std::path::absolute(path).map_err(|e| format!("is not a folder ({e})"))?;
+    let path = fs::canonicalize(path).map_err(|e| format!("is not a folder ({e})"))?;
     match fs::metadata(&path) {
-        Ok(meta) if meta.is_dir() => Ok(path),
+        Ok(meta) if meta.is_dir() => Ok(without_verbatim_prefix(path)),
         Ok(_) => Err("is not a folder".to_owned()),
         Err(e) => Err(format!("is not a folder ({e})")),
     }
+}
+
+fn without_verbatim_prefix(path: PathBuf) -> PathBuf {
+    if let Some(disk_path) = path
+        .to_str()
+        .and_then(|text| text.strip_prefix(r"\\?\"))
+        .filter(|rest| rest.as_bytes().get(1) == Some(&b':'))
+    {
+        return PathBuf::from(disk_path);
+    }
+    path
 }
 
 /// Read the administrator key of a running `dream`, `<home>/admin`,

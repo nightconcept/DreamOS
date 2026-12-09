@@ -277,11 +277,17 @@ target/              every build and test output (gitignored)
     person at the host gives the session a checkout of Dream's source.
     `<path>` must be a folder; Claude Code starts in it, with
     `DREAM_HOME` (absolute) in its environment, `--tools
-    "Bash,Edit,Write,Read,Glob,Grep"`, `--allowedTools "mcp__dream,Edit,
-    Write,Read,Glob,Grep,Bash(just *),Bash(mise exec -- just *)"`, the
-    other host tools disallowed, and the same `--restricted`, `dontAsk`
-    and `--permission-prompts none`, so the file tools stay in the
-    checkout and `Bash` runs only `just` and `mise exec -- just`. The
+    "Bash,Edit,Write,Read,Glob,Grep"`, `--allowedTools` with
+    `mcp__dream`, the file tools and the exact commands `Bash(just
+    <recipe>)` and `Bash(mise exec -- just <recipe>)` for the recipes
+    `build`, `check`, `test`, `fmt`, `lint`, `ready`, `kernel-release`
+    and `kernel-stage`, `--disallowedTools` with the other host tools and
+    `Bash(just -*)`, `Bash(just --*)` and their `mise exec --` forms, and
+    the same `--restricted`, `dontAsk` and `--permission-prompts none`.
+    So the file tools stay in the checkout and `Bash` runs only those
+    recipes, with no argument or option (`just --command` and `just
+    --justfile` would run any program). A recipe the session edits still
+    runs as the user (see the threat model). The
     bridge names the checkout in its handshake (the header
     `Dream-Chat-Repo`), and Dream shows it in `status` and `joined`
     (`repo`). Nothing else turns repo mode on.

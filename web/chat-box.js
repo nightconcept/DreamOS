@@ -89,7 +89,7 @@ export function mountChatBox({ channel, onClose }) {
       opener.setAttribute("aria-label", OPEN_LABEL);
       opener.title = OPEN_TITLE;
     } else {
-      repoBar.title = `Repo mode: this Claude Code session can edit ${repo} and run just there, on the host.`;
+      repoBar.title = `Repo mode: this Claude Code session can edit ${repo} and run its just recipes there, on the host.`;
       opener.dataset.repo = repo;
       opener.setAttribute("aria-label", `${OPEN_LABEL}, in repo mode on ${repo}`);
       opener.title = `Chat with Claude Code, in repo mode on ${repo} (Ctrl+\`)`;
