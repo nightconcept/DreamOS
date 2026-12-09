@@ -409,3 +409,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 12:04 | F9-07 | reviewer | opus | item/F9-07 | started r1; pushed item/F9-07 and started CI on b8262cb
 - 2026-12-09 12:28 | F9-07 | reviewer | opus+opus+sonnet | item/F9-07 | CHANGES_REQUESTED r1 panel (P1: Bash(just *) admits just --command, any program; rerun confirmed)
 - 2026-12-09 12:28 | F9-07 | fixer | opus | item/F9-07 | started r1
+- 2026-12-09 12:57 | F9-07 | fixer | opus | item/F9-07 | done r1 ed13a01 (exact just commands + disallow options; stand-in matches; docs; 3 P2s)
+- 2026-12-09 12:57 | F9-07 | reviewer | opus | item/F9-07 | started r2; pushed item/F9-07 and started CI on ed13a01
