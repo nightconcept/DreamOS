@@ -449,7 +449,7 @@ impl Shared {
     }
 
     /// Hold back every new update (a session's next input, a new session)
-    /// until [`Shared::swap`] ends, so that the kernel reaches an event
+    /// until [`Shared::release`], so that the kernel reaches an event
     /// boundary. `false` if a swap is already under way.
     pub fn reserve(&self) -> bool {
         let mut slot = self.lock();
@@ -468,7 +468,9 @@ impl Shared {
     /// migrate the state and take over. If the migration fails, the old
     /// kernel takes over again, and nothing changed. `watch` is how long
     /// a trap rolls back to the old kernel; `None` drops the old kernel
-    /// (a rollback, to the kernel a swap replaced).
+    /// (a rollback, to the kernel a swap replaced). New updates are still
+    /// held back after it: [`Shared::release`] lets them run, once the
+    /// supervisor has recorded what the swap did.
     pub fn swap(
         &self,
         module: &Module,
@@ -480,10 +482,15 @@ impl Shared {
         let (mut guard, handover) = self.at_boundary(self.lock(), deadline);
         let swapped =
             handover.and_then(|handover| self.hand_over(&mut guard, module, &handover, watch));
-        guard.swapping = false;
         drop(guard);
         self.turn.notify_all();
         swapped
+    }
+
+    /// End a reservation ([`Shared::reserve`]): the updates held back run.
+    pub fn release(&self) {
+        self.lock().swapping = false;
+        self.turn.notify_all();
     }
 
     fn at_boundary<'a>(

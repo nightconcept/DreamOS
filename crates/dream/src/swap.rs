@@ -397,7 +397,8 @@ pub struct Manager {
     shells: Arc<Shells>,
     journal: Mutex<Box<dyn Journal>>,
     parts: Mutex<Parts>,
-    busy: Mutex<()>,
+    busy: Mutex<bool>,
+    free: Condvar,
     unsettled: Mutex<Option<String>>,
     wake: (Mutex<()>, Condvar),
     me: Weak<Manager>,
@@ -489,7 +490,8 @@ impl Manager {
                 kernel: kernel_side,
                 shell: shell_side,
             }),
-            busy: Mutex::new(()),
+            busy: Mutex::new(false),
+            free: Condvar::new(),
             unsettled: Mutex::new(None),
             wake: (Mutex::new(()), Condvar::new()),
             me: me.clone(),
@@ -517,22 +519,10 @@ impl Manager {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(why);
         self.wake.1.notify_all();
-        let Some(me) = self.me.upgrade() else {
-            return;
-        };
-        let settler = std::thread::Builder::new()
-            .name("dream-rolled-back".to_owned())
-            .stack_size(vm::THREAD_STACK)
-            .spawn(move || drop(me.one_at_a_time()));
-        if let Err(e) = settler {
-            eprintln!(
-                "dream: the kernel rolled back; its records are settled at the next swap, as {e}"
-            );
-        }
+        drop(OneAtATime::try_hold(self));
     }
 
-    fn one_at_a_time(&self) -> MutexGuard<'_, ()> {
-        let busy = self.busy.lock().unwrap_or_else(PoisonError::into_inner);
+    fn settle(&self) {
         let why = self
             .unsettled
             .lock()
@@ -541,7 +531,28 @@ impl Manager {
         if let Some(why) = why {
             self.rolled_back(Part::Kernel, "supervisor", &why);
         }
-        busy
+    }
+
+    fn has_unsettled(&self) -> bool {
+        self.unsettled
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    fn busy(&self) -> MutexGuard<'_, bool> {
+        self.busy.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn one_at_a_time(&self) -> OneAtATime<&Manager> {
+        let mut busy = self.busy();
+        while *busy {
+            busy = self.free.wait(busy).unwrap_or_else(PoisonError::into_inner);
+        }
+        *busy = true;
+        drop(busy);
+        self.settle();
+        OneAtATime { manager: self }
     }
 
     /// Is `key` the administrator key? Compared in constant time.
@@ -778,9 +789,11 @@ impl Manager {
         if !self.kernel.reserve() {
             return Err("another swap is under way".to_owned());
         }
-        self.kernel
-            .swap(&module, BOUNDARY_WAIT, Some(WATCH))
-            .map_err(|why| format!("it did not activate: {why}"))?;
+        let swapped = self.kernel.swap(&module, BOUNDARY_WAIT, Some(WATCH));
+        if let Err(why) = swapped {
+            self.kernel.release();
+            return Err(format!("it did not activate: {why}"));
+        }
         self.activated(
             Part::Kernel,
             Build {
@@ -789,6 +802,7 @@ impl Manager {
                 info: Some(info),
             },
         );
+        self.kernel.release();
         let still_runs = || Module::same(&self.kernel.active(), &module);
         if crate::fault::hold_keep() {
             eprintln!("dream: test: the stage holds before it keeps the new kernel's files");
@@ -1025,11 +1039,19 @@ impl Manager {
     }
 
     fn roll_back_kernel_now(&self, by: &str, why: &str) -> Option<String> {
-        let good = self.kernel.good()?;
-        if !self.kernel.reserve() {
+        if self.kernel.good().is_none() || !self.kernel.reserve() {
             return None;
         }
-        match self.kernel.swap(&good, BOUNDARY_WAIT, None) {
+        self.roll_back_reserved_kernel(by, why)
+    }
+
+    fn roll_back_reserved_kernel(&self, by: &str, why: &str) -> Option<String> {
+        let Some(good) = self.kernel.good() else {
+            self.kernel.release();
+            return None;
+        };
+        let swapped = self.kernel.swap(&good, BOUNDARY_WAIT, None);
+        let to = match swapped {
             Ok(()) => {
                 self.rolled_back(Part::Kernel, by, why);
                 Some(self.parts().kernel.running.sha256.clone())
@@ -1039,7 +1061,9 @@ impl Manager {
                 self.audit(by, "rollback", Part::Kernel, &sha, &format!("refused: {e}"));
                 None
             }
-        }
+        };
+        self.kernel.release();
+        to
     }
 
     fn roll_back_shell_now(&self, by: &str, why: &str) -> Option<String> {
@@ -1470,13 +1494,33 @@ impl Manager {
         let Some(me) = self.me.upgrade() else {
             return Err("the supervisor is stopping".to_owned());
         };
+        let refuse = |why: &str| {
+            self.audit(
+                &by,
+                "rollback",
+                Part::Kernel,
+                &sha,
+                &format!("refused: {why}"),
+            );
+            Err(why.to_owned())
+        };
+        let Some(held) = OneAtATime::try_hold(me) else {
+            return refuse("another swap is under way; roll back when it ends");
+        };
+        if !self.kernel.reserve() {
+            return refuse("another swap is under way; roll back when it ends");
+        }
+        let from = self.kernel.active();
         let roller = std::thread::Builder::new()
             .name("dream-rollback".to_owned())
             .stack_size(vm::THREAD_STACK)
             .spawn(move || {
-                let _one_at_a_time = me.one_at_a_time();
-                let sha = me.running_sha(Part::Kernel);
-                if me.rollback_by(&by, Part::Kernel, &sha).is_err() {
+                let me = &*held.manager;
+                if !Module::same(&me.kernel.active(), &from) {
+                    me.kernel.release();
+                    return;
+                }
+                if me.roll_back_reserved_kernel(&by, "asked for").is_none() {
                     eprintln!("dream: the kernel did not roll back; `kernel status` shows why");
                 }
             });
@@ -1484,7 +1528,40 @@ impl Manager {
             Ok(_) => Ok(Supervised::Done(
                 "the kernel rolls back to the last known good one when this line ends".to_owned(),
             )),
-            Err(e) => Err(format!("cannot start the rollback: {e}")),
+            Err(e) => {
+                self.kernel.release();
+                Err(format!("cannot start the rollback: {e}"))
+            }
+        }
+    }
+}
+
+struct OneAtATime<M: std::ops::Deref<Target = Manager>> {
+    manager: M,
+}
+
+impl<M: std::ops::Deref<Target = Manager>> OneAtATime<M> {
+    fn try_hold(manager: M) -> Option<OneAtATime<M>> {
+        {
+            let mut busy = manager.busy();
+            if *busy {
+                return None;
+            }
+            *busy = true;
+        }
+        manager.settle();
+        Some(OneAtATime { manager })
+    }
+}
+
+impl<M: std::ops::Deref<Target = Manager>> Drop for OneAtATime<M> {
+    fn drop(&mut self) {
+        let manager = &*self.manager;
+        manager.settle();
+        *manager.busy() = false;
+        manager.free.notify_all();
+        if manager.has_unsettled() {
+            drop(OneAtATime::try_hold(manager));
         }
     }
 }
