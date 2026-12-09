@@ -21,7 +21,15 @@
 pub fn inert(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(c) = rest.chars().next() {
+    loop {
+        let (plain, after) = rest
+            .split_at_checked(plain_ascii(rest))
+            .unwrap_or(("", rest));
+        out.push_str(plain);
+        rest = after;
+        let Some(c) = rest.chars().next() else {
+            break;
+        };
         let (len, keep) = match c {
             ESC => escape(rest),
             '\u{9b}' => (csi(rest).0, false),
@@ -36,6 +44,12 @@ pub fn inert(text: &str) -> String {
         rest = after;
     }
     out
+}
+
+fn plain_ascii(text: &str) -> usize {
+    text.bytes()
+        .position(|b| !matches!(b, b' '..=b'~' | b'\x07' | b'\x08' | b'\t' | b'\n' | b'\r'))
+        .unwrap_or(text.len())
 }
 
 const ESC: char = '\x1b';
