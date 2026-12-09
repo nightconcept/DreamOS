@@ -40,6 +40,134 @@ const JUST_RUNNERS: [&str; 2] = ["just", "mise exec -- just"];
 
 const OTHER_HOST_TOOLS: &str = "BashOutput,KillShell,PowerShell,MultiEdit,NotebookEdit,LS,WebFetch,WebSearch,Task,Agent,Skill,TodoWrite";
 
+const HOST_READERS: [&str; 125] = [
+    "cal",
+    "uptime",
+    "cat",
+    "head",
+    "tail",
+    "less",
+    "more",
+    "wc",
+    "stat",
+    "strings",
+    "hexdump",
+    "od",
+    "xxd",
+    "nl",
+    "id",
+    "uname",
+    "free",
+    "df",
+    "du",
+    "locale",
+    "groups",
+    "nproc",
+    "basename",
+    "dirname",
+    "realpath",
+    "readlink",
+    "cut",
+    "paste",
+    "tr",
+    "column",
+    "tac",
+    "rev",
+    "fold",
+    "expand",
+    "unexpand",
+    "fmt",
+    "comm",
+    "cmp",
+    "diff",
+    "numfmt",
+    "true",
+    "false",
+    "sleep",
+    "type",
+    "expr",
+    "seq",
+    "tsort",
+    "pr",
+    "echo",
+    "printf",
+    "pwd",
+    "whoami",
+    "alias",
+    "ls",
+    "cd",
+    "find",
+    "history",
+    "arch",
+    "ifconfig",
+    "ip",
+    "jq",
+    "uniq",
+    "sort",
+    "sed",
+    "awk",
+    "grep",
+    "egrep",
+    "fgrep",
+    "rg",
+    "fd",
+    "fdfind",
+    "tree",
+    "file",
+    "xargs",
+    "which",
+    "hostname",
+    "lsof",
+    "netstat",
+    "ss",
+    "arp",
+    "route",
+    "ps",
+    "pgrep",
+    "top",
+    "date",
+    "md5sum",
+    "sha1sum",
+    "sha256sum",
+    "tput",
+    "test",
+    "env",
+    "printenv",
+    "set",
+    "export",
+    "declare",
+    "hash",
+    "ulimit",
+    "umask",
+    "jobs",
+    "who",
+    "w",
+    "users",
+    "tty",
+    "getconf",
+    "command",
+    "builtin",
+    "noglob",
+    "timeout",
+    "nice",
+    "nohup",
+    "time",
+    "stdbuf",
+    "git",
+    "gh",
+    "docker",
+    "node",
+    "python",
+    "python3",
+    "claude",
+    "mkdir",
+    "touch",
+    "cp",
+    "mv",
+    "rm",
+    "rmdir",
+];
+
 fn repo_allowed() -> String {
     let commands = JUST_RUNNERS.iter().flat_map(|runner| {
         REPO_RECIPES
@@ -58,8 +186,13 @@ fn repo_disallowed() -> String {
             format!(",Bash({runner} --*)"),
         ]
     });
+    let readers = HOST_READERS
+        .iter()
+        .flat_map(|name| [format!(",Bash({name})"), format!(",Bash({name} *)")]);
     std::iter::once(OTHER_HOST_TOOLS.to_owned())
         .chain(options)
+        .chain(readers)
+        .chain([",Bash(*$*)".to_owned(), ",Bash(*`*)".to_owned()])
         .collect()
 }
 
@@ -76,7 +209,9 @@ const BRIEF: &str = "You are the chat box of Dream, a small AI-native fantasy OS
 /// `repo` checkout (repo mode), the file tools, which `--restricted`
 /// confines to the working directory (the checkout), and `Bash` for the
 /// exact commands `just <recipe>` and `mise exec -- just <recipe>` of the
-/// self-hosting recipes only, with every `just` option form refused.
+/// self-hosting recipes, with every `just` option form, the read-only
+/// commands Claude Code would run with no rule, and any `$` or backtick
+/// refused.
 pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
     let (tools, allowed, disallowed, brief) = match repo {
         None => (
@@ -124,7 +259,7 @@ pub fn arguments(mcp_config: &str, repo: Option<&Path>) -> Vec<OsString> {
 
 fn repo_brief(repo: &Path) -> String {
     format!(
-        "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer, in repo mode: you work on Dream's source, the checkout at {}, which is your working directory. You may read and edit files in it, and run exactly these commands there, with no other arguments or options: {}, each also as `mise exec -- just <recipe>`. Nothing else on the host is allowed. To change the kernel: edit it, `just kernel-release` builds it and runs the tests, and `just kernel-stage` stages it into the running Dream through its port. You act on the running Dream only through the dream_* MCP tools: dream_run runs one line of drsh (run `help` for its commands). The person watching the box sees every tool you use. Keep replies short.",
+        "You are the chat box of Dream, a small AI-native fantasy OS that runs on this computer, in repo mode: you work on Dream's source, the checkout at {}, which is your working directory. You may read and edit files in it, and run exactly these commands there, with no other arguments or options: {}, each also as `mise exec -- just <recipe>`. Do not run any other command: other commands are refused, and the few that Claude Code may still run read the host outside the checkout (the process list, user and host names, environment variables), which this session must not do. To change the kernel: edit it, `just kernel-release` builds it and runs the tests, and `just kernel-stage` stages it into the running Dream through its port. You act on the running Dream only through the dream_* MCP tools: dream_run runs one line of drsh (run `help` for its commands). The person watching the box sees every tool you use. Keep replies short.",
         repo.display(),
         REPO_RECIPES
             .iter()

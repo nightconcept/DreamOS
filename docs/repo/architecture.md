@@ -282,12 +282,17 @@ target/              every build and test output (gitignored)
     <recipe>)` and `Bash(mise exec -- just <recipe>)` for the recipes
     `build`, `check`, `test`, `fmt`, `lint`, `ready`, `kernel-release`
     and `kernel-stage`, `--disallowedTools` with the other host tools and
-    `Bash(just -*)`, `Bash(just --*)` and their `mise exec --` forms, and
-    the same `--restricted`, `dontAsk` and `--permission-prompts none`.
-    So the file tools stay in the checkout and `Bash` runs only those
-    recipes, with no argument or option (`just --command` and `just
-    --justfile` would run any program). A recipe the session edits still
-    runs as the user (see the threat model). The
+    `Bash(just -*)`, `Bash(just --*)` and their `mise exec --` forms,
+    each command in `HOST_READERS` (the read-only commands Claude Code
+    runs with no rule, such as `ps`, `id`, `uname` and `echo`) and any
+    command with `$` or a backtick, and the same `--restricted`,
+    `dontAsk` and `--permission-prompts none`. So the file tools stay in
+    the checkout and the recipes run with no argument or option (`just
+    --command` and `just --justfile` would run any program). A read-only
+    command missing from `HOST_READERS` still runs, and can read the
+    process list, user and host names or environment variables; that gap
+    and recipes the session edits, which still run as the user, are
+    accepted (see the threat model). The
     bridge names the checkout in its handshake (the header
     `Dream-Chat-Repo`), and Dream shows it in `status` and `joined`
     (`repo`). Nothing else turns repo mode on.

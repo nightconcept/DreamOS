@@ -178,6 +178,29 @@ fn dream_chat_repo_gives_the_session_tools_scoped_to_the_checkout_and_the_box_ma
         assert!(args.contains(&flag), "{flag} is missing: {args:?}");
     }
     assert!(!args.contains(&"bypassPermissions"), "{args:?}");
+    let refused = args
+        .iter()
+        .skip_while(|arg| **arg != "--disallowedTools")
+        .nth(1)
+        .copied()
+        .unwrap_or_default();
+    for rule in [
+        "Bash(ps)",
+        "Bash(ps *)",
+        "Bash(id *)",
+        "Bash(uname *)",
+        "Bash(echo *)",
+        "Bash(hostname)",
+        "Bash(git *)",
+        "Bash(timeout *)",
+        "Bash(*$*)",
+        "Bash(*`*)",
+    ] {
+        assert!(
+            refused.split(',').any(|r| r == rule),
+            "{rule} is not refused: {refused}"
+        );
+    }
 
     let inside = repo.path().join("kernel-change.rs");
     let result = turn(&mut page, &format!("write {}", inside.display()), WAIT)?;
@@ -236,6 +259,10 @@ fn dream_chat_repo_gives_the_session_tools_scoped_to_the_checkout_and_the_box_ma
         std::fs::read_to_string(repo.path().join("built.txt"))?.trim(),
         "built"
     );
+    std::fs::remove_file(repo.path().join("built.txt"))?;
+    let result = turn(&mut page, "sh just build # note", WAIT)?;
+    assert_eq!(result["error"], false, "{result}");
+    assert!(repo.path().join("built.txt").exists(), "{result}");
     Ok(())
 }
 
