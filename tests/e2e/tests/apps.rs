@@ -540,10 +540,15 @@ fn at_most_four_stuck_app_calls_run_at_once() -> Result<(), Error> {
 /// Busy work that takes well under the 2 s of a call, on any machine.
 const WORK: &str = r#"export default command({
   name: "work",
-  description: "Do some work",
+  description: "Work for 300 ms of the monotonic clock, on any machine",
+  abi: "1.1",
+  caps: ["clock"],
   run() {
+    const end = sys.clock.monotonic() + 300;
     let n = 0;
-    for (let i = 0; i < 10000000; i++) n += i % 7;
+    while (sys.clock.monotonic() < end) {
+      for (let i = 0; i < 20000; i++) n += i % 7;
+    }
     return n;
   },
 });
