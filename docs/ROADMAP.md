@@ -550,7 +550,7 @@ the port (decision 0008).
   - Each fix removes the cause, not a longer timeout or a retry, and no assertion is weakened. Each fixed test passes 30 times in a row while another `just test` runs, and on Windows CI for the final commit. Backlog rows ci-2026-12-06-02 and ci-2026-12-07-01 record the closing item and test.
 
 ### F9-06 · Supervisor upgrade by re-exec
-- status: todo
+- status: implementing
 - deps: F9-04, F3-02
 - model: opus
 - done when:
@@ -564,7 +564,7 @@ the port (decision 0008).
   - e2e tests cover an upgrade with live sessions (state, variables, files and history kept), a broken new binary that rolls back to the old one, and an upgrade refused without a receipt.
 
 ### F9-07 · Chat repo mode: a chat session that can build Dream
-- status: todo
+- status: implementing
 - deps: F4-03, F9-04
 - model: opus
 - review: panel
