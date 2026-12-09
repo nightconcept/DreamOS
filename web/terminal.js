@@ -217,6 +217,17 @@ function saveSession(key) {
 const status = document.getElementById("status");
 let socket = null;
 let failures = 0;
+const HELD_MAX = 65536;
+let held = "";
+let holding = false;
+
+function sendHeld() {
+  holding = false;
+  if (held !== "" && socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(held);
+    held = "";
+  }
+}
 // Some output has arrived: a later socket is a reconnect.
 let hadOutput = false;
 
@@ -239,6 +250,7 @@ function connect() {
   ws.onopen = () => {
     socket = ws;
     failures = 0;
+    holding = true;
     setStatus("");
   };
   ws.onmessage = (event) => {
@@ -250,14 +262,25 @@ function connect() {
       return;
     }
     try {
-      const { session } = JSON.parse(new TextDecoder().decode(event.data));
-      if (typeof session === "string") saveSession(session);
+      const { session, hold } = JSON.parse(new TextDecoder().decode(event.data));
+      if (typeof session === "string") {
+        saveSession(session);
+        sendHeld();
+      } else if (hold === true) {
+        holding = true;
+        ws.send(new TextEncoder().encode(JSON.stringify({ held: true })));
+      } else if (hold === false) {
+        sendHeld();
+      }
     } catch {
       // Not a control message this page knows.
     }
   };
   ws.onclose = (event) => {
-    if (socket === ws) socket = null;
+    if (socket === ws) {
+      socket = null;
+      holding = true;
+    }
     // 1013: Dream already has the most sessions it allows. It said so in
     // the terminal; a reconnect would be refused again, so wait for a reload.
     if (event.code === FULL) {
@@ -270,7 +293,11 @@ function connect() {
 }
 
 term.onData((data) => {
-  if (socket && socket.readyState === WebSocket.OPEN) socket.send(data);
+  if (!holding && socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(data);
+  } else if (held.length + data.length <= HELD_MAX) {
+    held += data;
+  }
 });
 term.onResize(({ cols, rows }) => {
   if (socket && socket.readyState === WebSocket.OPEN) {

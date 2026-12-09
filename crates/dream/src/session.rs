@@ -308,6 +308,20 @@ impl Computer {
         parked.remove(&id)
     }
 
+    /// Take the sessions the last upgrade parked that no tab or agent took
+    /// back yet, for the next upgrade to park again.
+    pub fn take_unclaimed(&self) -> Vec<ParkedSession> {
+        let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::take(&mut *parked).into_values().collect()
+    }
+
+    /// Give back the sessions [`Computer::take_unclaimed`] took: the upgrade
+    /// did not happen.
+    pub fn keep_unclaimed(&self, sessions: Vec<ParkedSession>) {
+        let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
+        parked.extend(sessions.into_iter().map(|p| (p.id, p)));
+    }
+
     /// End every parked session that no tab or agent took back: each one
     /// ends as a closed tab's does.
     pub fn end_unclaimed(&self) {
@@ -1149,7 +1163,7 @@ pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed
             end_killed(&mut socket, &host).await;
             return;
         }
-        if member.phase() == Phase::Collecting
+        if matches!(member.phase(), Phase::Collecting | Phase::Sealing)
             && !park_here(&mut socket, &mut host, &timer, &mut queue, &mut member).await
         {
             refuse_upgrading(socket).await;
@@ -1214,6 +1228,46 @@ async fn park_here(
     queue: &mut VecDeque<Received>,
     member: &mut Member,
 ) -> bool {
+    let due = timer.as_ref().map(|(id, due, _)| (*id, *due));
+    report_parked(member, host, due, queue);
+    let mut open = !matches!(queue.back(), Some(Some(Err(_)) | None));
+    let mut sealed = false;
+    loop {
+        match member.phase() {
+            Phase::Serving => {
+                if sealed && open {
+                    let _ = socket.send(Message::Binary(HOLD_OFF.into())).await;
+                }
+                return true;
+            }
+            Phase::Gone => return false,
+            Phase::Sealing if !sealed => {
+                if open {
+                    open = hold_keys(socket, queue).await;
+                }
+                report_parked(member, host, due, queue);
+                sealed = true;
+                continue;
+            }
+            Phase::Collecting | Phase::Sealing => {}
+        }
+        let reading = open && !sealed;
+        tokio::select! {
+            () = member.changed() => {}
+            message = socket.recv(), if reading => {
+                open = matches!(message, Some(Ok(_)));
+                queue.push_back(message);
+            }
+        }
+    }
+}
+
+fn report_parked(
+    member: &Member,
+    host: &mut DreamHost,
+    due: Option<(u64, i64)>,
+    queue: &VecDeque<Received>,
+) {
     let keys: String = queue
         .iter()
         .filter_map(|message| match message {
@@ -1221,21 +1275,34 @@ async fn park_here(
             _ => None,
         })
         .collect();
-    let due = timer.as_ref().map(|(id, due, _)| (*id, *due));
     member.report(host.park(due, keys));
-    let mut open = true;
+}
+
+const HOLD: &[u8] = br#"{"hold":true}"#;
+
+const HOLD_OFF: &[u8] = br#"{"hold":false}"#;
+
+const HELD: &[u8] = br#"{"held":true}"#;
+
+const HOLD_WAIT: Duration = Duration::from_millis(250);
+
+async fn hold_keys(socket: &mut WebSocket, queue: &mut VecDeque<Received>) -> bool {
+    if socket.send(Message::Binary(HOLD.into())).await.is_err() {
+        return false;
+    }
+    let deadline = tokio::time::sleep(HOLD_WAIT);
+    tokio::pin!(deadline);
     loop {
-        match member.phase() {
-            Phase::Serving => return true,
-            Phase::Gone => return false,
-            Phase::Collecting => {}
-        }
         tokio::select! {
-            () = member.changed() => {}
-            message = socket.recv(), if open => {
-                open = matches!(message, Some(Ok(_)));
-                queue.push_back(message);
-            }
+            () = &mut deadline => return true,
+            message = socket.recv() => match message {
+                Some(Ok(Message::Binary(bytes))) if bytes.as_ref() == HELD => return true,
+                Some(Ok(message)) => queue.push_back(Some(Ok(message))),
+                closed => {
+                    queue.push_back(closed);
+                    return false;
+                }
+            },
         }
     }
 }

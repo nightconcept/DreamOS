@@ -37,8 +37,13 @@ pub struct Parked {
 pub enum Phase {
     /// Lines run as usual.
     Serving,
-    /// Each session ends its update, reports its state, and waits.
+    /// Each session ends its update, reports its state, and waits; it
+    /// still takes the keys its socket sends.
     Collecting,
+    /// Every session is at its boundary: each one asks its page to hold
+    /// its keys, takes the keys sent before the page held, reports its
+    /// state again with them, and reads no more.
+    Sealing,
     /// The new supervisor takes over: each session closes its socket.
     Gone,
 }
@@ -91,11 +96,23 @@ impl Parking {
         })
     }
 
-    /// Ask every session to end its update and report its state, and wait
-    /// at most `within` for all of them, in the order of their ids.
+    /// Ask every session to end its update and report its state, then to
+    /// seal it with the keys that came meanwhile, and wait at most `within`
+    /// for each step, in the order of their ids.
     pub async fn collect(&self, within: Duration) -> Result<Vec<ParkedSession>, String> {
-        self.members().reports.clear();
-        self.phase.send_replace(Phase::Collecting);
+        self.enter(Phase::Collecting);
+        self.reported(within).await?;
+        self.enter(Phase::Sealing);
+        self.reported(within).await
+    }
+
+    fn enter(&self, phase: Phase) {
+        let mut members = self.members();
+        members.reports.clear();
+        self.phase.send_replace(phase);
+    }
+
+    async fn reported(&self, within: Duration) -> Result<Vec<ParkedSession>, String> {
         let wait = tokio::time::timeout(within, async {
             loop {
                 let notified = self.changed.notified();

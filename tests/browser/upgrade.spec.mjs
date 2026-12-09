@@ -84,6 +84,15 @@ test("after an upgrade the tab and the chat box reconnect on their own, and the 
   await page.keyboard.type("let before = 'set before the upgrade'\n");
   await page.keyboard.type("mkdir kept; cd kept\n");
   await expect.poll(() => screen(page)).toContain("kept");
+  await page.evaluate(() => {
+    const status = document.getElementById("status");
+    new MutationObserver(() => {
+      if (status.textContent.startsWith("Disconnected") && !window.typedAway) {
+        window.typedAway = true;
+        window.dreamTerminal.input("let away = 'typed while the tab was away'\r");
+      }
+    }).observe(status, { childList: true, characterData: true, subtree: true });
+  });
 
   const { stdout } = await run(dreamBin(), ["upgrade", release()], {
     env: { ...process.env, DREAM_HOME: home, NO_COLOR: "1" },
@@ -97,6 +106,9 @@ test("after an upgrade the tab and the chat box reconnect on their own, and the 
     .toContain("reset");
   await page.keyboard.type("$before\n");
   await expect.poll(() => screen(page)).toMatch(/^set before the upgrade$/m);
+  await expect.poll(() => page.evaluate(() => window.typedAway === true)).toBe(true);
+  await page.keyboard.type("$away\n");
+  await expect.poll(() => screen(page)).toMatch(/^typed while the tab was away$/m);
   await page.keyboard.type("pwd\n");
   await expect.poll(() => screen(page)).toMatch(/^\/\S*\/kept$/m);
   await page.screenshot({ path: join(SCREENSHOTS, "upgrade-reconnected.png") });

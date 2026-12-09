@@ -32,6 +32,13 @@ upgrade to a binary that exits at once (the e2e fixture
   the supervisor is now …`; the tab shows "Dream is upgrading its
   supervisor; this tab reconnects in a moment." and comes back with `$x`
   and the folder kept, in under 2 s.
+- Keys typed while the sessions park are not lost: the server asks the
+  page to hold them (`{"hold":true}`, answered `{"held":true}`), and the
+  page sends them once the session is back; keys that reached the old
+  supervisor run in the new one.
+- `supervisor.status` after a flood of calls without the administrator key
+  shows one `refused` record with `(N times)`; the administrator's records
+  stay.
 - With no receipt: `the upgrade was refused: it has no test receipt …`,
   and nothing restarts.
 - A broken binary: the log says `rolled back: it failed its health check:
@@ -40,9 +47,12 @@ upgrade to a binary that exits at once (the e2e fixture
 
 ## Known limits
 
-- The first fallback goes back to the binary that `dream up` was started
-  from, by its path: if that file was replaced since, the fallback runs
-  the replacement.
+- Before it parks, an upgrade keeps a copy of the running binary in
+  `supervisor/<sha12>/` (on Linux read through `/proc/self/exe`, so a
+  rebuild that replaced the file `dream up` started from does not matter),
+  and a failed health check goes back to that copy. On Windows the running
+  file cannot be replaced, only renamed; a renamed start binary is not
+  found.
 - A new binary that changes the store's schema cannot be rolled back to
   an older one that does not know it.
 - One computer (`default`) and one upgrade at a time; an upgrade waits

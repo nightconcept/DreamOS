@@ -107,7 +107,6 @@ enough.
   checks receipts, and host files are the user's trust. A shell still
   needs its release signature there.
 
-
 ## Supervisor upgrades (F9-06)
 
 `supervisor.upgrade` runs a host binary of the caller's choosing as the
@@ -125,6 +124,12 @@ supervisor, so it is the strongest call on the port.
 - **Sockets stay private.** The listening sockets go only to the
   launcher's own child (fds kept across exec on Unix; a duplicate for that
   child's pid on Windows); nothing else inherits them.
+- **The log stays the administrator's.** Refusals of callers without the
+  administrator key are one counted record per reason, so they cannot push
+  the administrator's records out of the newest 20, and the `binary` and
+  `outcome` text of a record is cut to 256 characters without control
+  characters.
+
 ## The terminal socket (F4-04)
 
 `/ws/terminal` runs lines like the agent port, with no token, and a

@@ -36,6 +36,10 @@ pub struct Request {
     /// The kept copy of the new binary.
     pub binary: PathBuf,
     pub sha256: String,
+    /// The kept copy of the binary that asked for the upgrade: the one a
+    /// failed health check goes back to.
+    #[serde(default)]
+    pub previous: Option<PathBuf>,
     /// When the sessions were parked (Unix ms): the pause starts then.
     pub parked_at_ms: i64,
 }
@@ -56,6 +60,29 @@ pub struct Record {
     /// For `upgraded`: how long no supervisor served, in ms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused_ms: Option<u64>,
+    /// How many refused calls this record counts: the refusals of a caller
+    /// without the administrator key, for the same reason, are one record.
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub times: u64,
+}
+
+fn once() -> u64 {
+    1
+}
+
+fn is_once(times: &u64) -> bool {
+    *times == 1
+}
+
+const MAX_SHOWN: usize = 256;
+
+fn shown(text: &str) -> String {
+    let mut chars = text.chars().filter(|c| !c.is_control());
+    let mut kept: String = chars.by_ref().take(MAX_SHOWN).collect();
+    if chars.next().is_some() {
+        kept.push('…');
+    }
+    kept
 }
 
 impl Record {
@@ -65,16 +92,37 @@ impl Record {
             at_ms: clock::unix_ms(),
             id: id.to_owned(),
             by: by.to_owned(),
-            binary: binary.to_owned(),
+            binary: shown(binary),
             sha256: sha256.to_owned(),
-            outcome: outcome.to_owned(),
+            outcome: shown(outcome),
             paused_ms: None,
+            times: 1,
         }
     }
 
-    /// Add it to the computer's upgrade log.
+    fn merges(&self) -> bool {
+        self.by != "admin" && self.by != "launcher" && self.outcome.starts_with("refused: ")
+    }
+
+    /// Add it to the computer's upgrade log. A refusal of a caller without
+    /// the administrator key replaces the one before it for the same
+    /// reason and counts it, so such calls cannot push the administrator's
+    /// records out of the log.
     pub fn log(&self, computer: &std::path::Path) {
-        home::log_upgrade(computer, &serde_json::to_string(self).unwrap_or_default());
+        let mut record = self.clone();
+        home::log_upgrade(computer, |lines| {
+            if record.merges() {
+                let earlier = lines.iter().rposition(|line| {
+                    serde_json::from_str::<Record>(line)
+                        .is_ok_and(|r| r.by == record.by && r.outcome == record.outcome)
+                });
+                if let Some(at) = earlier {
+                    let before: Option<Record> = serde_json::from_str(&lines.remove(at)).ok();
+                    record.times = before.map_or(1, |r| r.times.saturating_add(1));
+                }
+            }
+            lines.push(serde_json::to_string(&record).unwrap_or_default());
+        });
     }
 }
 
@@ -139,17 +187,13 @@ impl Upgrades {
         let staged = session::supervise(move || stage(&dir, &path, receipt.as_ref()))
             .await
             .unwrap_or_else(|| Err((String::new(), "the check stopped".to_owned())));
-        let (kept, sha) = staged.map_err(|(sha, why)| refused(&sha, why))?;
-        let parked = self.park(agent, &kept, &sha).await;
-        parked.map_err(|why| refused(&sha, why))
+        let staged = staged.map_err(|(sha, why)| refused(&sha, why))?;
+        let parked = self.park(agent, &staged).await;
+        parked.map_err(|why| refused(&staged.sha256, why))
     }
 
-    async fn park(
-        &self,
-        agent: &AgentSlot,
-        binary: &std::path::Path,
-        sha: &str,
-    ) -> Result<(String, Json), String> {
+    async fn park(&self, agent: &AgentSlot, staged: &Staged) -> Result<(String, Json), String> {
+        let (binary, sha) = (staged.binary.as_path(), staged.sha256.as_str());
         let computer = &self.computer;
         let hold = computer.swaps().hold().ok_or_else(|| {
             "a kernel or shell swap is under way; upgrade when it ends".to_owned()
@@ -174,11 +218,14 @@ impl Upgrades {
             parking.resume();
             return Err("a kernel swap is under way; upgrade when it ends".to_owned());
         };
+        let unclaimed = computer.take_unclaimed();
+        sessions.extend(unclaimed.iter().cloned());
         let id = format!("{:x}", clock::unix_ms());
         let request = Request {
             id: id.clone(),
-            binary: binary.to_path_buf(),
+            binary: staged.binary.clone(),
             sha256: sha.to_owned(),
+            previous: staged.previous.clone(),
             parked_at_ms: clock::unix_ms(),
         };
         let kernel = computer.kernel().clone();
@@ -196,6 +243,7 @@ impl Upgrades {
         })
         .await;
         let Some((reserved, Ok(()))) = committed else {
+            computer.keep_unclaimed(unclaimed);
             parking.resume();
             return Err(match committed {
                 Some((_, Err(why))) => why,
@@ -267,8 +315,13 @@ pub fn status(dir: &std::path::Path) -> (String, Json) {
         let paused = record
             .paused_ms
             .map_or_else(String::new, |ms| format!(" after a pause of {ms} ms"));
+        let times = if record.times > 1 {
+            format!(" ({} times)", record.times)
+        } else {
+            String::new()
+        };
         text.push_str(&format!(
-            "\n{who} by {}: {}{paused} ({})",
+            "\n{who} by {}: {}{paused}{times} ({})",
             record.by,
             record.outcome,
             if record.sha256.is_empty() {
@@ -287,17 +340,42 @@ pub fn status(dir: &std::path::Path) -> (String, Json) {
     (text, value)
 }
 
+struct Staged {
+    binary: PathBuf,
+    sha256: String,
+    previous: Option<PathBuf>,
+}
+
 fn stage(
     dir: &std::path::Path,
     path: &std::path::Path,
     receipt: Option<&Json>,
-) -> Result<(PathBuf, String), (String, String)> {
+) -> Result<Staged, (String, String)> {
     let bytes = home::read_binary(path).map_err(|why| (String::new(), why))?;
     let sha = swap::sha256(&bytes);
     swap::check_bound_receipt(receipt, "supervisor", &sha, HOW)
         .map_err(|why| (sha.clone(), why))?;
-    let kept = home::stage_binary(dir, &sha, &bytes).map_err(|why| (sha.clone(), why))?;
-    Ok((kept, sha))
+    let binary = home::stage_binary(dir, &sha, &bytes).map_err(|why| (sha.clone(), why))?;
+    drop(bytes);
+    let previous = keep_running(dir).map_err(|why| {
+        (
+            sha.clone(),
+            format!("cannot keep a copy of the running supervisor to go back to: {why}"),
+        )
+    })?;
+    Ok(Staged {
+        binary,
+        sha256: sha,
+        previous: Some(previous),
+    })
+}
+
+fn keep_running(dir: &std::path::Path) -> Result<PathBuf, String> {
+    if let Some(kept) = home::running_kept_binary(dir) {
+        return Ok(kept);
+    }
+    let bytes = home::read_running_binary()?;
+    home::stage_binary(dir, &swap::sha256(&bytes), &bytes)
 }
 
 fn commit(dir: &std::path::Path, parked: &Parked, request: &Request) -> Result<(), String> {

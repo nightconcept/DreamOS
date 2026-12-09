@@ -72,8 +72,8 @@ async fn launch(launcher: &Launcher) -> u8 {
             .and_then(|text| serde_json::from_str::<Request>(&text).ok());
         let running = match request {
             Some(request) => match upgrade(launcher, &request, &current).await {
-                Ok(running) => {
-                    current = request.binary;
+                Ok((running, now)) => {
+                    current = now;
                     running
                 }
                 Err(code) => return code,
@@ -100,7 +100,12 @@ async fn launch(launcher: &Launcher) -> u8 {
     }
 }
 
-async fn upgrade(launcher: &Launcher, request: &Request, previous: &Path) -> Result<Running, u8> {
+async fn upgrade(
+    launcher: &Launcher,
+    request: &Request,
+    current: &Path,
+) -> Result<(Running, PathBuf), u8> {
+    let previous = request.previous.as_deref().unwrap_or(current);
     let shown = request.binary.display().to_string();
     match start(launcher, &request.binary).await {
         Ok(running) => {
@@ -112,7 +117,7 @@ async fn upgrade(launcher: &Launcher, request: &Request, previous: &Path) -> Res
             record.log(&launcher.computer);
             home::prune_binaries(&launcher.computer, &[&request.binary, previous]);
             eprintln!("dream: the supervisor is now {shown} (it took over in {paused} ms)");
-            Ok(running)
+            Ok((running, request.binary.clone()))
         }
         Err(why) => {
             eprintln!(
@@ -127,13 +132,14 @@ async fn upgrade(launcher: &Launcher, request: &Request, previous: &Path) -> Res
                 &format!("rolled back: it failed its health check: {why}"),
             )
             .log(&launcher.computer);
-            start(launcher, previous).await.map_err(|again| {
+            let running = start(launcher, previous).await.map_err(|again| {
                 eprintln!(
                     "dream: the previous supervisor {} does not start either: {again}",
                     previous.display()
                 );
                 1
-            })
+            })?;
+            Ok((running, previous.to_path_buf()))
         }
     }
 }
