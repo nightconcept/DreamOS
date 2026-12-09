@@ -547,7 +547,7 @@ const WORK: &str = r#"export default command({
     const end = sys.clock.monotonic() + 300;
     let n = 0;
     while (sys.clock.monotonic() < end) {
-      for (let i = 0; i < 20000; i++) n += i % 7;
+      for (let i = 0; i < 200000; i++) n += i % 7;
     }
     return n;
   },
