@@ -382,3 +382,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 05:10 | F9-08 | implementer | opus | item/F9-08 | started
 - 2026-12-09 06:56 | F9-08 | implementer | opus | item/F9-08 | done 0e3a91b (cause: kernel/shell compiled at every boot; now precompiled at build; Windows e2e 990s->293s; CI green)
 - 2026-12-09 06:56 | F9-08 | reviewer | opus | item/F9-08 | started r1; CI already success on 0e3a91b: https://github.com/nightconcept/DreamOS/actions/runs/48327289907
+- 2026-12-09 07:17 | F9-08 | reviewer | opus | item/F9-08 | CHANGES_REQUESTED r1 (P1 vm.rs drops a refused precompiled module silently and recompiles every boot)
+- 2026-12-09 07:17 | F9-08 | fixer | sonnet | item/F9-08 | started r1
