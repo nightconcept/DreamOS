@@ -81,7 +81,8 @@ target/              every build and test output (gitignored)
   types and wire formats; the code that runs is the WASM modules),
   drsh-quickjs, wasmtime 51 (no default features but `cranelift`,
   `runtime`, `std` and `parallel-compilation`; the WASM runtime, with fuel
-  metering), serde, tokio, axum (with `ws`), clap,
+  metering; also a build dependency, which compiles the built-in modules),
+  serde, tokio, axum (with `ws`), clap,
   serde_json, rust-embed (`web/` in the binary), notify (`--dev` watch), open
   (browser), socket2 (listening sockets), toml (`config.toml`), chrono (the
   local UTC offset for the shell clock), rusqlite 0.43 (pinned, with
@@ -490,8 +491,17 @@ target/              every build and test output (gitignored)
     apps (QuickJS, native, in the supervisor) and the work steps of a
     line stay as they were: the backlog asks for fuel only for apps,
     deferred past the MVP.
-  - In dev builds Wasmtime's compiler is optimized (`Cargo.toml`), so a
-    debug `dream` boots in about a second.
+  - The built-in kernel and shell are compiled when `dream` is built, not
+    at boot (F9-08): `build.rs` compiles them with Wasmtime, with the
+    supervisor's settings (`wasm_config.rs`), for the binary's target and
+    its baseline CPU, and embeds the code (`kernel.cwasm`, `shell.cwasm`).
+    `vm::compile` loads that code for those exact bytes, so a boot does no
+    compiling (about 60 ms to ready, against 1 to 2 s and 6 to 7 s of CPU
+    on every core before). Any other module (a stored kernel) is compiled
+    at boot; so are the built-in ones if Wasmtime refuses the code or the
+    build could not make it (`build.rs` then warns and leaves the files
+    empty). Wasmtime and its compiler are optimized in dev builds and for
+    the build script in release builds (`Cargo.toml`).
 - `crates/dream-kernel` (F9-01): the DreamKernel, the system's rules.
   Dependencies: serde (derive) and serde_json (`unbounded_depth`: the
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`

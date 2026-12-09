@@ -630,11 +630,20 @@ fn syscall_limits_stop_an_abusive_app_with_one_error() -> Result<(), Error> {
 
 const LATE: &str = r#"export default command({
   name: "late",
-  description: "Write a file after a long native built-in, past its time limit",
+  description: "Search for 1.5 s, then run one native search that takes 4 s at the fastest speed seen, past the time limit, and write a file after it",
   abi: "1.1",
-  caps: ["fs.write"],
+  caps: ["fs.write", "clock"],
   run() {
-    const found = "a".repeat(6000000).indexOf("a".repeat(100000) + "b");
+    const missing = "a".repeat(100000) + "b";
+    const start = sys.clock.monotonic();
+    let fastest = 0;
+    while (sys.clock.monotonic() - start < 1500) {
+      const before = sys.clock.monotonic();
+      "a".repeat(120000).indexOf(missing);
+      const took = sys.clock.monotonic() - before;
+      if (took > 0) fastest = Math.max(fastest, 20000 / took);
+    }
+    const found = "a".repeat(100000 + Math.ceil(fastest * 4000)).indexOf(missing);
     sys.fs.write("~/late.txt", `${found}`);
     return found;
   },
