@@ -37,9 +37,18 @@ fn ok(term: &mut Terminal, line: &str, expected: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn temp_dir() -> Result<tempfile::TempDir, Error> {
+    let built = dream_bin();
+    Ok(tempfile::tempdir_in(
+        built.parent().unwrap_or(Path::new(".")),
+    )?)
+}
+
 fn new_binary(dir: &Path, binary: &Path) -> Result<PathBuf, Error> {
     let path = dir.join(format!("dream-next{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(binary, &path)?;
+    if fs::hard_link(binary, &path).is_err() {
+        fs::copy(binary, &path)?;
+    }
     Ok(path)
 }
 
@@ -147,7 +156,7 @@ fn reconnect(dream: &Dream, key: &str, greeting: &str) -> Result<Terminal, Error
 #[test]
 fn an_upgrade_keeps_every_live_session_its_variables_files_and_history() -> Result<(), Error> {
     let dream = Dream::start()?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let binary = new_binary(temp.path(), &dream_bin())?;
     let receipt = receipt(&binary)?;
     let before = status(&dream)?;
@@ -235,7 +244,7 @@ fn a_broken_new_binary_rolls_back_to_the_old_one_and_says_why() -> Result<(), Er
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
     ok(&mut term, "let kept = 'still here'", "")?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let broken = new_binary(temp.path(), Path::new(BROKEN))?;
     let reply = upgrade(&dream, &broken, Some(receipt(&broken)?))?;
     assert!(reply.get("error").is_none(), "{reply}");
@@ -271,10 +280,9 @@ fn a_broken_new_binary_rolls_back_to_the_old_one_and_says_why() -> Result<(), Er
 #[cfg(unix)]
 #[test]
 fn a_rollback_runs_the_old_binary_after_its_file_was_replaced_by_a_rebuild() -> Result<(), Error> {
-    let built = dream_bin();
-    let temp = tempfile::tempdir_in(built.parent().unwrap_or(Path::new(".")))?;
+    let temp = temp_dir()?;
     let start = temp.path().join("dream");
-    fs::hard_link(&built, &start)?;
+    fs::hard_link(dream_bin(), &start)?;
     let dream = Dream::launch()?.binary(&start).start()?;
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
@@ -309,7 +317,7 @@ fn a_rollback_runs_the_old_binary_after_its_file_was_replaced_by_a_rebuild() -> 
 fn keys_typed_while_the_sessions_park_run_after_the_upgrade() -> Result<(), Error> {
     let dream = Dream::start()?;
     dream.install_app("gate", GATE)?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let binary = new_binary(temp.path(), &dream_bin())?;
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
@@ -338,7 +346,7 @@ fn keys_typed_while_the_sessions_park_run_after_the_upgrade() -> Result<(), Erro
 #[test]
 fn a_second_upgrade_carries_the_sessions_no_tab_took_back_yet() -> Result<(), Error> {
     let dream = Dream::start()?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let binary = new_binary(temp.path(), &dream_bin())?;
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
@@ -364,7 +372,7 @@ fn an_upgrade_without_a_receipt_is_refused_and_nothing_stops() -> Result<(), Err
     let mut term = session(&dream)?;
     ok(&mut term, "let x = 1", "")?;
     let before = status(&dream)?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let binary = new_binary(temp.path(), &dream_bin())?;
 
     let reply = upgrade(&dream, &binary, None)?;
@@ -372,7 +380,7 @@ fn an_upgrade_without_a_receipt_is_refused_and_nothing_stops() -> Result<(), Err
     let why = reply["error"]["message"].as_str().unwrap_or_default();
     assert!(why.starts_with("it has no test receipt"), "{why}");
 
-    let other = tempfile::tempdir()?;
+    let other = temp_dir()?;
     let other_binary = new_binary(other.path(), Path::new(BROKEN))?;
     let reply = upgrade(&dream, &binary, Some(receipt(&other_binary)?))?;
     let why = reply["error"]["message"].as_str().unwrap_or_default();
@@ -451,7 +459,7 @@ fn dream_upgrade_on_the_host_upgrades_with_the_release_receipt_next_to_the_binar
     let mut term = session(&dream)?;
     let key = term.session_key(WAIT)?;
     ok(&mut term, "let y = 'from before'", "")?;
-    let temp = tempfile::tempdir()?;
+    let temp = temp_dir()?;
     let binary = new_binary(temp.path(), &dream_bin())?;
     let suite = temp.path().join("suite.log");
     fs::write(&suite, "test result: ok. 9 passed; 0 failed; 0 ignored\n")?;
