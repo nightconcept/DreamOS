@@ -390,3 +390,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 08:45 | F9-08 | fixer | sonnet | item/F9-08 | started r2
 - 2026-12-09 08:51 | F9-08 | fixer | sonnet | item/F9-08 | done r2 8797e87 (backlog rows; first just ready failed 5 apps.rs timing tests, second clean)
 - 2026-12-09 08:51 | F9-08 | reviewer | opus | item/F9-08 | started r3; pushed item/F9-08 and started CI on 8797e87
+- 2026-12-09 09:19 | F9-08 | reviewer | opus | item/F9-08 | PASS r3 (load failures = writeback of fresh 1 GB build; P2s to backlog)
