@@ -355,7 +355,7 @@ fn stage(
     let sha = swap::sha256(&bytes);
     swap::check_bound_receipt(receipt, "supervisor", &sha, HOW)
         .map_err(|why| (sha.clone(), why))?;
-    let binary = home::stage_binary(dir, &sha, &bytes).map_err(|why| (sha.clone(), why))?;
+    let binary = home::stage_binary(dir, &sha, &bytes, path).map_err(|why| (sha.clone(), why))?;
     drop(bytes);
     let previous = keep_running(dir).map_err(|why| {
         (
@@ -374,8 +374,9 @@ fn keep_running(dir: &std::path::Path) -> Result<PathBuf, String> {
     if let Some(kept) = home::running_kept_binary(dir) {
         return Ok(kept);
     }
-    let bytes = home::read_running_binary()?;
-    home::stage_binary(dir, &swap::sha256(&bytes), &bytes)
+    let running = home::running_binary()?;
+    let bytes = home::read_binary(&running)?;
+    home::stage_binary(dir, &swap::sha256(&bytes), &bytes, &running)
 }
 
 fn commit(dir: &std::path::Path, parked: &Parked, request: &Request) -> Result<(), String> {

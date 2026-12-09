@@ -641,9 +641,16 @@ pub fn read_binary(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Keep the supervisor binary `bytes`, whose SHA-256 is `sha256`, where
 /// an upgrade starts it: `supervisor/<first 12 hex digits>/dream[.exe]`,
-/// written whole (a temp file, then a rename) and executable. A binary
-/// already kept there with the same bytes stays as it is.
-pub fn stage_binary(computer: &Path, sha256: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+/// written whole (a temp file, then a rename) and executable. The file is
+/// copied from `source` (a clone where the file system can) if the copy
+/// has the same bytes, else written from `bytes`. A binary already kept
+/// there with the same bytes stays as it is.
+pub fn stage_binary(
+    computer: &Path,
+    sha256: &str,
+    bytes: &[u8],
+    source: &Path,
+) -> Result<PathBuf, String> {
     let dir = supervisor_dir(computer).join(sha256.get(..12).unwrap_or(sha256));
     let path = dir.join(format!("dream{}", std::env::consts::EXE_SUFFIX));
     let fail = |e: std::io::Error| format!("cannot write {}: {e}", path.display());
@@ -652,9 +659,15 @@ pub fn stage_binary(computer: &Path, sha256: &str, bytes: &[u8]) -> Result<PathB
     }
     fs::create_dir_all(&dir).map_err(fail)?;
     let temp = dir.join(format!("dream.{}.tmp", std::process::id()));
-    let written = File::create(&temp)
-        .and_then(|mut file| {
-            file.write_all(bytes)?;
+    let cloned =
+        fs::copy(source, &temp).is_ok() && fs::read(&temp).is_ok_and(|copied| copied == bytes);
+    let file = if cloned {
+        fs::OpenOptions::new().write(true).open(&temp)
+    } else {
+        File::create(&temp).and_then(|mut file| file.write_all(bytes).map(|()| file))
+    };
+    let written = file
+        .and_then(|file| {
             file.sync_all()?;
             executable(&file)
         })
@@ -829,13 +842,13 @@ pub fn running_kept_binary(computer: &Path) -> Option<PathBuf> {
     (path.starts_with(supervisor_dir(computer)) && path.is_file()).then_some(path)
 }
 
-/// The bytes of the binary that runs, also when its file was replaced or
-/// removed since it started (on Linux, through `/proc/self/exe`).
-pub fn read_running_binary() -> Result<Vec<u8>, String> {
+/// Where the binary that runs can be read, also when its file was
+/// replaced or removed since it started (on Linux, `/proc/self/exe`).
+pub fn running_binary() -> Result<PathBuf, String> {
     if cfg!(target_os = "linux") {
-        return read_binary(Path::new("/proc/self/exe"));
+        return Ok(PathBuf::from("/proc/self/exe"));
     }
-    read_binary(&current_binary()?)
+    current_binary()
 }
 
 /// The supervisor binary that runs.
