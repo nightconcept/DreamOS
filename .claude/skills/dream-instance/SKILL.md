@@ -1,6 +1,6 @@
 ---
 name: dream-instance
-description: Talk into a running Dream instance as an agent. Find it (DREAM_HOME/run.json), authenticate (DREAM_HOME/token), then act through MCP tools (/mcp or `dream mcp`), JSON-RPC methods (/rpc) or `dream run`. Use when you must run a drsh line, read or write Dream's files, or check Dream's state from outside it. Agents act only through these primitives, never through the host filesystem.
+description: Talk into a running Dream instance as an agent. Find it (DREAM_HOME/run.json), authenticate (DREAM_HOME/token), then act through MCP tools (/mcp or `dream mcp`), JSON-RPC methods (/rpc) or `dream run`. Use when you must run a drsh line, read or write Dream's files, or check Dream's state from outside it, or when you build Dream from its chat box (self-hosting: install an app, change, release and stage a kernel). Agents act only through these primitives, never through the host filesystem.
 ---
 
 # dream-instance
@@ -124,6 +124,33 @@ dream run '1 / 0'                                  # the error on stderr, exit 1
 It prints the rendered text (no colors), or with `--json` the value as one
 line of JSON. A drsh error goes to stderr with exit code 1. With no running
 Dream it prints `dream: no running Dream at <home> ...` and exits 1.
+
+## Self-hosting: build Dream from its chat box
+
+In `dream chat --repo <checkout>` (repo mode, started by the person at the
+host) you also edit the checkout and run its `just` recipes. The full loop
+is in `docs/repo/self-hosting.md`; in short:
+
+1. **An app:** `dream_run` `mkdir /apps/<name>`, `dream_write`
+   `/apps/<name>/main.ts` (`command({ abi: "1.1", caps: [...], ... })`
+   calling `sys`, see `docs/repo/syscalls.md`), then `dream_run` `<name>
+   ...` and `help <name>`. Never write an app into the checkout.
+2. **A kernel rule:** edit `crates/dream-kernel/src/` and the e2e tests
+   that pin the old rule, `just kernel-release-start`, then `just
+   kernel-release-wait` again and again until it exits 0 (2 means it
+   still runs; the full suite takes over 10 minutes), then `just
+   kernel-stage`. It prints `activated the kernel <sha>` or why it was
+   refused.
+3. **Check it:** `dream_run` `kernel status` (`source: staged`, the new
+   `sha256`, `watched_until`) and a line that uses the rule. Stage again
+   only after `watched_until` is empty (30 s).
+4. **A broken kernel** is refused (receipt, ABI, shadow replay) or rolled
+   back in its watch window (trap, health check) to the last known good
+   one; `kernel status | get log` shows each attempt.
+
+Only the app's text, drsh lines and the kernel's bytes with its receipt
+cross the port. Dream never sees the checkout, and drsh and its builtins
+are sealed: no step changes them.
 
 ## Errors
 

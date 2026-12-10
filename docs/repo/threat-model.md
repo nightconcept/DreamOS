@@ -212,8 +212,13 @@ session, so it is set where the person sits, not where the page is.
   tools (`Read`, `Edit`, `Write`, `Glob`, `Grep`) that `--restricted`
   confines to it, and `Bash` allowed only for these exact commands:
   `just build`, `just check`, `just test`, `just fmt`, `just lint`, `just
-  ready`, `just kernel-release` and `just kernel-stage`, and each as
-  `mise exec -- just <recipe>`. A rule names the whole command, with no
+  ready`, `just kernel-release`, `just kernel-release-start`, `just
+  kernel-release-wait` and `just kernel-stage`, and each as
+  `mise exec -- just <recipe>`. `kernel-release-start` runs the release
+  as a detached process that outlives the call (on Linux and macOS, also
+  the session), so the full suite fits a session whose calls stop after
+  10 minutes ([self-hosting.md](self-hosting.md)); it runs only the
+  fixed release and adds no authority. A rule names the whole command, with no
   wildcard, so no argument or option can follow it: `just`'s own
   options run any program (`just --command <program>`) or another
   justfile (`just --justfile <file>`), so `--disallowedTools` also
