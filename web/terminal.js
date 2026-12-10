@@ -8,6 +8,7 @@ import { WebLinksAddon } from "/vendor/xterm/addon-web-links.mjs";
 import { WebglAddon } from "/vendor/xterm/addon-webgl.mjs";
 import { ChatChannel } from "/chat.js";
 import { isChatToggle, mountChatBox } from "/chat-box.js";
+import { isPaneSwitch, mountSurfaces } from "/surfaces.js";
 
 // JetBrains Mono, then Nerd Font symbols, then the system emoji font.
 const FONT_FAMILY = [
@@ -216,6 +217,14 @@ function saveSession(key) {
 }
 const status = document.getElementById("status");
 let socket = null;
+const surfaces = mountSurfaces({
+  send: (message) => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(new TextEncoder().encode(JSON.stringify(message)));
+    }
+  },
+  onLeave: () => term.focus(),
+});
 let failures = 0;
 const HELD_MAX = 65536;
 let held = "";
@@ -252,6 +261,7 @@ function connect() {
     failures = 0;
     holding = true;
     setStatus("");
+    surfaces.reset();
   };
   ws.onmessage = (event) => {
     if (typeof event.data === "string") {
@@ -262,8 +272,10 @@ function connect() {
       return;
     }
     try {
-      const { session, hold } = JSON.parse(new TextDecoder().decode(event.data));
-      if (typeof session === "string") {
+      const { session, hold, surface } = JSON.parse(new TextDecoder().decode(event.data));
+      if (surface !== undefined) {
+        surfaces.handle(surface);
+      } else if (typeof session === "string") {
         saveSession(session);
         sendHeld();
       } else if (hold === true) {
@@ -306,10 +318,17 @@ term.onResize(({ cols, rows }) => {
 });
 connect();
 
-term.attachCustomKeyEventHandler((event) => !isChatToggle(event));
+term.attachCustomKeyEventHandler((event) => !isChatToggle(event) && !isPaneSwitch(event));
+document.addEventListener("keydown", (event) => {
+  if (!isPaneSwitch(event)) return;
+  event.preventDefault();
+  if (surfaces.has(document.activeElement)) term.focus();
+  else surfaces.focus();
+});
 const chatChannel = new ChatChannel();
 const chatBox = mountChatBox({ channel: chatChannel, onClose: () => term.focus() });
 window.dreamChat = { channel: chatChannel, box: chatBox };
 
 // For the browser tests: the xterm buffer API.
 window.dreamTerminal = term;
+window.dreamSurfaces = surfaces;

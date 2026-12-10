@@ -21,7 +21,7 @@ use axum::extract::ws::{Message, WebSocket};
 use dream_kernel::boot::Outcome;
 use dream_kernel::host::Terminals;
 use drsh::theme::Role;
-use drsh::{Client, Effect, Fault, Input, Reply, Request, Size};
+use drsh::{Client, Effect, Fault, Input, Reply, Request, Size, SurfaceView};
 use drsh_quickjs::{Interrupt, QuickJs};
 use tokio::sync::Notify;
 use tokio::time::Sleep;
@@ -33,6 +33,7 @@ use crate::kernel::{BootFailure, HostSide, Shared, Stop};
 use crate::park::{Member, Parked, ParkedSession, Parking, Phase};
 use crate::shell::{Reach, ShellModule, ShellVm, Shells, Supervisor};
 use crate::store::{self, StoreError};
+use crate::surface::{Board, Pane};
 use crate::swap::Manager;
 use crate::vm;
 
@@ -101,6 +102,7 @@ pub struct Computer {
     dir: PathBuf,
     parking: Arc<Parking>,
     parked: Mutex<BTreeMap<u64, ParkedSession>>,
+    surfaces: Board,
 }
 
 /// How the computer boots.
@@ -257,6 +259,7 @@ impl Computer {
                 dir,
                 parking: Arc::new(Parking::default()),
                 parked: Mutex::new(parked.into_iter().map(|p| (p.id, p)).collect()),
+                surfaces: Board::default(),
             }),
             apps,
             kernel: kernel_line,
@@ -1104,8 +1107,10 @@ pub async fn refuse_upgrading(mut socket: WebSocket) {
 
 /// Run one terminal session until the socket closes.
 ///
-/// Text messages are keystrokes. A binary message is a JSON control message;
-/// the only one is `{"resize":{"cols":120,"rows":40}}`. The first size comes
+/// Text messages are keystrokes. A binary message is a JSON control message:
+/// `{"resize":{"cols":120,"rows":40}}`, or a UI event on a surface,
+/// `{"event":{…}}` (`docs/repo/surfaces.md`). The session sends the page
+/// the surfaces as `{"surface":{…}}` messages, only what changed. The first size comes
 /// from the query string: `/ws/terminal?cols=120&rows=40` (80x24 if absent).
 /// A session that an upgrade parked (`resumed`) goes on: its waiting line
 /// waits again, or it greets as a reconnected tab does.
@@ -1130,6 +1135,10 @@ pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed
     {
         return;
     }
+    let mut pane = Pane::default();
+    let computer = host.computer.clone();
+    let board = &computer.surfaces;
+    let mut board_changes = board.subscribe();
     let mut greet = true;
     if let Some(resumed) = resumed {
         if let Some((id, due)) = resumed.timer {
@@ -1148,9 +1157,14 @@ pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed
             Some(done) => done,
             None => return,
         };
-        if apply(&mut socket, &mut timer, effects).await.is_err() {
+        if apply(&mut socket, &mut timer, &mut pane, board, effects)
+            .await
+            .is_err()
+        {
             return;
         }
+    } else if sync_pane(&mut socket, &mut pane, board).await.is_err() {
+        return;
     }
     let term = host.term.clone();
     loop {
@@ -1182,6 +1196,12 @@ pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed
                     return;
                 }
                 () = member.changed() => continue,
+                changed = board_changes.changed() => {
+                    if changed.is_err() || sync_pane(&mut socket, &mut pane, board).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
                 message = socket.recv() => match next(message, &mut host, &mut drop_ctrl_c) {
                     Next::Input(input) => input,
                     Next::Skip => continue,
@@ -1215,7 +1235,10 @@ pub async fn run(mut socket: WebSocket, host: DreamHost, resumed: Option<Resumed
         if interrupt.reset() && !own_ctrl_c {
             drop_ctrl_c = true;
         }
-        if apply(&mut socket, &mut timer, effects).await.is_err() {
+        if apply(&mut socket, &mut timer, &mut pane, board, effects)
+            .await
+            .is_err()
+        {
             return;
         }
     }
@@ -1345,7 +1368,13 @@ fn next(message: Received, host: &mut DreamHost, drop_ctrl_c: &mut bool) -> Next
             if let Some(size) = resize(&bytes) {
                 host.term.resize(size);
             }
-            Next::Skip
+            match serde_json::from_slice(&bytes)
+                .ok()
+                .and_then(|json| crate::surface::event(&json))
+            {
+                Some(event) => Next::Input(Input::Event(event)),
+                None => Next::Skip,
+            }
         }
         Some(Ok(_)) => Next::Skip,
         Some(Err(_)) | None => Next::Closed,
@@ -1452,6 +1481,8 @@ async fn end_session(socket: &mut WebSocket, why: &str) {
 async fn apply(
     socket: &mut WebSocket,
     timer: &mut Timer,
+    pane: &mut Pane,
+    board: &Board,
     effects: Vec<Effect>,
 ) -> Result<(), axum::Error> {
     for effect in effects {
@@ -1461,9 +1492,58 @@ async fn apply(
                 *timer = Some(timer_in(id, after_ms));
             }
             Effect::Reply(_) => {}
+            Effect::Surface(surface) => {
+                let own = match (surface.app, surface.view) {
+                    (Some(app), SurfaceView::Tree(tree)) => {
+                        board.publish(&app, tree);
+                        None
+                    }
+                    (Some(app), SurfaceView::Closed) => {
+                        board.close(&app);
+                        None
+                    }
+                    (Some(app), SurfaceView::Failed { name, message }) => {
+                        Some(Pane::failed(&app, &name, &message))
+                    }
+                    (None, SurfaceView::Tree(tree)) => pane.open_line(&surface.title, &tree),
+                    (None, _) => None,
+                };
+                if let Some(message) = own {
+                    socket
+                        .send(Message::Binary(message.into_bytes().into()))
+                        .await?;
+                }
+            }
         }
     }
+    sync_pane(socket, pane, board).await
+}
+
+async fn sync_pane(
+    socket: &mut WebSocket,
+    pane: &mut Pane,
+    board: &Board,
+) -> Result<(), axum::Error> {
+    for message in pane.sync(board) {
+        socket
+            .send(Message::Binary(message.into_bytes().into()))
+            .await?;
+    }
     Ok(())
+}
+
+fn publish(board: &Board, effects: &[Effect]) {
+    for effect in effects {
+        if let Effect::Surface(surface) = effect
+            && let Some(app) = &surface.app
+        {
+            match &surface.view {
+                SurfaceView::Tree(tree) => board.publish(app, tree.clone()),
+                SurfaceView::Closed => board.close(app),
+                SurfaceView::Failed { .. } => {}
+            }
+        }
+    }
 }
 
 /// The agents' session: the one session that every RPC call runs in, in
@@ -1580,13 +1660,14 @@ pub async fn call(
     loop {
         let effects;
         (host, effects) = step(host, input).await?;
+        publish(&computer.surfaces, &effects);
         let mut timer = None;
         let mut reply = None;
         for effect in effects {
             match effect {
                 Effect::Reply(r) => reply = Some(r),
                 Effect::Timer { id, after_ms } => timer = Some((id, after_ms)),
-                Effect::Output(_) => {}
+                Effect::Output(_) | Effect::Surface(_) => {}
             }
         }
         if let Some(reply) = reply {

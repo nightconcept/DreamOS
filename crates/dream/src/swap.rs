@@ -1505,6 +1505,7 @@ fn run(kernel: &Shared, vm: &mut crate::shell::ShellVm, id: u64, input: Input) -
                             out.push_str(&serde_json::to_string(&reply).unwrap_or_default());
                         }
                         Effect::Timer { id, .. } => next = Some(Input::Timer(id)),
+                        Effect::Surface(_) => {}
                     }
                 }
                 if next.is_none() && updated.left.more {

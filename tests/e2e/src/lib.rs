@@ -659,6 +659,7 @@ impl Dream {
                 screen: String::new(),
                 cursor: 0,
                 controls: Vec::new(),
+                taken: 0,
             }))),
             Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(response))) => {
                 let (parts, body) = response.into_parts();
@@ -696,6 +697,7 @@ fn ws_connect(addr: &str, path: &str) -> Result<Terminal, Error> {
         screen: String::new(),
         cursor: 0,
         controls: Vec::new(),
+        taken: 0,
     })
 }
 
@@ -903,6 +905,7 @@ pub struct Terminal {
     cursor: usize,
     // Binary messages from the server (JSON control messages), in order.
     controls: Vec<String>,
+    taken: usize,
 }
 
 impl Terminal {
@@ -987,6 +990,45 @@ impl Terminal {
                     );
                 }
             }
+        }
+    }
+
+    /// Send a binary JSON control message, as the page sends a resize or
+    /// a UI event on a surface (`{"event":{"app","id","type","value"}}`).
+    pub fn send_control(&mut self, json: &serde_json::Value) -> Result<(), Error> {
+        self.ws
+            .send(Message::binary(json.to_string().into_bytes()))?;
+        Ok(())
+    }
+
+    /// Wait for a control message, after the one the last call matched,
+    /// that `matches` accepts, and give it as JSON. On timeout, the error
+    /// names `what` and lists the controls received.
+    pub fn expect_control(
+        &mut self,
+        what: &str,
+        timeout: Duration,
+        matches: impl Fn(&serde_json::Value) -> bool,
+    ) -> Result<serde_json::Value, Error> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            while self.taken < self.controls.len() {
+                let control = &self.controls[self.taken];
+                self.taken += 1;
+                if let Ok(json) = serde_json::from_str::<serde_json::Value>(control)
+                    && matches(&json)
+                {
+                    return Ok(json);
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(self.screen_error(&format!(
+                    "terminal: no control message {what} within {timeout:?} (controls: {:?})",
+                    self.controls
+                )));
+            }
+            self.read_one(deadline - now, what)?;
         }
     }
 

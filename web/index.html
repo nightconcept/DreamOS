@@ -11,6 +11,10 @@
 </head>
 <body>
 <main id="screen"><div id="terminal" role="group" aria-label="Dream terminal"></div></main>
+<aside id="surfaces" hidden aria-label="App surfaces (F6 moves the focus here)">
+<div id="surface-tabs" class="surface-tabs" role="tablist" aria-label="Surfaces"></div>
+<div id="surface-panels" class="surface-panels"></div>
+</aside>
 <button id="chat-open" type="button" aria-label="Open the chat box (Ctrl+`)" title="Chat with Claude Code (Ctrl+`)"><span aria-hidden="true"></span></button>
 <aside id="chat" hidden aria-label="Chat with Claude Code">
 <div class="chat-head"><span class="chat-title">Claude Code</span><span id="chat-status" class="chat-status"></span><kbd class="chat-key" title="Ctrl+` opens and closes the chat box">Ctrl+`</kbd><button id="chat-close" type="button" aria-label="Close the chat box (Ctrl+`)" title="Close (Ctrl+`)"><span aria-hidden="true">×</span></button></div>

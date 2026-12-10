@@ -30,6 +30,7 @@ mod rpc;
 mod session;
 mod shell;
 mod store;
+mod surface;
 mod swap;
 mod upgrade;
 mod vm;

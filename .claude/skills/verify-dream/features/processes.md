@@ -50,6 +50,7 @@ called in a pipeline), `drsh::app::not_a_process` (`run` of a command).
 ## Known limits
 
 - `effects` must be empty: no effect kinds exist an app may ask for.
-- `view` gives a drsh value; the surface protocol and its pane are F6-02.
+- `view` gives a `surface/1` tree or a string: see [surfaces.md](surfaces.md)
+  for the pane beside the terminal and its UI events.
 - An app's process id is given in each run of the kernel: a restart or a
   kernel swap may give it a new one. The name stays its identity.

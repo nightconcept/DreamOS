@@ -71,6 +71,9 @@ pub struct Success {
     pub clear: bool,
     /// The value of the line's last statement (nothing for a `let`).
     pub value: Value,
+    /// The surfaces the line opened, changed or closed, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<dream_kernel::abi::Surface>,
 }
 
 /// What a line runs with: the session's state, read only, and the host.
@@ -124,25 +127,7 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
     apps.retain(|a| !crate::app::is_taken_name(a));
     let parsed = parser::parse(toks, line.len(), &apps)?;
     let cols = ctx.cols;
-    let mut eval = Eval {
-        vars: ctx.vars,
-        local: Vars::new(),
-        var_steps: ctx.var_steps.clone(),
-        scope: Vec::new(),
-        rows: Vec::new(),
-        steps: 0,
-        wait_ms: 0,
-        cols,
-        cwd: ctx.cwd.to_owned(),
-        cd: None,
-        clear: false,
-        history: ctx.history,
-        version: ctx.version,
-        stamp: ctx.stamp,
-        host: ctx.host,
-        app_time: std::time::Duration::ZERO,
-        interrupted: ctx.interrupted,
-    };
+    let mut eval = Eval::new(ctx);
     let mut output = String::new();
     let mut binds: Vec<(String, Value, u64)> = Vec::new();
     let mut cleared = false;
@@ -174,7 +159,11 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
             Stmt::Run(pipeline) => (eval.pipeline(pipeline, Value::Nothing)?, None),
         };
         // Every step of the pipeline was checked, so `value` and `bind` are too.
-        let text = terminal_text(&render::display(&value, cols, &mut eval.steps)?);
+        let text = if crate::surface::claims(&value) {
+            terminal_text(&eval.open_surface(&value)?)
+        } else {
+            terminal_text(&render::display(&value, cols, &mut eval.steps)?)
+        };
         // `clear` empties the screen, and what came before it with it: each
         // `clear` of the line, not only the first.
         if eval.clear {
@@ -199,7 +188,47 @@ fn run_line(line: &str, ctx: Ctx<'_>) -> Result<Success, Error> {
         cwd: eval.cd,
         clear: cleared,
         value: last,
+        surfaces: eval.surfaces,
     })
+}
+
+impl<'v> Eval<'v> {
+    fn new(ctx: Ctx<'v>) -> Eval<'v> {
+        Eval {
+            vars: ctx.vars,
+            local: Vars::new(),
+            var_steps: ctx.var_steps.clone(),
+            scope: Vec::new(),
+            rows: Vec::new(),
+            steps: 0,
+            wait_ms: 0,
+            cols: ctx.cols,
+            cwd: ctx.cwd.to_owned(),
+            cd: None,
+            clear: false,
+            history: ctx.history,
+            version: ctx.version,
+            stamp: ctx.stamp,
+            host: ctx.host,
+            app_time: std::time::Duration::ZERO,
+            interrupted: ctx.interrupted,
+            surfaces: Vec::new(),
+        }
+    }
+}
+
+/// The surfaces of the running apps, as a page that opens shows them: the
+/// view of each, or the error its view failed with.
+pub fn running_views(ctx: Ctx<'_>) -> Vec<dream_kernel::abi::Surface> {
+    if ctx.fault.is_some() {
+        return Vec::new();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut eval = Eval::new(ctx);
+        eval.show_running(Span::new(0, 0));
+        eval.surfaces
+    }))
+    .unwrap_or_default()
 }
 
 /// Text for the terminal: each line break is `\r\n`, and a non-empty text
@@ -247,6 +276,7 @@ pub(crate) struct Eval<'v> {
     pub(crate) app_time: std::time::Duration,
     /// Ctrl-C came while the line ran (see [`Ctx::interrupted`]).
     pub(crate) interrupted: bool,
+    pub(crate) surfaces: Vec<dream_kernel::abi::Surface>,
 }
 
 impl Eval<'_> {

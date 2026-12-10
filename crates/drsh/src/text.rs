@@ -25,6 +25,30 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+fn table_cell(value: Value) -> Value {
+    let text = |value: &Value| {
+        Value::String(
+            value
+                .render(crate::surface::MAX_TEXT)
+                .unwrap_or_else(|| "…".to_owned()),
+        )
+    };
+    let sorted = |value: &Value, sort: i64| {
+        Value::Record(vec![
+            ("text".to_owned(), text(value)),
+            ("sort".to_owned(), Value::Int(sort)),
+        ])
+    };
+    match value {
+        Value::Nothing | Value::Bool(_) | Value::Int(_) | Value::String(_) => value,
+        Value::Float(f) if f.is_finite() => value,
+        Value::Filesize(bytes) => sorted(&value, bytes),
+        Value::Duration(ns) => sorted(&value, ns),
+        Value::Datetime(at) => sorted(&value, at.unix_ms),
+        other => Value::Record(vec![("text".to_owned(), text(&other))]),
+    }
+}
+
 impl Eval<'_> {
     /// Apply `op` to a string input, or to each string of a list.
     fn strings<F>(&mut self, c: &Args<'_>, input: Value, mut op: F) -> Result<Value, Error>
@@ -289,6 +313,9 @@ impl Eval<'_> {
     /// `to json`, `to toml`, `to text` and `table`.
     pub(crate) fn to(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
         c.arity(0, Some(0))?;
+        if c.name == "table" && c.has("interactive") {
+            return self.table_surface(c, input);
+        }
         let made = match c.name {
             "to json" => convert::to_json(&input, !c.has("raw"), TEXT_CAP),
             "to toml" => convert::to_toml(&input, TEXT_CAP),
@@ -310,6 +337,53 @@ impl Eval<'_> {
         })?;
         self.charge_bytes(text.len() as u64)?;
         Ok(Value::String(text))
+    }
+
+    fn table_surface(&mut self, c: &Args<'_>, input: Value) -> Result<Value, Error> {
+        let (columns, rows) = match input {
+            Value::Table { columns, rows } => (columns, rows),
+            Value::List(items) => (
+                vec!["value".to_owned()],
+                items.into_iter().map(|item| vec![item]).collect(),
+            ),
+            Value::Record(fields) => (
+                vec!["key".to_owned(), "value".to_owned()],
+                fields
+                    .into_iter()
+                    .map(|(key, value)| vec![Value::String(key), value])
+                    .collect(),
+            ),
+            other => return Err(wrong_input(c, "a list, a table or a record", &other)),
+        };
+        let mut cells = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut out = Vec::with_capacity(row.len());
+            for value in row {
+                self.charge(1)?;
+                out.push(table_cell(value));
+            }
+            cells.push(Value::List(out));
+        }
+        let table = Value::Record(vec![
+            ("type".to_owned(), Value::String("table".to_owned())),
+            ("id".to_owned(), Value::String("table".to_owned())),
+            (
+                "columns".to_owned(),
+                Value::List(columns.into_iter().map(Value::String).collect()),
+            ),
+            ("rows".to_owned(), Value::List(cells)),
+            ("sortable".to_owned(), Value::Bool(true)),
+        ]);
+        let surface = Value::Record(vec![
+            (
+                "surface".to_owned(),
+                Value::String(crate::surface::VERSION.to_owned()),
+            ),
+            ("title".to_owned(), Value::String("table".to_owned())),
+            ("root".to_owned(), table),
+        ]);
+        self.charge_copy(&surface)?;
+        Ok(surface)
     }
 
     /// `to text`: a string as it is; a list or a table, one line for each

@@ -463,7 +463,7 @@ rows are records.
 | `from json`, `from toml` | The value of the text (`open` reads the same way) |
 | `to toml` | TOML text of a record |
 | `to text` | A string as it is; a list or table, one line per item; a record, one `key: value` line per field |
-| `table` | The text that the value draws as at the end of a line |
+| `table` | The text that the value draws as at the end of a line; `--interactive` gives a `surface/1` table that opens, sortable, in the pane beside the terminal ([surfaces.md](surfaces.md)) |
 | `math sum`, `math avg` | The sum or the average of numbers, filesizes or durations. The sum of an empty list is 0 |
 | `math min`, `math max` | The smallest or largest of numbers, filesizes, durations, strings or datetimes of one kind |
 
@@ -783,8 +783,14 @@ msg), view?(state) })` defines a process (PRD §5; the types `Process`,
 `Transition` and `app` are in `/sys/apps.d.ts`):
 
 - `run <app>` starts it. With no saved state, `init()` makes the first
-  one. It gives `view(state)`, or the state with no `view`. A running app
-  fails with `drsh::app::running`; a command with `not_a_process`.
+  one. It gives `view(state)` when that is a string, a note that its
+  surface is in the pane when it is a `surface/1` tree, or the state with
+  no `view`. A running app fails with `drsh::app::running`; a command with
+  `not_a_process`.
+- `view(state)` gives a `surface/1` tree, checked by drsh and drawn in the
+  pane beside the terminal, or a string (one `text` node); it runs again
+  after each message, and when a page opens. UI events in the pane come to
+  `update` as typed messages. See [surfaces.md](surfaces.md) (F6-02).
 - `app send <app> <msg>` runs `update(state, msg)` and gives the new state;
   `app state <app>` gives the state. Agents call them as `app.send {app,
   msg}` and `app.state {app}` on `/rpc`, and the MCP tools

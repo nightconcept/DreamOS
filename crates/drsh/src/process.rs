@@ -1,10 +1,11 @@
-use dream_kernel::abi::AppState;
+use dream_kernel::abi::{AppState, Surface, SurfaceView};
 
 use crate::app::{AppKind, Handler, Loaded, app_error};
 use crate::commands::{Args, fs_error};
 use crate::error::{Error, Span, name};
 use crate::eval::{Eval, shown};
 use crate::parser::Expr;
+use crate::surface::{self, Checked, Refused};
 use crate::value::Value;
 use crate::{AppError, AppSource, FsError};
 
@@ -69,7 +70,123 @@ fn not_running(app: &str, at: Span) -> Error {
         .at(at)
 }
 
+const SURFACE_HELP: &str = "a surface/1 node is a text, button, input, list, table, row, column or panel; docs/repo/surfaces.md has their props";
+
+fn refused(r: Refused, at: Option<Span>) -> Error {
+    let error = Error::new(r.name, r.message)
+        .label("not a surface/1 tree")
+        .help(SURFACE_HELP);
+    match at {
+        Some(at) => error.at(at),
+        None => error,
+    }
+}
+
+pub(crate) enum Viewed {
+    Text(String),
+    Tree,
+}
+
 impl Eval<'_> {
+    pub(crate) fn open_surface(&mut self, value: &Value) -> Result<String, Error> {
+        let checked = surface::check(value).map_err(|r| refused(r, None))?;
+        let title = checked.title.unwrap_or_else(|| "surface".to_owned());
+        let note = format!("opened `{title}` in the pane beside the terminal");
+        self.surfaces.push(Surface {
+            app: None,
+            title,
+            view: SurfaceView::Tree(checked.tree),
+        });
+        Ok(note)
+    }
+
+    fn show_app(&mut self, app: &str, view: SurfaceView) {
+        self.surfaces.push(Surface {
+            app: Some(app.to_owned()),
+            title: app.to_owned(),
+            view,
+        });
+    }
+
+    pub(crate) fn view_app(
+        &mut self,
+        loaded: &dyn Loaded,
+        source: &AppSource,
+        state: &Value,
+        loaded_ms: u64,
+        at: Span,
+    ) -> Result<Option<Viewed>, Error> {
+        if loaded.info().kind != (AppKind::Process { view: true }) {
+            return Ok(None);
+        }
+        let app = source.name.clone();
+        let value = self.invoke(
+            loaded,
+            source,
+            Handler::View,
+            state,
+            &Value::Nothing,
+            loaded_ms,
+            at,
+        )?;
+        self.charge_copy(&value)?;
+        let (viewed, checked): (Viewed, Result<Checked, Refused>) = match &value {
+            Value::String(text) => (Viewed::Text(text.clone()), surface::text_view(text)),
+            other if surface::claims(other) => (Viewed::Tree, surface::check(other)),
+            other => {
+                return Err(Error::new(
+                    surface::name::NOT_A_SURFACE,
+                    format!(
+                        "the view() of the app `{app}` returned {}; a view returns a surface/1 tree, {{ surface: \"surface/1\", root }}, or a string",
+                        other.type_name()
+                    ),
+                )
+                .label("not a surface")
+                .help(SURFACE_HELP)
+                .at(at));
+            }
+        };
+        let checked = checked.map_err(|r| {
+            let message = format!(
+                "the view() of the app `{app}` gave a tree that is refused: {}",
+                r.message
+            );
+            refused(
+                Refused {
+                    name: r.name,
+                    message,
+                },
+                Some(at),
+            )
+        })?;
+        self.show_app(&app, SurfaceView::Tree(checked.tree));
+        Ok(Some(viewed))
+    }
+
+    pub(crate) fn show_running(&mut self, at: Span) {
+        for running in self.host.app_running() {
+            let app = running.name;
+            let shown = self.app_record(&app, at).and_then(|record| {
+                let Some(record) = record.filter(|r| r.running) else {
+                    return Ok(());
+                };
+                let (source, loaded, loaded_ms) = self.load_process(&app, at)?;
+                let state = self.saved_state(&app, &record, at)?;
+                self.view_app(&*loaded, &source, &state, loaded_ms, at)?;
+                Ok(())
+            });
+            if let Err(e) = shown {
+                self.show_app(
+                    &app,
+                    SurfaceView::Failed {
+                        name: e.name().to_owned(),
+                        message: e.message().to_owned(),
+                    },
+                );
+            }
+        }
+    }
+
     fn app_arg(&mut self, expr: &Expr) -> Result<String, Error> {
         self.text_arg(expr, "an app's name")
     }
@@ -185,17 +302,12 @@ impl Eval<'_> {
             state: state.to_json(),
         };
         self.save_record(&app, &saved, at)?;
-        let shown = match loaded.info().kind {
-            AppKind::Process { view: true } => self.invoke(
-                &*loaded,
-                &source,
-                Handler::View,
-                &state,
-                &Value::Nothing,
-                loaded_ms,
-                at,
-            )?,
-            _ => state,
+        let shown = match self.view_app(&*loaded, &source, &state, loaded_ms, at)? {
+            Some(Viewed::Text(text)) => Value::String(text),
+            Some(Viewed::Tree) => Value::String(format!(
+                "`{app}` runs: its surface is in the pane beside the terminal"
+            )),
+            None => state,
         };
         self.charge_copy(&shown)?;
         Ok(shown)
@@ -233,6 +345,7 @@ impl Eval<'_> {
             state: state.to_json(),
         };
         self.save_record(&app, &saved, at)?;
+        self.view_app(&*loaded, &source, &state, loaded_ms, at)?;
         self.charge_copy(&state)?;
         Ok(state)
     }
@@ -277,6 +390,7 @@ impl Eval<'_> {
             ..record
         };
         self.save_record(app, &stopped, at)?;
+        self.show_app(app, SurfaceView::Closed);
         Ok(Value::Nothing)
     }
 }

@@ -201,8 +201,26 @@ declare module "dream" {
     effects: readonly Effect[];
   }>;
 
-  /** What `view` gives: a value that shows the state. */
-  export type Surface = Value;
+  /** A node of a surface/1 tree: a type, a stable id unique in the tree, and the props of its type (docs/repo/surfaces.md). */
+  export type SurfaceNode =
+    | { type: "text"; id: string; text: string; tone?: "body" | "strong" | "muted" | "success" | "warning" | "error" | "info" }
+    | { type: "button"; id: string; label: string; primary?: boolean; disabled?: boolean }
+    | { type: "input"; id: string; label: string; value?: string; placeholder?: string; disabled?: boolean }
+    | { type: "list" | "row" | "column"; id: string; children?: SurfaceNode[] }
+    | { type: "table"; id: string; columns: string[]; rows?: SurfaceCell[][]; sortable?: boolean }
+    | { type: "panel"; id: string; title?: string; children?: SurfaceNode[] };
+
+  /** A table cell: a value, or the text to show and the key to sort by. */
+  export type SurfaceCell = string | number | boolean | null | { text: string; sort?: number | string };
+
+  /** What `view` gives: a surface/1 tree, drawn beside the terminal, or a string (one text node). No HTML: drsh refuses it. */
+  export type Surface = { surface: "surface/1"; title?: string; root: SurfaceNode } | string;
+
+  /** The message `update` gets for a UI event on the app's surface. */
+  export type UiEvent =
+    | { type: "click"; id: string }
+    | { type: "change"; id: string; value: string }
+    | { type: "submit"; id: string; value: string };
 
   /**
    * An app with a state, a process (PRD §5): `run <name>` starts it, each
@@ -225,7 +243,7 @@ declare module "dream" {
     init(): Transition<S>;
     /** The next state from a message. If it throws, the state stays as it was, and the app runs on. */
     update(state: Readonly<S>, msg: Readonly<M>): Transition<S>;
-    /** What `run <name>` shows of the state. */
+    /** The state's surface, shown beside the terminal while the app runs; its UI events come to `update` as a `UiEvent`. */
     view?(state: Readonly<S>): Surface;
   }
 
@@ -248,3 +266,6 @@ type Filesize = import("dream").Filesize;
 type Duration = import("dream").Duration;
 type Datetime = import("dream").Datetime;
 type Float = import("dream").Float;
+type Surface = import("dream").Surface;
+type SurfaceNode = import("dream").SurfaceNode;
+type UiEvent = import("dream").UiEvent;
