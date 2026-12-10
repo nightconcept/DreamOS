@@ -468,3 +468,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 00:01 | F7-01 | fixer | sonnet | item/F7-01 | started r1
 - 2026-12-10 00:08 | F7-01 | fixer | sonnet | item/F7-01 | done r1 c37811a (record corrected: B effort, COI/JSPI, terminate untested, Intl/memory rows)
 - 2026-12-10 00:08 | F7-01 | reviewer | opus | item/F7-01 | started r2; pushed item/F7-01 and started CI on c37811a
+- 2026-12-10 00:09 | F7-01 | reviewer | opus | item/F7-01 | NEEDS_DANNY r2 (record correct; A vs B and target browsers)
