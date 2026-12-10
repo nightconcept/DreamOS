@@ -817,14 +817,14 @@ fn an_override_must_name_each_app_that_would_stop_working_and_is_audited() -> Re
             "export default command({{\n  name: \"{name}\",\n  description: \"an app of ABI {abi}\",\n  abi: \"{abi}\",\n  caps: [],\n  run() {{ return 1; }},\n}});\n"
         )
     };
-    dream.install_app("future", &app("future", "1.2"))?;
+    dream.install_app("future", &app("future", "1.3"))?;
     dream.install_app("major", &app("major", "2.0"))?;
     let bytes = fs::read(built_kernel())?;
     let wasm = base64(&bytes);
     let none = refusal(&stage_kernel(&dream, &bytes)?);
     assert!(
         none.contains(
-            "these installed apps would stop working: `future` (needs 1.2), `major` (needs 2.0)"
+            "these installed apps would stop working: `future` (needs 1.3), `major` (needs 2.0)"
         ),
         "{none}"
     );
@@ -1015,6 +1015,8 @@ fn release_receipts(
         .arg(format!("1.0={}", golden.display()))
         .arg("--golden")
         .arg(format!("1.1={}", golden.display()))
+        .arg("--golden")
+        .arg(format!("1.2={}", golden.display()))
         .arg("--out")
         .arg(&dir);
     if seed {
