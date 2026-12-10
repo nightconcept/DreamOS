@@ -27,8 +27,9 @@ export function removeHome(home) {
 }
 
 /**
- * Start dream and wait for its ready line. Returns { url, stop }.
- * `stop()` kills the process and waits for it to exit.
+ * Start dream and wait for its ready line. Returns { url, stop, kill }.
+ * `stop()` ends the process and waits for it to exit; `kill()` does it with
+ * SIGKILL, so dream gets no chance to shut down.
  */
 export function startDream({ home, port = 0 }) {
   const child = spawn(dreamBin(), ["up", "--port", String(port), "--no-open", "--ready-json"], {
@@ -37,10 +38,11 @@ export function startDream({ home, port = 0 }) {
   });
   let output = "";
   const exited = new Promise((done) => child.once("exit", done));
-  const stop = async () => {
-    if (child.exitCode === null && child.signalCode === null) child.kill();
+  const stop = async (signal = "SIGTERM") => {
+    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
     await exited;
   };
+  const kill = () => stop("SIGKILL");
   return new Promise((ready, fail) => {
     const timer = setTimeout(() => {
       stop();
@@ -55,7 +57,7 @@ export function startDream({ home, port = 0 }) {
             clearTimeout(timer);
             child.stdout.off("data", onData);
             child.stdout.resume();
-            ready({ url, stop });
+            ready({ url, stop, kill });
             return;
           }
         } catch {
