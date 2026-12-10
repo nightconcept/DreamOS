@@ -634,7 +634,7 @@ fully in the browser, with no server, and is published on GitHub Pages so
 anyone can try Dream.
 
 ### F7-01 · Spike: TypeScript apps in the browser
-- status: reviewing
+- status: done
 - deps: F6-03
 - model: opus
 - done when:
