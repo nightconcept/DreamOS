@@ -22,6 +22,7 @@ Each reviewer agreed to defer. Danny: "defer all" or name rows to fix now.
 ### Resolved 2026-12-05: Danny took the orchestrator's recommendations. F3-06: Q1 → B (`;` separates statements in `( )` and `{ }`), Q2 → A (output in order at line end; bullet reworded). After-MVP batch: all 7 deferred (row files record it).
 
 ## 2026-12-10 · F7-01 (spike: TypeScript apps in the browser) · reviews/F7-01-r2.md, docs/decisions/0014 on item/F7-01
-- [ ] Which engine runs TypeScript apps in the browser build (F7-02), and which browsers must it support?
+- [x] Which engine runs TypeScript apps in the browser build (F7-02), and which browsers must it support?
+  - **Danny (2026-12-10): A, QuickJS. Target Chrome and Firefox.**
   - A) QuickJS on `wasm32-wasip1` (recommended): same engine, glue and limits as native, including the 64 MiB memory cap; the sync `app` call works in every browser with wasm; about 820 KB brotli on first visit; little new code.
   - B) the browser's own JS in a sandboxed Worker: about 272 KB smaller and faster to start; no memory limit; sandbox closed by deleting globals; the sync call needs JSPI (Chromium only) or a COI service worker; port sandbox.rs to JS and keep two engines in step.
