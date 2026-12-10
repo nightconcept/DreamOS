@@ -878,9 +878,7 @@ Run the native `dream` to let agents in.";
 pub fn topic_description(topic: &str) -> &'static str {
     match topic {
         "paths" => "Dream's filesystem layout: /home, /apps, /sys, /config and /tmp",
-        "agents" => {
-            "How an agent talks into Dream: run.json, the token, MCP and RPC (not in the browser build)"
-        }
+        "agents" => "How an agent talks into Dream: run.json, the token, MCP and RPC",
         _ => "",
     }
 }
