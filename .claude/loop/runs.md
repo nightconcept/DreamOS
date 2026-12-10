@@ -423,3 +423,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 13:57 | F9-07 | merge | - | item/F9-07 | PASS r3, merged bfa12b8; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-07-20261209-135155.log
 - 2026-12-09 16:08 | F9-06 | fixer | opus | item/F9-06 | done r1 3778e55 (gate app; kept copy rollback; key hold; audit coalesce; park unclaimed; CI green)
 - 2026-12-09 16:08 | F9-06 | reviewer | opus | item/F9-06 | started r2; CI already success on 3778e55: https://github.com/nightconcept/DreamOS/actions/runs/48433506363
+- 2026-12-09 16:17 | F9-06 | reviewer | opus | item/F9-06 | CHANGES_REQUESTED r2 (r1 all fixed; P1 cross-process audit race erases upgraded record)
+- 2026-12-09 16:17 | F9-06 | fixer | sonnet | item/F9-06 | started r2
