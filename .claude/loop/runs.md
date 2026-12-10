@@ -452,3 +452,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 21:28 | F6-02 | reviewer | opus | item/F6-02 | started r2; pushed item/F6-02 and started CI on a3c0bff
 - 2026-12-09 21:36 | F6-02 | reviewer | opus | item/F6-02 | CHANGES_REQUESTED r2 (docs only: surfaces.md still says table cells with HTML are refused)
 - 2026-12-09 21:36 | F6-02 | fixer | sonnet | item/F6-02 | started r2
+- 2026-12-09 21:47 | F6-02 | fixer | sonnet | item/F6-02 | done r2 b1ad4e1 (surfaces.md exception documented; check_data doc; NOT_RUNNING constant)
+- 2026-12-09 21:47 | F6-02 | reviewer | opus | item/F6-02 | started r3; pushed item/F6-02 and started CI on b1ad4e1
