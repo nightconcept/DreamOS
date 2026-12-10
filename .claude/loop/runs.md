@@ -448,3 +448,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 21:01 | F6-02 | reviewer | opus | item/F6-02 | started r1; pushed item/F6-02 and started CI on 3b4214f
 - 2026-12-09 21:09 | F6-02 | reviewer | opus | item/F6-02 | CHANGES_REQUESTED r1 (P1 table --interactive refuses folders with a<b or javascript: names; no injection found)
 - 2026-12-09 21:09 | F6-02 | fixer | sonnet | item/F6-02 | started r1
+- 2026-12-09 21:28 | F6-02 | fixer | sonnet | item/F6-02 | done r1 a3c0bff (table --interactive trees skip markup checks only; tests with hostile names)
+- 2026-12-09 21:28 | F6-02 | reviewer | opus | item/F6-02 | started r2; pushed item/F6-02 and started CI on a3c0bff
