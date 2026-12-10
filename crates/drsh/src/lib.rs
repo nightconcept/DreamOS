@@ -588,6 +588,7 @@ impl State {
         });
         match outcome {
             Ok(done) => out.surfaces.extend(done.surfaces),
+            Err(e) if e.name() == "drsh::app::not_running" => {}
             Err(e) => out.surfaces.push(failed(e.name(), e.message())),
         }
     }

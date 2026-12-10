@@ -89,7 +89,12 @@ pub(crate) enum Viewed {
 
 impl Eval<'_> {
     pub(crate) fn open_surface(&mut self, value: &Value) -> Result<String, Error> {
-        let checked = surface::check(value).map_err(|r| refused(r, None))?;
+        let checked = if self.data_surface.as_ref() == Some(value) {
+            surface::check_data(value)
+        } else {
+            surface::check(value)
+        }
+        .map_err(|r| refused(r, None))?;
         let title = checked.title.unwrap_or_else(|| "surface".to_owned());
         let note = format!("opened `{title}` in the pane beside the terminal");
         self.surfaces.push(Surface {

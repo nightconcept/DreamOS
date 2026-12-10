@@ -89,6 +89,14 @@ pub fn text_view(text: &str) -> Result<Checked, Refused> {
 
 /// Check the surface `value`: `{ surface: "surface/1", title?, root }`.
 pub fn check(value: &Value) -> Result<Checked, Refused> {
+    check_as(value, false)
+}
+
+pub fn check_data(value: &Value) -> Result<Checked, Refused> {
+    check_as(value, true)
+}
+
+fn check_as(value: &Value, data: bool) -> Result<Checked, Refused> {
     let Value::Record(fields) = value else {
         return Err(refused(
             name::NOT_A_SURFACE,
@@ -135,7 +143,10 @@ pub fn check(value: &Value) -> Result<Checked, Refused> {
             ));
         }
     }
-    let mut checker = Checker::default();
+    let mut checker = Checker {
+        data,
+        ..Checker::default()
+    };
     let title = match title {
         None | Some(Value::Nothing) => None,
         Some(Value::String(t)) => {
@@ -169,6 +180,7 @@ pub fn check(value: &Value) -> Result<Checked, Refused> {
 
 #[derive(Default)]
 struct Checker {
+    data: bool,
     nodes: usize,
     text: usize,
     cells: usize,
@@ -232,7 +244,7 @@ impl Checker {
                 format!("the surface has more than {MAX_TREE_TEXT} bytes of text"),
             ));
         }
-        if markup_at(text) {
+        if !self.data && markup_at(text) {
             return Err(refused(
                 name::HTML,
                 format!(
@@ -241,7 +253,7 @@ impl Checker {
                 ),
             ));
         }
-        if script_url(text) {
+        if !self.data && script_url(text) {
             return Err(refused(
                 name::HTML,
                 format!(

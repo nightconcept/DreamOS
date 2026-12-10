@@ -213,6 +213,7 @@ impl<'v> Eval<'v> {
             app_time: std::time::Duration::ZERO,
             interrupted: ctx.interrupted,
             surfaces: Vec::new(),
+            data_surface: None,
         }
     }
 }
@@ -277,6 +278,9 @@ pub(crate) struct Eval<'v> {
     /// Ctrl-C came while the line ran (see [`Ctx::interrupted`]).
     pub(crate) interrupted: bool,
     pub(crate) surfaces: Vec<dream_kernel::abi::Surface>,
+    /// The tree `table --interactive` last built from data; only a value
+    /// equal to it skips the markup checks.
+    pub(crate) data_surface: Option<Value>,
 }
 
 impl Eval<'_> {

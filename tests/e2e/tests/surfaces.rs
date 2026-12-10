@@ -617,3 +617,32 @@ fn hostile_trees_are_refused_before_they_reach_the_page() -> Result<(), Error> {
     );
     Ok(())
 }
+
+#[test]
+fn table_interactive_shows_markup_and_script_file_names_as_text() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let mut term = session(&dream)?;
+    out(
+        &mut term,
+        "\"x\" | save \"a<b.txt\"; \"x\" | save \"javascript:x\"",
+    )?;
+    ok(
+        &mut term,
+        "ls | table --interactive",
+        "opened `table` in the pane beside the terminal",
+    )?;
+    let surface = surface_of(&mut term, "line:1")?;
+    let rows = nodes(&surface)["table"]["rows"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let names: Vec<&Value> = rows.iter().map(|row| &row[0]).collect();
+    assert_eq!(names, [&json!("a<b.txt"), &json!("javascript:x")]);
+    fails(
+        &mut term,
+        "{ surface: \"surface/1\", root: { type: \"text\", id: \"t\", text: \"a<b\" } }",
+        "drsh::surface::html",
+        "raw HTML",
+    )?;
+    Ok(())
+}

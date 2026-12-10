@@ -400,3 +400,15 @@ test("ls | table --interactive opens a sortable table pane with a Close button",
   await expect(page.locator("#surfaces")).toBeHidden();
   expect(await page.evaluate(() => document.activeElement?.classList.contains("xterm-helper-textarea"))).toBe(true);
 });
+
+test("table --interactive draws file names with markup and script URLs as plain text", async ({ page }) => {
+  dream = await startDream({ home });
+  await rpc("shell.run", { line: '"x" | save "a<b.txt"; "x" | save "<img src=x onerror=alert(1)>.txt"; "x" | save "javascript:x"' });
+  await openTerminal(page);
+  await typeLine(page, "ls | table --interactive");
+  await expect.poll(() => screen(page)).toContain("opened `table` in the pane beside the terminal");
+  await expect(page.getByRole("tab", { name: "table" })).toBeVisible();
+  const names = await page.locator("#surfaces tbody tr").evaluateAll((trs) => trs.map((tr) => tr.firstElementChild.textContent));
+  expect(names).toEqual(expect.arrayContaining(["a<b.txt", "<img src=x onerror=alert(1)>.txt", "javascript:x"]));
+  expect(await page.locator("#surfaces img, #surfaces b, #surfaces a").count()).toBe(0);
+});

@@ -383,6 +383,7 @@ impl Eval<'_> {
             ("root".to_owned(), table),
         ]);
         self.charge_copy(&surface)?;
+        self.data_surface = Some(surface.clone());
         Ok(surface)
     }
 
