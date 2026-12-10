@@ -704,7 +704,7 @@ the boundary it still has no JSON form (`to json` fails).
 | Input | 4 MiB of JSON form, the args and the input together | `drsh::app::input_too_big` |
 | Value | 4 MiB of JSON form, what `run` returns | `drsh::app::bad_value` |
 | Source | 64 KiB of `main.ts` | `drsh::app::syntax` |
-| Stack | 256 MiB per call thread; QuickJS throws `RangeError` past 1 MiB | `drsh::app::failed` |
+| Stack | 256 MiB per call thread; QuickJS throws a `RangeError` the app can catch past 384 KiB (128 KiB in the browser build's `engine.wasm`): about 500 plain JS calls, and 1,300 to 4,000 levels of `JSON.parse`, `JSON.stringify` or `flat` ("Browser build" in [architecture.md](architecture.md) has the depths of both builds) | `drsh::app::failed` |
 
 **The sandbox.** QuickJS's standard globals, and `sys` and `SysError`
 ([syscalls.md](syscalls.md)): one host function, which the glue holds and
