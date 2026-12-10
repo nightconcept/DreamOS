@@ -441,3 +441,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 18:59 | F6-01 | implementer | opus | item/F6-01 | started
 - 2026-12-09 19:42 | F6-01 | implementer | opus | item/F6-01 | done d705fe3 (app() over 3 new syscalls, ABI 1.2; state in /apps/<name>/state.json)
 - 2026-12-09 19:43 | F6-01 | reviewer | opus | item/F6-01 | started r1; pushed item/F6-01 and started CI on d705fe3
+- 2026-12-09 19:51 | F6-01 | reviewer | opus | item/F6-01 | PASS r1 (539+77 green; test changes follow ABI bump)
