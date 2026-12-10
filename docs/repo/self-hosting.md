@@ -106,7 +106,7 @@ Each attempt is audited in `kernel status | get log`, with who asked.
 Claude Code's `Bash` tool stops a command after 2 minutes by default and
 10 at most, and repo mode refuses the tools that read a background
 command's output. `just kernel-release` runs the full e2e suite, which
-takes over 10 minutes, so a session cannot run it in one call.
+can take longer than one command may run, so a session cannot run it in one call.
 
 **The choice (F9-05):** `just kernel-release-start` runs the same release
 (`scripts/kernel_release.py`, the full suite and the golden tests) as a

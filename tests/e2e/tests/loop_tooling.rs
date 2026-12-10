@@ -1501,3 +1501,30 @@ fn ready_prints_the_lint_or_format_line_the_orchestrate_skill_acts_on() {
     );
     assert!(!skill.contains("READY (lint or format issues"), "{skill}");
 }
+
+#[test]
+fn the_kernel_and_supervisor_releases_build_and_sync_before_the_suite_like_just_test() {
+    let script = fs::read_to_string(root().join("scripts").join("kernel_release.py"))
+        .unwrap()
+        .replace("\r\n", "\n");
+    let at = script.find("def run_suite(").expect("a run_suite helper");
+    let body = &script[at..at + script[at..].find("\n\n\n").unwrap()];
+    let built = body
+        .find("\"--no-run\"")
+        .expect("the test binaries are built first");
+    let synced = body.find("\"sync\"").expect("the build is synced");
+    let run = body.find("run_tests(suite").expect("the run");
+    assert!(
+        built < synced && synced < run,
+        "build, sync, then run: {body}"
+    );
+    assert!(!body.contains("retry"), "no retries in a receipt run");
+    for caller in ["def release(", "def supervisor("] {
+        let at = script.find(caller).unwrap();
+        let end = at + script[at..].find("\n\n\n").unwrap();
+        assert!(
+            script[at..end].contains("run_suite(env"),
+            "{caller} runs the suite through run_suite"
+        );
+    }
+}
