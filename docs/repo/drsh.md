@@ -498,7 +498,7 @@ that.
 
 | Command | Gives |
 |---|---|
-| `help [--source] [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help --source <cmd>` shows its source, read-only: a builtin's Rust code from `/sys/src/drsh` (decision 0009), or an app's `main.ts`. `help paths` explains the [layout](#layout-f3-01), and `help agents` how an agent talks into Dream (F4-02) |
+| `help [--source] [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help --source <cmd>` shows its source, read-only: a builtin's Rust code from `/sys/src/drsh` (decision 0009), or an app's `main.ts`. `help paths` explains the [layout](#layout-f3-01), and `help agents` how an agent talks into Dream (F4-02), builds a tool (F5-02) and builds an app with a view, the counter of the PRD's first demo (F6-03) |
 | `history` | A table with one `command` column: the session's history (see [History](#history)), this line last |
 | `clear` | Nothing. It clears the screen and the scrollback, and drops the output of the pipelines before it on the same line |
 | `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. The open sessions (kind `browser` or `agent`), then the running apps with a state (kind `app`); while an app runs, a `name` column comes after `kind` |

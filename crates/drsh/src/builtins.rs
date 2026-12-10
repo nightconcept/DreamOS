@@ -857,7 +857,18 @@ Build a tool (a command in /apps) through MCP, then fix and repeat:
 1. discover  dream_run `apps` and `help` (`help <tool>` for one); dream_read /sys/apps.d.ts for the types
 2. write     dream_run `new tool <name>` for a template, then dream_write /apps/<name>/main.ts
 3. run       dream_run `<input> | <name>`: each call reads main.ts again, so no restart
-4. fix       the error points at its line in main.ts: dream_write the fix, and repeat from 3";
+4. fix       the error points at its line in main.ts: dream_write the fix, and repeat from 3
+
+Build an app with a view, a counter with + and − buttons, through MCP:
+1. write     dream_run `mkdir /apps/counter`, then dream_write /apps/counter/main.ts:
+             export default app({ name: \"counter\", init, update, view }), where init gives { count: 0 },
+             and view gives a surface/1 tree: a text node, and buttons with the ids inc (+) and dec (−)
+2. run       dream_run `run counter`: the page shows a counter tab in the pane beside the terminal
+3. click     press + three times, and the tab shows 3: each press is update(state, { type: \"click\", id: \"inc\" });
+             dream_app_state counter reads { count: 3 }, and dream_app_send counter sends a message too
+4. change    dream_write main.ts again, to step by 2: the next press runs the new code on the kept state, so 3 becomes 5
+5. restart   kill dream and start it again: counter is still running, with { count: 5 }, and the page reconnects to it
+The node types (Surface, SurfaceNode) and the events (UiEvent) are in /sys/apps.d.ts.";
 
 /// The line that the `help` table shows for a topic.
 pub fn topic_description(topic: &str) -> &'static str {

@@ -44,6 +44,14 @@ a tree fails `run` with `drsh::surface::unknown_node`, `bad_prop`, `html`
 or `too_big`, and nothing reaches the page. A failed update on a click shows
 its error at the top of the app's tab, and the state stays.
 
+The PRD's first demo (F6-03, `help agents`): an MCP client writes
+`/apps/counter/main.ts` with `dream_write` and starts it with `dream_run
+"run counter"`; three presses of + show `3`, a second `dream_write` that
+steps by 2 turns the next press into `5`, and after dream is killed and
+started on the same port the page reconnects to the same `counter` tab
+with `5`. `tests/browser/demo.spec.mjs` runs it and saves
+`target/browser/screenshots/demo-{1-three,2-step-by-two,3-after-restart}.png`.
+
 ## Known limits
 
 - A surface a line opened is shown once, and closes with its Close button;
