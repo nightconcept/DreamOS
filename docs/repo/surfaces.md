@@ -86,7 +86,7 @@ keeps its old state.
 | `drsh::surface::version` | `surface` is not `"surface/1"`. |
 | `drsh::surface::unknown_node` | A node's `type` is not one of the eight, or a node is not a record. |
 | `drsh::surface::bad_prop` | A prop the type does not have (`onclick`, `href`, `style`, `html` …), a prop of the wrong type, a missing required prop, a bad or repeated id, a table row with the wrong number of cells, or a control character other than a line break or a tab. |
-| `drsh::surface::html` | Any text (a prop, a column, a cell, the title) holds raw HTML, a `<` before a letter, `/`, `!` or `?`, or a script URL (`javascript:`, `vbscript:`, `data:text/html`). |
+| `drsh::surface::html` | Any text (a prop, a column, a cell, the title) holds raw HTML, a `<` before a letter, `/`, `!` or `?`, or a script URL (`javascript:`, `vbscript:`, `data:text/html`). Exception: a table built by `table --interactive` in the same line skips this check for its cells and column names, because they are command data and not authored markup. Every other tree stays strict. This is safe because the renderer sets only `textContent`, never HTML. |
 | `drsh::surface::too_big` | More than 1000 nodes, nesting deeper than 32, a text over 4096 bytes, more than 1 MiB of text, more than 20,000 table cells or more than 64 columns. |
 
 The renderer (`web/surfaces.js`) holds a second line: it draws only the
