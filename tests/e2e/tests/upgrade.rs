@@ -493,3 +493,48 @@ fn dream_upgrade_on_the_host_upgrades_with_the_release_receipt_next_to_the_binar
     ok(&mut term, "$y", "from before")?;
     Ok(())
 }
+
+#[test]
+fn refused_calls_during_an_upgrade_never_erase_the_launchers_record() -> Result<(), Error> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dream = Dream::start()?;
+    let temp = temp_dir()?;
+    let binary = new_binary(temp.path(), &dream_bin())?;
+    let (url, token) = (dream.url().to_owned(), dream.token()?);
+    let params = json!({ "binary": "/x", "receipt": receipt(&binary)? });
+    for round in 0..3 {
+        let stop = AtomicBool::new(false);
+        let id = std::thread::scope(|scope| -> Result<String, Error> {
+            let floods: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        while !stop.load(Ordering::Relaxed) {
+                            let _ =
+                                rpc_at(&url, &token, None, "supervisor.upgrade", params.clone());
+                        }
+                    })
+                })
+                .collect();
+            let found = upgrade(&dream, &binary, Some(receipt(&binary)?)).and_then(|reply| {
+                assert!(reply.get("error").is_none(), "round {round}: {reply}");
+                let id = reply["result"]["value"]["id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let record = outcome(&dream, &id)?;
+                assert_eq!(record["outcome"], "upgraded", "round {round}: {record}");
+                std::thread::sleep(Duration::from_secs(1));
+                Ok(id)
+            });
+            stop.store(true, Ordering::Relaxed);
+            for flood in floods {
+                let _ = flood.join();
+            }
+            found
+        })?;
+        let record = outcome(&dream, &id)?;
+        assert_eq!(record["outcome"], "upgraded", "round {round}: {record}");
+    }
+    Ok(())
+}
