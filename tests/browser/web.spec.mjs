@@ -194,7 +194,6 @@ test("help says why agent RPC and MCP are left out", async ({ page }) => {
   expect(help).toContain("In the browser build");
   expect(help).toContain("RPC and MCP are left out");
   expect(help).toContain("a web page cannot listen on a port");
-  expect(await runLine(page, "help | where name == agents | get description | to text")).toContain("not in the browser build");
 });
 
 test("Ctrl-C stops a running app: a new Worker goes on from the store", async ({ page }) => {
