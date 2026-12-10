@@ -80,4 +80,4 @@ be edited in place.
 | [0011](0011-versioned-syscall-abi.md) | A versioned syscall ABI keeps apps working across kernel swaps | Accepted |
 | [0012](0012-content-addressed-packages-and-distros.md) | Packages and distros live in a content-addressed store | Accepted |
 | [0013](0013-lint-gates-for-architecture.md) | Lint and architecture checks are CI gates | Accepted |
-| [0014](0014-typescript-apps-in-the-browser.md) | TypeScript apps in the browser: QuickJS on WASI, not a Web Worker | Proposed |
+| [0014](0014-typescript-apps-in-the-browser.md) | TypeScript apps in the browser: QuickJS on WASI, not a Web Worker | Accepted |
