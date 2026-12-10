@@ -454,3 +454,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 21:36 | F6-02 | fixer | sonnet | item/F6-02 | started r2
 - 2026-12-09 21:47 | F6-02 | fixer | sonnet | item/F6-02 | done r2 b1ad4e1 (surfaces.md exception documented; check_data doc; NOT_RUNNING constant)
 - 2026-12-09 21:47 | F6-02 | reviewer | opus | item/F6-02 | started r3; pushed item/F6-02 and started CI on b1ad4e1
+- 2026-12-09 21:56 | F6-02 | reviewer | opus | item/F6-02 | PASS r3 (docs match code; suite green)
