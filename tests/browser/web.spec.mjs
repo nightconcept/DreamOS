@@ -182,46 +182,10 @@ const SAME_AS_NATIVE = [
   "mkdir /apps/catcher",
   `'${DEEP}' | save /apps/deep/main.ts`,
   `'${CATCHER}' | save /apps/catcher/main.ts`,
-  "deep --n 300",
-  "deep --n 1000",
-  "deep --n 3000",
-  "catcher",
   "mkdir /apps/nest",
   `'${NEST}' | save /apps/nest/main.ts`,
-  "nest --kind parse --n 2000",
-  "nest --kind parse --n 8000",
-  "nest --kind revive --n 1000",
-  "nest --kind revive --n 8000",
-  "nest --kind stringify --n 1000",
-  "nest --kind stringify --n 2000",
-  "nest --kind stringify --n 8000",
-  "nest --kind flat --n 1000",
-  "nest --kind flat --n 2000",
-  "nest --kind flat --n 8000",
-  "nest --kind proto --n 300",
-  "nest --kind proto --n 8000",
-  "nest --kind keys --n 300",
-  "nest --kind keys --n 8000",
-  "nest --kind has --n 300",
-  "nest --kind has --n 8000",
-  "nest --kind define --n 300",
-  "nest --kind define --n 8000",
-  "nest --kind remove --n 300",
-  "nest --kind remove --n 8000",
-  "nest --kind construct --n 300",
-  "nest --kind construct --n 8000",
   "mkdir /apps/chain",
   `'${CHAIN}' | save /apps/chain/main.ts`,
-  "chain --kind map --n 2000",
-  "chain --kind map --n 10000",
-  "chain --kind filter --n 2000",
-  "chain --kind filter --n 10000",
-  "chain --kind flatmap --n 2000",
-  "chain --kind flatmap --n 10000",
-  "chain --kind concat --n 2000",
-  "chain --kind concat --n 10000",
-  "chain --kind take --n 300",
-  "chain --kind drop --n 300",
   "mkdir /apps/toodeep",
   "mkdir /apps/arrays",
   `'${TOODEEP}' | save /apps/toodeep/main.ts`,
@@ -230,10 +194,25 @@ const SAME_AS_NATIVE = [
   "arrays",
   "mkdir /apps/walk",
   `'${WALK}' | save /apps/walk/main.ts`,
-  `${LIST127} | walk --kind reduce`,
-  `${LIST127} | walk --kind map`,
-  "walk --kind tree --n 128",
   "1 + 1",
+];
+
+const IN_EVERY_BUILD = [
+  ["deep --n 300", "300"],
+  ["catcher", "caught RangeError"],
+  ["chain --kind take --n 300", "1"],
+  ["chain --kind drop --n 300", "1"],
+  [`${LIST127} | walk --kind reduce`, "127"],
+  [`${LIST127} | walk --kind map`, "127"],
+  ["walk --kind tree --n 128", "129"],
+];
+
+const RESULT_OR_RANGE_ERROR = [
+  ["deep --n 1000", "1000"],
+  ["deep --n 3000", "3000"],
+  ...["parse", "revive", "stringify", "flat"].flatMap((kind) => [1000, 2000, 8000].map((n) => [`nest --kind ${kind} --n ${n}`, "ok"])),
+  ...["proto", "keys", "has", "define", "remove", "construct"].flatMap((kind) => [300, 8000].map((n) => [`nest --kind ${kind} --n ${n}`, "ok"])),
+  ...["map", "filter", "flatmap", "concat"].flatMap((kind) => [2000, 10000].map((n) => [`chain --kind ${kind} --n ${n}`, "1"])),
 ];
 
 test("the static site finds no server and runs drsh in the browser", async ({ page }) => {
@@ -352,9 +331,12 @@ test("the coreutils and apps give what the native build gives", async ({ browser
     });
     expect(await runLine(web, "snoop")).toContain("drsh::sys::denied");
     for (const page of [native, web]) {
-      for (const kind of ["reduce", "map"]) {
-        const got = await runLine(page, `${LIST127} | walk --kind ${kind}`);
-        expect(got.split("\n").at(-1), kind).toBe("127");
+      const build = page === web ? "the browser build" : "the native build";
+      for (const [line, ok] of IN_EVERY_BUILD) {
+        expect((await runLine(page, line)).split("\n").at(-1), `\`${line}\` in ${build}`).toBe(ok);
+      }
+      for (const [line, ok] of RESULT_OR_RANGE_ERROR) {
+        expect([ok, "caught RangeError"], `\`${line}\` in ${build}`).toContain(await runLine(page, line));
       }
     }
     expect(await runLine(web, "ls | where size > 10b | wordcount | get words | math sum")).toMatch(/^\d+$/);

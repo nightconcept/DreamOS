@@ -573,7 +573,7 @@ What one session can hold, at most:
 |---|---|
 | Its socket and task | A few KiB while it is idle |
 | A running update | One thread of tokio's blocking pool (2 MiB stack), only while an update runs |
-| A running app call | One thread with a 256 MiB stack, reserved address space only: pages are used as the compiler needs them. QuickJS itself has a 384 KiB stack limit (170 KiB in the browser build's `engine.wasm`) and a 64 MiB heap limit. One call at a time |
+| A running app call | One thread with a 256 MiB stack, reserved address space only: pages are used as the compiler needs them. QuickJS itself has a 1 MiB stack limit (170 KiB in the browser build's `engine.wasm`) and a 64 MiB heap limit. One call at a time |
 | Its variables | 16 MiB (see [Session variables](#session-variables)) |
 | One line's work | 1,000,000 steps (about 16 MB of values made during the line), freed when it ends |
 | Its history | The retained history (see [History](#history)) |
@@ -705,7 +705,7 @@ the boundary it still has no JSON form (`to json` fails).
 | Value | 4 MiB of JSON form, what `run` returns | `drsh::app::bad_value` |
 | Source | 64 KiB of `main.ts` | `drsh::app::syntax` |
 | Source nesting | 256 levels in `main.ts`, counted on its text before it compiles, the same in both builds: one for each open bracket (`(`, `[`, `{`, `${`), and one for each prefix or right-associative operator (`!`, `typeof`, `new`, `=`, `=>`, `**`, `?`, `:`, `<` …) or one-statement keyword (`if`, `for`, `while`, `do`, `with`) until its expression ends, also across line breaks. The count may be higher than the parser's depth, never lower: where a `/` may start a regular expression, it counts both readings, and a file with more than 16 such places does not compile (`nesting.rs` in drsh-quickjs) | `drsh::app::syntax` |
-| Stack | 256 MiB per call thread; QuickJS throws a `RangeError` the app can catch past 384 KiB (170 KiB in the browser build's `engine.wasm`, where each C frame also counts 48 bytes): about 500 to 560 plain JS calls, 136 to 152 levels of recursion through array callbacks (enough to walk any value drsh holds), and 1,000 to 4,000 levels of `JSON.parse`, `JSON.stringify` or `flat` ("Browser build" in [architecture.md](architecture.md) has the depths of both builds) | `drsh::app::failed` |
+| Stack | 256 MiB per call thread; QuickJS throws a `RangeError` the app can catch past 1 MiB (170 KiB in the browser build's `engine.wasm`, where each C frame also counts 48 bytes), never an engine kill. Every value drsh holds can be walked by recursion in both builds; past that the depth where the `RangeError` comes differs between builds and platforms, in both directions ("Browser build" in [architecture.md](architecture.md) has the browser's depths and the gap) | `drsh::app::failed` |
 
 **The sandbox.** QuickJS's standard globals, and `sys` and `SysError`
 ([syscalls.md](syscalls.md)): one host function, which the glue holds and
