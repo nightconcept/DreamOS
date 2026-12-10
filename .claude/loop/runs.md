@@ -489,3 +489,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 09:46 | F7-02 | fixer | opus | item/F7-02 | started r3
 - 2026-12-10 11:10 | F7-02 | fixer | opus | item/F7-02 | done r3 e971cbd (48B per C frame + JS_IteratorNext2 check; 136K limit; nesting guard 256 both builds; stack.h name check)
 - 2026-12-10 11:10 | F7-02 | reviewer | opus | item/F7-02 | started r4; pushed item/F7-02 and started CI on e971cbd
+- 2026-12-10 11:33 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r4 (127-level value walk throws on web; nesting guard bypassable, kills engine at load); escalated: round 4 without PASS

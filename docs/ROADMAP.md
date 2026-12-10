@@ -647,7 +647,7 @@ anyone can try Dream.
   - The verdict is `NEEDS_DANNY`. Danny picks the option before F7-02 starts.
 
 ### F7-02 · Browser build
-- status: reviewing
+- status: escalated
 - deps: F7-01
 - model: opus
 - review: panel

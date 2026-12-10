@@ -26,3 +26,12 @@ Each reviewer agreed to defer. Danny: "defer all" or name rows to fix now.
   - **Danny (2026-12-10): A, QuickJS. Target Chrome and Firefox.**
   - A) QuickJS on `wasm32-wasip1` (recommended): same engine, glue and limits as native, including the 64 MiB memory cap; the sync `app` call works in every browser with wasm; about 820 KB brotli on first visit; little new code.
   - B) the browser's own JS in a sandboxed Worker: about 272 KB smaller and faster to start; no memory limit; sandbox closed by deleting globals; the sync call needs JSPI (Chromium only) or a COI service worker; port sandbox.rs to JS and keep two engines in step.
+
+## 2026-12-10 · F7-02 (browser build) · round 4 without PASS · reviews/F7-02-r1.md … F7-02-r4.md
+Every bullet is proven and the suite is green (110 Playwright tests, Chrome and Firefox). Fixed so far: the insecure-origin data loss (P0), the tab lock on Ctrl-C, and runtime engine crashes from deep recursion in every path probed (plain, JSON, Proxy, iterator helpers, ~100 mixed shapes). Two P1s are left, both about apps hitting the browser's smaller stack:
+- P1-1: an app recursing over the deepest value drsh holds (127 levels from `from json`) works natively but throws a catchable RangeError in the browser from ~120 levels. Likely fix: raise engine.wasm's stack limit (~170 KiB) or trim the per-frame cost, plus a test.
+- P1-2: the new 256-level source-nesting guard can be bypassed (multi-line `?:`/`=`/`**` chains, `{} / ((…)) / 1`), and the bypass still crashes the engine at app load in the browser (the shell survives). Likely fix: make the guard only over-count.
+- [ ] How should F7-02 proceed?
+  - A) Allow a round 5: one more Opus fixer for these two P1s, then review (recommended; both fixes look mechanical).
+  - B) Accept both as documented browser limits now: fix the docs only, then review and merge; the two P1s go to the hardening backlog.
+  - C) Something else.
