@@ -28,9 +28,10 @@ use crate::port::{self, Caller, Port, Request};
 /// The glue, run first in every sandbox.
 const GLUE: &str = include_str!("glue.js");
 
-/// The deepest native stack a script may use. Deep recursion throws a
-/// `RangeError` well before the thread's stack ends (see `lib.rs`).
-const MAX_STACK: usize = 1024 * 1024;
+#[cfg(not(target_family = "wasm"))]
+const MAX_STACK: usize = 384 * 1024;
+#[cfg(target_family = "wasm")]
+const MAX_STACK: usize = 128 * 1024;
 
 /// The largest safe integer in JS (2^53 - 1).
 const MAX_SAFE: i64 = 9_007_199_254_740_991;

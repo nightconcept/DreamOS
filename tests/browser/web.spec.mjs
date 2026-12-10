@@ -55,6 +55,19 @@ async function runLine(page, line) {
   return lines.slice(at.at(-2) + 1, at.at(-1) - 2).join("\n").trimEnd();
 }
 
+function pressCtrlCWhenAppRuns(page) {
+  return page.evaluate(() => {
+    const keys = document.querySelector("#terminal .xterm-helper-textarea");
+    new MutationObserver((_, observer) => {
+      if (document.body.dataset.app !== "running") return;
+      observer.disconnect();
+      const press = { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true, bubbles: true, cancelable: true };
+      keys.dispatchEvent(new KeyboardEvent("keydown", press));
+      keys.dispatchEvent(new KeyboardEvent("keyup", press));
+    }).observe(document.body, { attributes: true, attributeFilter: ["data-app"] });
+  });
+}
+
 const PEEK = [
   'export default command({ name: "peek", description: "What an app sees", abi: "1.1",',
   ' caps: ["fs.read"], params: {}, run() { return { files: sys.fs.list("~").map((e) => e.name),',
@@ -67,6 +80,15 @@ const WORDCOUNT = [
   ' params: { top: { type: "int", default: 10, description: "The most rows to give" } },',
   " run(args, input) { return input.slice(0, args.top).map((row) => ({ name: row.name,",
   ' words: row.name.split(/[^A-Za-z]+/).filter((w) => w.length > 0).length, size: row.size })); } });',
+].join("");
+const DEEP = [
+  'export default command({ name: "deep", description: "Recurses n deep",',
+  ' params: { n: { type: "int", default: 1, description: "How deep" } },',
+  " run(args) { function f(n) { return n === 0 ? 0 : f(n - 1) + 1; } return f(args.n); } });",
+].join("");
+const CATCHER = [
+  'export default command({ name: "catcher", description: "Catches its own stack overflow", params: {},',
+  ' run() { const f = (n) => f(n + 1) + 1; try { return f(0); } catch (e) { return "caught " + e.name; } } });',
 ].join("");
 
 const SAME_AS_NATIVE = [
@@ -112,6 +134,14 @@ const SAME_AS_NATIVE = [
   "snoop",
   "ls | where size > 10b | wordcount",
   "help wordcount",
+  "mkdir /apps/deep",
+  "mkdir /apps/catcher",
+  `'${DEEP}' | save /apps/deep/main.ts`,
+  `'${CATCHER}' | save /apps/catcher/main.ts`,
+  "deep --n 300",
+  "deep --n 1000",
+  "deep --n 3000",
+  "catcher",
 ];
 
 test("the static site finds no server and runs drsh in the browser", async ({ page }) => {
@@ -140,7 +170,7 @@ test("files, the folder and the history survive a reload", async ({ page }) => {
   expect(await runLine(page, "cat note.txt")).toBe("kept across reloads");
   expect(await runLine(page, "history | to json")).toContain("save note.txt");
   const stored = await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name));
-  expect(stored).toContain("dream");
+  expect(stored).toContain("dream:/");
 });
 
 test("a second tab waits for the first, then opens the same files", async ({ context }) => {
@@ -154,6 +184,54 @@ test("a second tab waits for the first, then opens the same files", async ({ con
   await expect.poll(() => prompts(second), { timeout: 30_000 }).toBeGreaterThan(0);
   await second.locator("#terminal .xterm").click();
   expect(await runLine(second, "cat shared.txt")).toBe("from the first tab");
+});
+
+test("Ctrl-C in the first tab keeps the second tab waiting", async ({ context }) => {
+  const first = await context.newPage();
+  await openSite(first);
+  await runLine(first, "mkdir /apps/spin");
+  await runLine(first, `'export default command({ name: "spin", description: "Loops", params: {}, run() { for (;;) {} } });' | save /apps/spin/main.ts`);
+  const second = await context.newPage();
+  await second.goto(site.url);
+  await expect(second.locator("#status")).toContainText("Dream is open in another tab");
+  await first.bringToFront();
+  await first.locator("#terminal .xterm").click();
+  await pressCtrlCWhenAppRuns(first);
+  const before = await prompts(first);
+  await first.keyboard.type("spin");
+  await first.keyboard.press("Enter");
+  await expect.poll(() => screen(first)).toContain("Stopped: Ctrl-C ended the app");
+  await expect.poll(() => prompts(first), { timeout: 30_000 }).toBeGreaterThan(before);
+  await runLine(first, '"still the first tab" | save after.txt');
+  expect(await runLine(first, "cat after.txt")).toBe("still the first tab");
+  await expect(first.locator("#status")).not.toContainText("another tab");
+  await expect(second.locator("#status")).toContainText("Dream is open in another tab");
+  expect(await prompts(second)).toBe(0);
+  await first.close();
+  await expect.poll(() => prompts(second), { timeout: 30_000 }).toBeGreaterThan(0);
+  await second.locator("#terminal .xterm").click();
+  expect(await runLine(second, "cat after.txt")).toBe("still the first tab");
+});
+
+test("with no Web Locks (plain http on another host), Dream does not start, and says why", async ({ playwright, browserName }) => {
+  const port = new URL(site.url).port;
+  const browser = await playwright[browserName].launch(
+    browserName === "chromium"
+      ? { args: ["--host-resolver-rules=MAP dream.test 127.0.0.1"] }
+      : { firefoxUserPrefs: { "network.dns.localDomains": "dream.test" } },
+  );
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://dream.test:${port}/`);
+    await page.waitForFunction(() => window.dreamTerminal !== undefined);
+    expect(await page.evaluate(() => [isSecureContext, typeof navigator.locks])).toEqual([false, "undefined"]);
+    await expect(page.locator("#status")).toHaveText("Dream needs https or localhost to run in the browser.");
+    await expect.poll(() => screen(page)).toContain("Dream did not start: in the browser it needs https or localhost");
+    await expect(page.locator("body")).toHaveAttribute("data-host", "browser");
+    expect(await prompts(page)).toBe(0);
+  } finally {
+    await browser.close();
+  }
 });
 
 test("the coreutils and apps give what the native build gives", async ({ browser }) => {
@@ -202,16 +280,7 @@ test("Ctrl-C stops a running app: a new Worker goes on from the store", async ({
   await runLine(page, "mkdir /apps/spin");
   await runLine(page, `'export default command({ name: "spin", description: "Loops", params: {}, run() { for (;;) {} } });' | save /apps/spin/main.ts`);
   const before = await prompts(page);
-  await page.evaluate(() => {
-    const keys = document.querySelector("#terminal .xterm-helper-textarea");
-    new MutationObserver((_, observer) => {
-      if (document.body.dataset.app !== "running") return;
-      observer.disconnect();
-      const press = { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true, bubbles: true, cancelable: true };
-      keys.dispatchEvent(new KeyboardEvent("keydown", press));
-      keys.dispatchEvent(new KeyboardEvent("keyup", press));
-    }).observe(document.body, { attributes: true, attributeFilter: ["data-app"] });
-  });
+  await pressCtrlCWhenAppRuns(page);
   await page.keyboard.type("spin");
   await page.keyboard.press("Enter");
   await expect.poll(() => screen(page)).toContain("Stopped: Ctrl-C ended the app");

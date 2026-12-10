@@ -6,6 +6,7 @@ export class Stopped extends Error {
   constructor(module, why) {
     super(`${module} stopped: ${why}`);
     this.name = "Stopped";
+    this.why = why;
   }
 }
 
@@ -75,7 +76,7 @@ export class Guest {
       const len = Number(packed & 0xffffffffn);
       return decoder.decode(new Uint8Array(this.memory.buffer, place, len));
     } catch (e) {
-      const why = this.#panic ?? (e instanceof Stopped ? e.message : String(e));
+      const why = this.#panic ?? (e instanceof Stopped ? e.why : String(e));
       this.#panic = null;
       throw new Stopped(this.#name, why);
     }

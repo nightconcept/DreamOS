@@ -383,7 +383,6 @@ crates/drsh-quickjs/src/sandbox.rs	/// Count a new allocation (a null pointer is
 crates/drsh-quickjs/src/sandbox.rs	/// May `size` more bytes be allocated?
 crates/drsh-quickjs/src/sandbox.rs	/// Parse wire text. Each level of a value is up to three levels of JSON
 crates/drsh-quickjs/src/sandbox.rs	/// QuickJS's allocator, with the sandbox's memory limit. It refuses an
-crates/drsh-quickjs/src/sandbox.rs	/// The deepest native stack a script may use. Deep recursion throws a
 crates/drsh-quickjs/src/sandbox.rs	/// The definition from `describe`'s JSON text.
 crates/drsh-quickjs/src/sandbox.rs	/// The first line of `text`, at most 300 characters, with control
 crates/drsh-quickjs/src/sandbox.rs	/// The first place in the app's own script in a stack trace, like
@@ -396,7 +395,6 @@ crates/drsh-quickjs/src/sandbox.rs	/// The value types of the glue, to build val
 crates/drsh-quickjs/src/sandbox.rs	/// What the sandbox reads from `main.ts`, or the value of a call.
 crates/drsh-quickjs/src/sandbox.rs	/// Why a step failed: in QuickJS, or with an error for the app.
 crates/drsh-quickjs/src/sandbox.rs	/// `    at run (app.js:12:9)`, mapped back to `main.ts`.
-crates/drsh-quickjs/src/sandbox.rs	/// `RangeError` well before the thread's stack ends (see `lib.rs`).
 crates/drsh-quickjs/src/sandbox.rs	/// allocation that would pass the limit and records that it did, so that a
 crates/drsh-quickjs/src/sandbox.rs	/// characters shown as `?`.
 crates/drsh-quickjs/src/sandbox.rs	/// depth limit (128 levels).

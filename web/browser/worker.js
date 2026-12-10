@@ -6,8 +6,6 @@ const HOST_CALLS = { major: 1, minor: 0 };
 const MAX_EVENT_VALUE = 64 * 1024;
 const NO_SUPERVISOR =
   "Dream in the browser has no supervisor: it runs the kernel and the shell this page loaded, so kernel status, swaps and rollbacks need the native `dream`";
-const ANOTHER_TAB =
-  "Dream is open in another tab of this browser, and one tab at a time runs its computer. Close that tab, and this one starts.";
 
 const post = (message) => self.postMessage(message);
 const json = (value) => JSON.stringify(value);
@@ -38,8 +36,8 @@ class Supervisor {
     this.#size = size;
   }
 
-  static async boot({ modules, build, size, key }) {
-    const store = await BrowserStore.open();
+  static async boot({ modules, build, size, key, scope }) {
+    const store = await BrowserStore.open(scope);
     let supervisor = null;
     const kernel = Guest.start("kernel.wasm", modules.kernel, (guest) => ({
       dream_host: {
@@ -143,7 +141,7 @@ class Supervisor {
     } catch (e) {
       this.#engine = null;
       if (this.#down || !(e instanceof Stopped)) throw this.#down ?? e;
-      const crashed = { Crashed: `the app engine stopped (${e.message})` };
+      const crashed = { Crashed: e.why };
       return json(call.op === "load" ? { Err: crashed } : { value: { Err: crashed }, waited_ms: 0, turn_ms: null });
     } finally {
       post({ app: null });
@@ -264,33 +262,18 @@ self.onmessage = (event) => {
   }
 };
 
-async function run({ size, key }) {
-  let tried = false;
-  const boot = async () => {
-    tried = true;
-    try {
-      const [kernel, shell, engine, build] = await Promise.all([
-        compile(new URL("../wasm/kernel.wasm", import.meta.url)),
-        compile(new URL("../wasm/shell.wasm", import.meta.url)),
-        compile(new URL("../wasm/engine.wasm", import.meta.url)),
-        fetch(new URL("../build.json", import.meta.url)).then((r) => r.json()),
-      ]);
-      supervisor = await Supervisor.boot({ modules: { kernel, shell, engine }, build, size, key });
-      supervisor.start();
-      for (const message of early.splice(0)) supervisor.receive(message);
-    } catch (e) {
-      post({ failed: e instanceof Error ? e.message : String(e) });
-      return;
-    }
-    await new Promise(() => {});
-  };
-  if (!navigator.locks) {
-    await boot();
-    return;
+async function run({ size, key, scope }) {
+  try {
+    const [kernel, shell, engine, build] = await Promise.all([
+      compile(new URL("../wasm/kernel.wasm", import.meta.url)),
+      compile(new URL("../wasm/shell.wasm", import.meta.url)),
+      compile(new URL("../wasm/engine.wasm", import.meta.url)),
+      fetch(new URL("../build.json", import.meta.url)).then((r) => r.json()),
+    ]);
+    supervisor = await Supervisor.boot({ modules: { kernel, shell, engine }, build, size, key, scope });
+    supervisor.start();
+    for (const message of early.splice(0)) supervisor.receive(message);
+  } catch (e) {
+    post({ failed: e instanceof Error ? e.message : String(e) });
   }
-  await navigator.locks.request("dream-computer", { ifAvailable: true }, async (lock) => {
-    if (lock) await boot();
-    else post({ waiting: ANOTHER_TAB });
-  });
-  if (!tried) await navigator.locks.request("dream-computer", boot);
 }
