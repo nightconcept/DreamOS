@@ -98,6 +98,19 @@ const NEST = [
   " construct: () => new (chain(function () {}))() };",
   ' try { ops[args.kind](); return "ok"; } catch (e) { return "caught " + e.name; } } });',
 ].join("");
+const CHAIN = [
+  'export default command({ name: "chain", description: "Chains an iterator helper n deep",',
+  ' params: { kind: { type: "string", description: "Which helper" }, n: { type: "int", description: "How deep" } },',
+  " run(args) { const steps = { map: (it) => it.map((x) => x), filter: (it) => it.filter(() => true),",
+  " flatmap: (it) => it.flatMap((x) => [x]), take: (it) => it.take(5), drop: (it) => it.drop(0),",
+  " concat: (it) => Iterator.concat(it) }; let it = [1, 2, 3].values();",
+  " for (let i = 0; i < args.n; i++) it = steps[args.kind](it);",
+  ' try { return String(it.next().value); } catch (e) { return "caught " + e.name; } } });',
+].join("");
+const nestedApp = (name, body) =>
+  `export default command({ name: "${name}", description: "Nests", params: {}, run() { return ${body}; } });`;
+const TOODEEP = nestedApp("toodeep", `typeof ${"[".repeat(300)}${"]".repeat(300)}`);
+const ARRAYS = nestedApp("arrays", `typeof ${"[".repeat(100)}${"]".repeat(100)}`);
 const CATCHER = [
   'export default command({ name: "catcher", description: "Catches its own stack overflow", params: {},',
   ' run() { const f = (n) => f(n + 1) + 1; try { return f(0); } catch (e) { return "caught " + e.name; } } });',
@@ -178,6 +191,24 @@ const SAME_AS_NATIVE = [
   "nest --kind remove --n 8000",
   "nest --kind construct --n 300",
   "nest --kind construct --n 8000",
+  "mkdir /apps/chain",
+  `'${CHAIN}' | save /apps/chain/main.ts`,
+  "chain --kind map --n 2000",
+  "chain --kind map --n 10000",
+  "chain --kind filter --n 2000",
+  "chain --kind filter --n 10000",
+  "chain --kind flatmap --n 2000",
+  "chain --kind flatmap --n 10000",
+  "chain --kind concat --n 2000",
+  "chain --kind concat --n 10000",
+  "chain --kind take --n 300",
+  "chain --kind drop --n 300",
+  "mkdir /apps/toodeep",
+  "mkdir /apps/arrays",
+  `'${TOODEEP}' | save /apps/toodeep/main.ts`,
+  `'${ARRAYS}' | save /apps/arrays/main.ts`,
+  "toodeep",
+  "arrays",
   "1 + 1",
 ];
 
@@ -301,6 +332,21 @@ test("the coreutils and apps give what the native build gives", async ({ browser
     await dream.stop();
     removeHome(home);
   }
+});
+
+test("a take or drop chain deeper than the browser's stack throws a RangeError the app catches", async ({ page }) => {
+  await openSite(page);
+  await runLine(page, '"still here" | save kept.txt');
+  await runLine(page, "mkdir /apps/chain");
+  await runLine(page, `'${CHAIN}' | save /apps/chain/main.ts`);
+  expect(await runLine(page, "chain --kind take --n 300")).toBe("1");
+  for (const kind of ["take", "drop"]) {
+    for (const n of [2000, 10000]) {
+      expect(await runLine(page, `chain --kind ${kind} --n ${n}`), `${kind} ${n}`).toBe("caught RangeError");
+    }
+  }
+  expect(await runLine(page, "cat kept.txt")).toBe("still here");
+  expect(await runLine(page, "1 + 1")).toBe("2");
 });
 
 test("help says why agent RPC and MCP are left out", async ({ page }) => {

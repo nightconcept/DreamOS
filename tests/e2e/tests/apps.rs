@@ -1035,6 +1035,51 @@ fn deep_nesting_in_an_apps_source_is_an_error_and_the_server_keeps_running() -> 
 }
 
 #[test]
+fn a_main_ts_that_nests_past_256_levels_does_not_compile_and_says_the_limit() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    let too_deep = [
+        (
+            "functions",
+            format!("{}1{}", "(function(){return ".repeat(300), "})".repeat(300)),
+        ),
+        ("nots", format!("{}1", "!".repeat(300))),
+        (
+            "ifs",
+            format!("(() => {{ {}return 1; }})()", "if (1)\n".repeat(300)),
+        ),
+    ];
+    let fine = [
+        (
+            "arrays",
+            format!("typeof {}{}", "[".repeat(100), "]".repeat(100)),
+        ),
+        ("fewnots", format!("{}1", "!".repeat(200))),
+    ];
+    for (name, body) in too_deep.iter().chain(&fine) {
+        install(&dream, name, &deep_app(name, body))?;
+    }
+    let mut term = session(&dream)?;
+    for (name, _) in &too_deep {
+        let got = fails(
+            &mut term,
+            name,
+            "drsh::app::syntax",
+            &format!(
+                "the app `{name}` does not compile: main.ts nests more than 256 levels deep here, and an app may nest brackets, blocks and operators at most 256 levels deep"
+            ),
+        )?;
+        assert!(
+            got.contains(&format!("╭─[/apps/{name}/main.ts:")),
+            "{name}: {got}"
+        );
+        still_works(&mut term)?;
+    }
+    ok(&mut term, "arrays", "object")?;
+    ok(&mut term, "fewnots", "true")?;
+    Ok(())
+}
+
+#[test]
 fn patched_built_ins_change_only_the_apps_own_code() -> Result<(), Error> {
     let dream = Dream::start()?;
     install(
