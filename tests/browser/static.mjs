@@ -45,7 +45,7 @@ export function serveStatic(dir = webDir()) {
   return new Promise((ready) => {
     server.listen(0, "127.0.0.1", () => {
       const { port } = server.address();
-      ready({ url: `http://127.0.0.1:${port}/`, close: () => new Promise((done) => server.close(done)) });
+      ready({ url: `http://127.0.0.1:${port}/`, close: () => new Promise((done) => { server.close(done); server.closeAllConnections(); }) });
     });
   });
 }

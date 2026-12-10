@@ -203,10 +203,18 @@ test("Ctrl-C stops a running app: a new Worker goes on from the store", async ({
   await runLine(page, "mkdir /apps/spin");
   await runLine(page, `'export default command({ name: "spin", description: "Loops", params: {}, run() { for (;;) {} } });' | save /apps/spin/main.ts`);
   const before = await prompts(page);
+  await page.evaluate(() => {
+    const keys = document.querySelector("#terminal .xterm-helper-textarea");
+    new MutationObserver((_, observer) => {
+      if (document.body.dataset.app !== "running") return;
+      observer.disconnect();
+      const press = { key: "c", code: "KeyC", keyCode: 67, ctrlKey: true, bubbles: true, cancelable: true };
+      keys.dispatchEvent(new KeyboardEvent("keydown", press));
+      keys.dispatchEvent(new KeyboardEvent("keyup", press));
+    }).observe(document.body, { attributes: true, attributeFilter: ["data-app"] });
+  });
   await page.keyboard.type("spin");
   await page.keyboard.press("Enter");
-  await expect(page.locator("body")).toHaveAttribute("data-app", "running");
-  await page.keyboard.press("Control+C");
   await expect.poll(() => screen(page)).toContain("Stopped: Ctrl-C ended the app");
   await expect.poll(() => prompts(page), { timeout: 30_000 }).toBeGreaterThan(before);
   expect(await screen(page)).not.toContain("time_limit");
