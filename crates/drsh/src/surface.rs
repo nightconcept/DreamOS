@@ -92,6 +92,9 @@ pub fn check(value: &Value) -> Result<Checked, Refused> {
     check_as(value, false)
 }
 
+/// Check a surface built by `table --interactive` from command data. The
+/// markup and script-URL checks are skipped for its cells and column names;
+/// every other check still applies. The page only sets text on these nodes.
 pub fn check_data(value: &Value) -> Result<Checked, Refused> {
     check_as(value, true)
 }

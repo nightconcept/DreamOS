@@ -11,7 +11,7 @@ use crate::{AppError, AppSource, FsError};
 
 const BAD_TRANSITION: &str = "drsh::app::bad_transition";
 const BAD_STATE: &str = "drsh::app::bad_state";
-const NOT_RUNNING: &str = "drsh::app::not_running";
+pub(crate) const NOT_RUNNING: &str = "drsh::app::not_running";
 const RUNNING: &str = "drsh::app::running";
 const NOT_AN_APP: &str = "drsh::app::not_a_process";
 
