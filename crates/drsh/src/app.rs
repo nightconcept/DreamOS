@@ -44,9 +44,9 @@ pub use dream_kernel::budget::{CALL_TIME, LINE_TIME, MEMORY};
 /// The largest input (the args and the pipeline input together) of one
 /// call, in bytes of their JSON form (see `value.rs`): 4 MiB.
 pub const MAX_INPUT: usize = 4 * 1024 * 1024;
-/// The largest `main.ts`, in bytes: 64 KiB. The TypeScript compiler
-/// recurses once for each level of nesting, so this also bounds how deep
-/// an app's source can nest, inside the stack of the engine's thread.
+/// The largest `main.ts`, in bytes: 64 KiB. The engine also refuses a
+/// `main.ts` that nests more than 256 levels, before its TypeScript
+/// compiler, which recurses once for each level, runs.
 pub const MAX_SOURCE: usize = 64 * 1024;
 
 pub use dream_kernel::abi::AppSource;

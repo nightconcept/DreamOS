@@ -21,6 +21,8 @@ use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType};
 use oxc::transformer::{TransformOptions, Transformer};
 
+use crate::nesting::{self, MAX_NESTING};
+
 /// An app, compiled.
 pub struct Compiled {
     /// Plain JS, run as a strict global script.
@@ -95,6 +97,15 @@ fn first_error<'d>(
 
 /// Compile `main.ts`.
 pub fn compile(text: &str) -> Result<Compiled, AppError> {
+    if let Some(offset) = nesting::too_deep(text) {
+        return Err(syntax(
+            text,
+            format!(
+                "main.ts nests more than {MAX_NESTING} levels deep here, and an app may nest brackets, blocks and operators at most {MAX_NESTING} levels deep"
+            ),
+            u32::try_from(offset).ok(),
+        ));
+    }
     let (script, definer) = unexport(text)?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &script, SourceType::ts().with_script(true)).parse();

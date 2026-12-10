@@ -19,9 +19,10 @@ into DREAM_WASI_SDK_DIR (default target/wasi-sdk/), checked against its
 SHA-256, and unpacked there.
 
 QuickJS's C code is built with crates/drsh-quickjs/wasm/stack.h included first,
-so that its stack check ends deep C recursion (JSON.parse, JSON.stringify,
-Array.prototype.flat, Proxy chains, the parser) before the browser's own stack
-ends ("Browser build" in docs/repo/architecture.md).
+the stack protector on every function and an entry hook, so that every C frame
+counts in QuickJS's stack check, and its check ends any deep C recursion before
+the browser's own stack ends ("Browser build" in docs/repo/architecture.md).
+The build fails if a function the header names is not in the QuickJS source.
 Python stdlib only.
 """
 import argparse
@@ -29,6 +30,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -134,9 +136,36 @@ def cargo_env(flags, extra=None):
 
 
 def quickjs_cflags():
-    """The include, and the header's hash so that cargo rebuilds QuickJS when it changes."""
+    """The header, the flags it needs, and its hash so that cargo rebuilds QuickJS when it changes."""
     digest = hashlib.sha256(STACK_H.read_bytes()).hexdigest()[:16]
-    return f"-include {STACK_H} -DDREAM_STACK_H={digest}"
+    return f"-include {STACK_H} -DDREAM_STACK_H={digest} -fstack-protector-all -finstrument-function-entry-bare"
+
+
+def quickjs_source():
+    """quickjs.c of the rquickjs-sys that Cargo.lock pins."""
+    argv = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "wasm32-wasip1"]
+    proc = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=cargo_env([]))
+    if proc.returncode != 0:
+        fail(f"cargo metadata failed: {proc.stderr.strip()}")
+    for package in json.loads(proc.stdout)["packages"]:
+        if package["name"] == "rquickjs-sys":
+            return Path(package["manifest_path"]).parent / "quickjs" / "quickjs.c"
+    fail("Cargo.lock has no rquickjs-sys")
+
+
+def check_stack_h(source):
+    """Every function stack.h hooks or pads by name is in `source`, so none drops silently."""
+    header = STACK_H.read_text(encoding="utf-8")
+    names = re.findall(r'DREAM_PAD\("(\w+)", \d+\);', header)
+    names += re.findall(r"^#define (\w+)\(first, \.\.\.\)", header, re.MULTILINE)
+    text = source.read_text(encoding="utf-8", errors="replace")
+    missing = [name for name in names if not re.search(rf"^static \w[\w ]*\*?\s*{name}\(", text, re.MULTILINE)]
+    if not names or missing:
+        fail(
+            f"{STACK_H.relative_to(ROOT)} names {', '.join(missing) or 'no function'}, "
+            f"which {source} does not define: update the header for this QuickJS"
+        )
+    return names
 
 
 def build(target, sdk):
@@ -206,6 +235,7 @@ def main():
         target = ROOT / target
     out = args.out or target / "web"
     sdk = wasi_sdk(target)
+    check_stack_h(quickjs_source())
     assemble(out.resolve(), build(target, sdk))
 
 

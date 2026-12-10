@@ -37,6 +37,7 @@ mod fault;
 mod inert;
 #[cfg(feature = "module")]
 mod module;
+pub mod nesting;
 mod port;
 mod sandbox;
 
