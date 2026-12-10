@@ -116,3 +116,16 @@ impl Deadline {
         self.moved_end().saturating_duration_since(Instant::now())
     }
 }
+
+/// The time since it started, on the monotonic clock.
+pub struct Stopwatch(Instant);
+
+impl Stopwatch {
+    pub fn start() -> Stopwatch {
+        Stopwatch(Instant::now())
+    }
+
+    pub fn elapsed(&self) -> Duration {
+        self.0.elapsed()
+    }
+}

@@ -34,28 +34,41 @@
 mod clock;
 mod compile;
 mod fault;
+mod inert;
+#[cfg(feature = "module")]
+mod module;
 mod port;
 mod sandbox;
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
+#[cfg(not(target_family = "wasm"))]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::{Mutex, PoisonError};
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
 use std::time::Duration;
 
 use drsh::{AppError, AppInfo, AppSource, Env, Handler, Ran, Value};
 
-use crate::clock::{Deadline, Pause};
+#[cfg(not(target_family = "wasm"))]
+use crate::clock::Deadline;
+use crate::clock::Pause;
 use crate::compile::Compiled;
-pub use crate::port::{Caller, Port, Request};
+pub use crate::inert::inert;
+pub use crate::port::{Caller, Port, Request, Syscalls, run_app};
 use crate::sandbox::Sandbox;
 
 /// The stack of the thread that compiles and runs an app. oxc recurses once
 /// for each level of nesting in `main.ts`, and `main.ts` may have at most
 /// [`drsh::MAX_SOURCE`] bytes, so this is far more than the deepest source
 /// needs. It is only reserved: the pages are used as needed.
+#[cfg(not(target_family = "wasm"))]
 const STACK: usize = 256 * 1024 * 1024;
 
 /// How long past its time limit the caller waits for a call, which may be
@@ -65,6 +78,7 @@ pub const GRACE: Duration = Duration::from_millis(500);
 
 /// How long the caller waits for a call that Ctrl-C stopped to end, before
 /// it leaves its thread.
+#[cfg(not(target_family = "wasm"))]
 const STOP_GRACE: Duration = Duration::from_millis(100);
 
 /// The most threads of calls that the caller left ([`GRACE`]) and that
@@ -73,9 +87,11 @@ const STOP_GRACE: Duration = Duration::from_millis(100);
 pub const MAX_STUCK: usize = 4;
 
 /// The threads of calls that the caller left and that still run.
+#[cfg(not(target_family = "wasm"))]
 static STUCK: AtomicUsize = AtomicUsize::new(0);
 
 /// How often the caller checks for Ctrl-C while it waits.
+#[cfg(not(target_family = "wasm"))]
 const POLL: Duration = Duration::from_millis(20);
 
 /// Ctrl-C for the app calls of one session. The session raises it when
@@ -192,6 +208,7 @@ impl App {
 }
 
 /// Where the thread of a call is: running, left by its caller, or done.
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fate {
     Running,
@@ -203,6 +220,7 @@ enum Fate {
 /// it: at most its time limit and [`GRACE`], and only until Ctrl-C. A
 /// panic is an [`AppError::Crashed`]. `work` gets a flag that stops the
 /// sandbox at its next bytecode.
+#[cfg(not(target_family = "wasm"))]
 fn on_thread<T: Send + 'static>(
     env: &Env,
     interrupt: &Interrupt,
@@ -265,8 +283,29 @@ fn on_thread<T: Send + 'static>(
     }
 }
 
+/// Run `work` on the caller's thread: a WASM build has no threads. The
+/// sandbox's own time limit stops JS code; the host stops a long native
+/// built-in by ending the whole module (docs/decisions/0014).
+#[cfg(target_family = "wasm")]
+fn on_thread<T>(
+    _env: &Env,
+    interrupt: &Interrupt,
+    _pause: &Pause,
+    work: impl FnOnce(Arc<AtomicBool>) -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    if interrupt.is_raised() {
+        interrupt.mark_used();
+        return Err(AppError::Interrupted);
+    }
+    match catch_unwind(AssertUnwindSafe(|| work(Arc::new(AtomicBool::new(false))))) {
+        Ok(result) => result,
+        Err(panic) => Err(AppError::Crashed(panic_text(&*panic))),
+    }
+}
+
 /// Fail a call with `error`, and leave its thread to end on its own. It is
 /// counted in [`STUCK`] until it ends.
+#[cfg(not(target_family = "wasm"))]
 fn leave<T>(
     receive: &mpsc::Receiver<Result<T, AppError>>,
     fate: &Mutex<Fate>,
