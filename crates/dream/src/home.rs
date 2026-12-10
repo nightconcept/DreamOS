@@ -747,6 +747,7 @@ pub fn log_upgrade(computer: &Path, edit: impl FnOnce(&mut Vec<String>)) {
     let _one = UPGRADE_LOG_WRITE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _file = lock_upgrade_log(computer);
     let mut lines = upgrade_log(computer);
     edit(&mut lines);
     let start = lines.len().saturating_sub(MAX_UPGRADE_LOG);
@@ -759,6 +760,19 @@ pub fn log_upgrade(computer: &Path, edit: impl FnOnce(&mut Vec<String>)) {
     if let Err(e) = write_whole(&supervisor_dir(computer).join(UPGRADE_LOG), &text) {
         eprintln!("dream: cannot record the upgrade: {e}");
     }
+}
+
+fn lock_upgrade_log(computer: &Path) -> Option<File> {
+    let dir = supervisor_dir(computer);
+    fs::create_dir_all(&dir).ok()?;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("log.lock"))
+        .ok()?;
+    file.lock().ok()?;
+    Some(file)
 }
 
 fn write_whole(path: &Path, text: &str) -> Result<(), String> {
