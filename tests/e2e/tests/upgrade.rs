@@ -524,7 +524,6 @@ fn refused_calls_during_an_upgrade_never_erase_the_launchers_record() -> Result<
                     .to_owned();
                 let record = outcome(&dream, &id)?;
                 assert_eq!(record["outcome"], "upgraded", "round {round}: {record}");
-                std::thread::sleep(Duration::from_secs(1));
                 Ok(id)
             });
             stop.store(true, Ordering::Relaxed);
