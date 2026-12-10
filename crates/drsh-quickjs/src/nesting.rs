@@ -14,7 +14,16 @@
 //! `?` and `:`), `<` (type arguments) and the statements that take one
 //! statement (`if`, `for`, `while`, `do`, `with`). Those tokens count until
 //! their expression ends: at `;`, `,`, the bracket that holds them, or a
-//! line break after a value.
+//! line break after a value when the next line starts with a name or a
+//! literal, which cannot go on with the expression.
+//!
+//! The count may be higher than oxc's depth, never lower. Where a `/` could
+//! start a regular expression or be a division (after `}`, `>`, `of`,
+//! `satisfies` or `keyof`), and the text up to the next `/` holds more than
+//! names, the scan follows both readings, at most [`MAX_FORKS`] times in one
+//! file; past that the file does not compile.
+
+use std::cell::Cell;
 
 /// The deepest an app's `main.ts` may nest, counted as this module says.
 /// The browser's stack ends inside oxc from about 700 (nested function
@@ -22,9 +31,13 @@
 /// from 200 to 400.
 pub const MAX_NESTING: usize = 256;
 
+/// How many unsure `/` one file may have whose two readings differ.
+pub const MAX_FORKS: usize = 16;
+
 /// The byte offset in `text` where it first nests past [`MAX_NESTING`].
 pub fn too_deep(text: &str) -> Option<usize> {
-    let mut scan = Scan::new(text.as_bytes());
+    let forks = Cell::new(0);
+    let mut scan = Scan::new(text.as_bytes(), &forks);
     scan.run().err()
 }
 
@@ -32,17 +45,20 @@ pub fn too_deep(text: &str) -> Option<usize> {
 enum Prev {
     Operand,
     Operator,
-    BlockEnd,
+    Unsure,
 }
 
+#[derive(Clone)]
 struct Level {
     chain: usize,
     header: bool,
     template: bool,
 }
 
+#[derive(Clone)]
 struct Scan<'a> {
     bytes: &'a [u8],
+    forks: &'a Cell<usize>,
     at: usize,
     start: usize,
     levels: Vec<Level>,
@@ -51,12 +67,15 @@ struct Scan<'a> {
     header_next: bool,
     after_dot: bool,
     line_break: bool,
+    after_gt: bool,
 }
 
 const CHAINS: [&str; 12] = [
     "typeof", "void", "delete", "await", "new", "yield", "keyof", "if", "for", "while", "do",
     "with",
 ];
+const UNSURE: [&str; 3] = ["of", "satisfies", "keyof"];
+const CONTINUE: [&str; 4] = ["in", "instanceof", "as", "satisfies"];
 const HEADERS: [&str; 4] = ["if", "for", "while", "with"];
 const BEFORE_VALUE: [&str; 9] = [
     "return",
@@ -85,9 +104,10 @@ fn is_word_byte(b: u8) -> bool {
 }
 
 impl<'a> Scan<'a> {
-    fn new(bytes: &'a [u8]) -> Scan<'a> {
+    fn new(bytes: &'a [u8], forks: &'a Cell<usize>) -> Scan<'a> {
         Scan {
             bytes,
+            forks,
             at: 0,
             start: 0,
             levels: vec![Level {
@@ -100,6 +120,7 @@ impl<'a> Scan<'a> {
             header_next: false,
             after_dot: false,
             line_break: false,
+            after_gt: false,
         }
     }
 
@@ -185,7 +206,8 @@ impl<'a> Scan<'a> {
     }
 
     fn token(&mut self, b: u8) -> Result<(), usize> {
-        if self.line_break && self.prev != Prev::Operator {
+        let after_gt = std::mem::replace(&mut self.after_gt, false);
+        if self.line_break && self.prev != Prev::Operator && !after_gt && self.starts_statement(b) {
             self.end_chain();
         }
         self.line_break = false;
@@ -209,7 +231,7 @@ impl<'a> Scan<'a> {
                 match self.close() {
                     Some(level) if level.template => self.template()?,
                     Some(level) if level.header => self.prev = Prev::Operator,
-                    _ if b == b'}' => self.prev = Prev::BlockEnd,
+                    _ if b == b'}' => self.prev = Prev::Unsure,
                     _ => self.prev = Prev::Operand,
                 }
             }
@@ -226,11 +248,67 @@ impl<'a> Scan<'a> {
                     self.chain()?;
                 }
             }
+            b'/' if self.prev == Prev::Unsure => self.unsure_slash()?,
             b'/' => self.regex(),
             _ if is_word_byte(b) && b != b'#' || b == b'#' && is_word_byte(self.peek(1)) => {
                 self.word(after_dot, header_next)?;
             }
             _ => self.punctuator()?,
+        }
+        Ok(())
+    }
+
+    fn starts_statement(&self, b: u8) -> bool {
+        match b {
+            b'\'' | b'"' | b'0'..=b'9' => true,
+            _ if is_word_byte(b) && b != b'\\' => {
+                let end = self.bytes[self.at..]
+                    .iter()
+                    .position(|&c| !is_word_byte(c))
+                    .map_or(self.bytes.len(), |n| self.at + n);
+                let word = std::str::from_utf8(&self.bytes[self.at..end]).unwrap_or("");
+                !CONTINUE.contains(&word)
+            }
+            _ => false,
+        }
+    }
+
+    fn regex_end(&self) -> Option<usize> {
+        let mut at = self.at + 1;
+        let mut class = false;
+        while let Some(&c) = self.bytes.get(at) {
+            match c {
+                b'\\' => at += 1,
+                b'\n' | b'\r' => return None,
+                b'[' => class = true,
+                b']' => class = false,
+                b'/' if !class => return Some(at),
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    }
+
+    fn unsure_slash(&mut self) -> Result<(), usize> {
+        let plain = |c: &u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b' ' | b'.');
+        if let Some(end) = self.regex_end()
+            && !self.bytes[self.at + 1..end].iter().all(plain)
+        {
+            let used = self.forks.get();
+            if used >= MAX_FORKS {
+                return Err(self.start);
+            }
+            self.forks.set(used + 1);
+            let mut other = self.clone();
+            other.regex();
+            other.run()?;
+        }
+        self.at += 1;
+        self.prev = Prev::Operator;
+        if self.peek(0) == b'=' {
+            self.at += 1;
+            self.chain()?;
         }
         Ok(())
     }
@@ -330,11 +408,17 @@ impl<'a> Scan<'a> {
             return Ok(());
         }
         if CHAINS.contains(&word) {
-            self.prev = Prev::Operator;
+            self.prev = if UNSURE.contains(&word) {
+                Prev::Unsure
+            } else {
+                Prev::Operator
+            };
             self.header_next = HEADERS.contains(&word) || word == "await" && header_next;
             return self.chain();
         }
-        self.prev = if BEFORE_VALUE.contains(&word) {
+        self.prev = if UNSURE.contains(&word) {
+            Prev::Unsure
+        } else if BEFORE_VALUE.contains(&word) {
             Prev::Operator
         } else {
             Prev::Operand
@@ -371,7 +455,8 @@ impl<'a> Scan<'a> {
                 Ok(())
             }
             ">" => {
-                self.prev = Prev::Operand;
+                self.prev = Prev::Unsure;
+                self.after_gt = true;
                 Ok(())
             }
             "!" | "++" | "--" | "+" | "-" | "~" | "..." => {

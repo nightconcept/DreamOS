@@ -38,7 +38,7 @@ const GLUE: &str = include_str!("glue.js");
 const MAX_STACK: usize = 384 * 1024;
 /// The same, for `engine.wasm` (docs/decisions/0014).
 #[cfg(target_family = "wasm")]
-const MAX_STACK: usize = 136 * 1024;
+const MAX_STACK: usize = 170 * 1024;
 
 /// The largest safe integer in JS (2^53 - 1).
 const MAX_SAFE: i64 = 9_007_199_254_740_991;

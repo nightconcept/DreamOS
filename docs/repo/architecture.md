@@ -907,8 +907,8 @@ paths are relative, so the site also works below a path.
   browser build has no supervisor. A trap in the engine (a panic) fails
   that app call (`the app engine failed`), and a new instance takes the next.
   QuickJS's stack limit (`MAX_STACK` in `sandbox.rs`) is 384 KiB natively
-  and 136 KiB in `engine.wasm`, where it counts the shadow stack in linear
-  memory: either way about 450 to 500 plain JS calls nest, and deep
+  and 170 KiB in `engine.wasm`, where it counts the shadow stack in linear
+  memory: either way about 500 to 560 plain JS calls nest, and deep
   recursion throws a `RangeError` the app can catch before the browser's
   own stack ends, in Chromium and Firefox alike. Each C frame also takes
   room on the browser's stack, which QuickJS cannot see. So QuickJS is
@@ -933,26 +933,35 @@ paths are relative, so the site also works below a path.
     QuickJS source that Cargo.lock pins, so an upgrade that renames one
     cannot drop its hook silently.
 
-  The 48 bytes, the pads and the 136 KiB were sized by measuring the
-  shadow stack in use when the browser's stack ends, with no limit, for
-  every recursion the reviews found, at two frame sizes (which gives the
-  number of frames per level). With these values QuickJS's check fires at
-  most two thirds of the way to the browser's limit in Chromium (the
-  tighter browser) for each of them, and much earlier in Firefox. The
-  depths where the `RangeError` comes (the last that works, measured):
+  The 48 bytes and the pads were sized by measuring the shadow stack in
+  use when the browser's stack ends, with no limit, for every recursion
+  the reviews found, at two frame sizes (which gives the number of frames
+  per level). At a 136 KiB limit QuickJS's check fired at most two thirds
+  of the way to the browser's limit in Chromium (the tighter browser) for
+  each of them. The limit is now 170 KiB, so that an app can recurse
+  through array callbacks over any value drsh holds (128 levels): the
+  check fires at most about five sixths of the way, and much earlier in
+  Firefox. Every review probe (r2 to r4, both browsers) throws the
+  `RangeError` and none ends the engine. The depths where the `RangeError`
+  comes (the last that works, measured):
 
   | Recursion | Native | `engine.wasm` (Chromium and Firefox alike) |
   |---|---|---|
-  | Plain JS calls | 508 | 449 |
-  | `JSON.parse` of nested arrays | 3,945 | 2,109 |
-  | `JSON.parse` with a reviver | 1,493 | 1,415 |
-  | `JSON.stringify` | 1,396 | 1,063 |
-  | `Array.prototype.flat(Infinity)` | 1,328 | 1,210 |
-  | A chain of Proxies: `getPrototypeOf`, `has`, `ownKeys`, `defineProperty`, `deleteProperty`, `new` | 571 to 5,976 | 356 to 1,063 |
-  | A chain of Proxies: `isExtensible`, `preventExtensions`, `setPrototypeOf`, `getOwnPropertyDescriptor` | none: 40,000 works | 532 to 2,128 |
-  | A chain of iterator helpers (`map`, `filter`, `flatMap`) | 1,190 | 654 |
-  | A chain of `take` or `drop` | none: 40,000 works | 654 |
-  | A chain of `Iterator.concat` | 1,591 | 937 |
+  | Plain JS calls | 508 | 564 |
+  | `JSON.parse` of nested arrays | 3,945 | 2,657 |
+  | `JSON.parse` with a reviver | 1,493 | 1,782 |
+  | `JSON.stringify` | 1,396 | 1,337 |
+  | `Array.prototype.flat(Infinity)` | 1,328 | 1,529 |
+  | A chain of Proxies: `getPrototypeOf`, `has`, `ownKeys`, `defineProperty`, `deleteProperty`, `new` | 571 to 5,976 | 447 to 1,339 |
+  | A chain of Proxies: `isExtensible`, `preventExtensions`, `setPrototypeOf`, `getOwnPropertyDescriptor` | none: 40,000 works | 669 to 2,678 |
+  | A chain of iterator helpers (`map`, `filter`, `flatMap`) | 1,190 | 822 |
+  | A chain of `take` or `drop` | none: 40,000 works | 823 |
+  | A chain of `Iterator.concat` | 1,591 | 1,185 |
+  | Recursion through an array callback (`map`, `forEach`, `reduce`, `Array.from`, `flatMap`) | 136 to 144 | 140 to 152 |
+
+  So an app that walks a 127-level `from json` value (the deepest drsh
+  takes) with `reduce` or `map` recursion gives the same result in both
+  builds; `SAME_AS_NATIVE` checks it.
 
   The frames cost time as well: a CPU-bound app line takes about a
   quarter longer in `engine.wasm` than without them.
@@ -969,14 +978,22 @@ paths are relative, so the site also works below a path.
   So `compile.rs` counts how deep `main.ts` nests before oxc runs
   (`nesting.rs`), in both builds: one level for each open bracket, and one
   for each prefix or right-associative operator or one-statement keyword
-  until its expression ends. Past 256 levels the app does not compile
-  (`drsh::app::syntax`: "main.ts nests more than 256 levels deep here …",
-  at that place in `main.ts`). The worst shape measured ends Chromium's
-  stack at about 700 of these levels; the largest file in the repo's
-  dependencies (minified bundles included) nests 105. Below 256, QuickJS's
-  own parser still throws a `RangeError` for some shapes sooner in
-  `engine.wasm` than natively (about 200 nested arrays, 128 nested template
-  literals), as for any depth between the two builds' limits.
+  until its expression ends (`;`, `,`, its bracket, or a line break after
+  a value when the next line starts with a name or a literal). Past 256
+  levels the app does not compile (`drsh::app::syntax`: "main.ts nests
+  more than 256 levels deep here …", at that place in `main.ts`). The
+  count may be higher than oxc's depth, never lower: a chain of `?`, `:`,
+  `=` or `**` split over lines still counts, and where a `/` may start a
+  regular expression or be a division (after `}`, `>`, `of`, `satisfies`
+  or `keyof`) and the text up to the next `/` holds more than names, the
+  scan follows both readings. A file with more than 16 such places does
+  not compile either. The worst shape measured ends Chromium's stack at
+  about 700 of these levels; the largest file in the repo's dependencies
+  (minified bundles included) nests 105, and none of about 9,000 `.js` and
+  `.ts` files under 64 KiB on the dev machine is refused. Below 256,
+  QuickJS's own parser still throws a `RangeError` for some shapes sooner
+  in `engine.wasm` than natively (about 200 nested arrays, 128 nested
+  template literals), as for any depth between the two builds' limits.
 - **The watchdog** is the page (decision 0014): the Worker says when an
   app call starts, with its time limit. Past the limit and 1 s (a long
   native built-in), or on Ctrl-C while an app runs, the page ends the Worker

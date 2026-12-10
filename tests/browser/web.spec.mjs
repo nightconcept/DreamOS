@@ -45,9 +45,10 @@ async function openSite(page, url = site.url) {
   await page.locator("#terminal .xterm").click();
 }
 
-async function runLine(page, line) {
+async function runLine(page, line, { insert = false } = {}) {
   const before = await prompts(page);
-  await page.keyboard.type(line);
+  if (insert) await page.keyboard.insertText(line);
+  else await page.keyboard.type(line);
   await page.keyboard.press("Enter");
   await expect.poll(() => prompts(page), { timeout: 20_000 }).toBe(before + 1);
   const lines = await screenLines(page);
@@ -111,6 +112,25 @@ const nestedApp = (name, body) =>
   `export default command({ name: "${name}", description: "Nests", params: {}, run() { return ${body}; } });`;
 const TOODEEP = nestedApp("toodeep", `typeof ${"[".repeat(300)}${"]".repeat(300)}`);
 const ARRAYS = nestedApp("arrays", `typeof ${"[".repeat(100)}${"]".repeat(100)}`);
+const WALK = [
+  'export default command({ name: "walk", description: "Walks a nested list or tree",',
+  ' params: { kind: { type: "string", description: "How to walk" }, n: { type: "int", default: 0, description: "How deep a tree" } },',
+  " run(args, input) { const depth = { reduce: (a) => (Array.isArray(a) ? a.reduce((m, x) => Math.max(m, 1 + depth.reduce(x)), 1) : 0),",
+  " map: (a) => (Array.isArray(a) ? 1 + Math.max(0, ...a.map(depth.map)) : 0) };",
+  " const size = (t) => 1 + t.c.map(size).reduce((a, b) => a + b, 0);",
+  " try { if (args.kind === \"tree\") { let t = { c: [] }; for (let i = 0; i < args.n; i++) t = { c: [t] }; return size(t); }",
+  ' return depth[args.kind](input); } catch (e) { return "caught " + e.name; } } });',
+].join("");
+const LIST127 = `'${"[".repeat(127)}${"]".repeat(127)}' | from json`;
+const BYPASSES = (n) => ({
+  [`ternary${n}`]: "1\\n?1\\n:".repeat(n) + "1",
+  [`assign${n}`]: "(" + "globalThis.a\\n=".repeat(n) + "1)",
+  [`power${n}`]: "1\\n**".repeat(n) + "1",
+  [`slashparen${n}`]: "{} / " + "(".repeat(n) + "1" + ")".repeat(n) + " / 1",
+  [`slashfn${n}`]: "{} / " + "(function(){return ".repeat(n) + "1" + "})".repeat(n) + " / 1",
+});
+const bypassApp = (name, expr) =>
+  `export default command({ name: '${name}', description: 'Nests', params: {}, run() { const v = ${expr}; return typeof v; } });`;
 const CATCHER = [
   'export default command({ name: "catcher", description: "Catches its own stack overflow", params: {},',
   ' run() { const f = (n) => f(n + 1) + 1; try { return f(0); } catch (e) { return "caught " + e.name; } } });',
@@ -209,6 +229,11 @@ const SAME_AS_NATIVE = [
   `'${ARRAYS}' | save /apps/arrays/main.ts`,
   "toodeep",
   "arrays",
+  "mkdir /apps/walk",
+  `'${WALK}' | save /apps/walk/main.ts`,
+  `${LIST127} | walk --kind reduce`,
+  `${LIST127} | walk --kind map`,
+  "walk --kind tree --n 128",
   "1 + 1",
 ];
 
@@ -327,6 +352,10 @@ test("the coreutils and apps give what the native build gives", async ({ browser
       self: "undefined",
     });
     expect(await runLine(web, "snoop")).toContain("drsh::sys::denied");
+    for (const page of [native, web]) {
+      expect(await runLine(page, `${LIST127} | walk --kind reduce`)).toBe("127");
+      expect(await runLine(page, `${LIST127} | walk --kind map`)).toBe("127");
+    }
     expect(await runLine(web, "ls | where size > 10b | wordcount | get words | math sum")).toMatch(/^\d+$/);
   } finally {
     await dream.stop();
@@ -346,6 +375,22 @@ test("a take or drop chain deeper than the browser's stack throws a RangeError t
     }
   }
   expect(await runLine(page, "cat kept.txt")).toBe("still here");
+  expect(await runLine(page, "1 + 1")).toBe("2");
+});
+
+test("a main.ts that nests past 256 levels across lines or between slashes does not compile", async ({ page }) => {
+  test.setTimeout(240_000);
+  const flat = (text) => text.replace(/\s+/g, "");
+  for (const n of [300, 3000]) {
+    for (const [name, expr] of Object.entries(BYPASSES(n))) {
+      await openSite(page);
+      await runLine(page, `mkdir /apps/${name}`);
+      await runLine(page, `"${bypassApp(name, expr)}" | save /apps/${name}/main.ts`, { insert: true });
+      const got = flat(await runLine(page, name));
+      expect(got, name).toContain("Error:drsh::app::syntax");
+      expect(got, name).toContain(flat(`the app \`${name}\` does not compile: main.ts nests more than 256 levels deep here`));
+    }
+  }
   expect(await runLine(page, "1 + 1")).toBe("2");
 });
 
