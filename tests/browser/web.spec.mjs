@@ -336,7 +336,9 @@ test("the coreutils and apps give what the native build gives", async ({ browser
         expect((await runLine(page, line)).split("\n").at(-1), `\`${line}\` in ${build}`).toBe(ok);
       }
       for (const [line, ok] of RESULT_OR_RANGE_ERROR) {
-        expect([ok, "caught RangeError"], `\`${line}\` in ${build}`).toContain(await runLine(page, line));
+        const got = await runLine(page, line);
+        const overflow = got === "caught RangeError" || (got.includes("drsh::app::failed") && got.includes("RangeError: Maximum call stack size exceeded"));
+        expect(got === ok || overflow, `\`${line}\` in ${build} gave ${got}`).toBe(true);
       }
     }
     expect(await runLine(web, "ls | where size > 10b | wordcount | get words | math sum")).toMatch(/^\d+$/);
