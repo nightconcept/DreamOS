@@ -906,11 +906,12 @@ paths are relative, so the site also works below a path.
   and audited it. `kernel status` and `kernel rollback` say that the
   browser build has no supervisor. A trap in the engine (a panic) fails
   that app call (`the app engine failed`), and a new instance takes the next.
-  QuickJS's stack limit (`MAX_STACK` in `sandbox.rs`) is 384 KiB natively
+  QuickJS's stack limit (`MAX_STACK` in `sandbox.rs`) is 1 MiB natively
   and 170 KiB in `engine.wasm`, where it counts the shadow stack in linear
-  memory: either way about 500 to 560 plain JS calls nest, and deep
-  recursion throws a `RangeError` the app can catch before the browser's
-  own stack ends, in Chromium and Firefox alike. Each C frame also takes
+  memory. In both builds deep recursion throws a `RangeError` the app can
+  catch and never ends the engine: natively well before the call thread's
+  256 MiB stack ends, and in `engine.wasm` before the browser's own stack
+  ends, in Chromium and Firefox alike. Each C frame also takes
   room on the browser's stack, which QuickJS cannot see. So QuickJS is
   built with `crates/drsh-quickjs/wasm/stack.h` included first, with
   `-fstack-protector-all` and `-finstrument-function-entry-bare`
@@ -943,35 +944,45 @@ paths are relative, so the site also works below a path.
   check fires at most about five sixths of the way, and much earlier in
   Firefox. Every review probe (r2 to r4, both browsers) throws the
   `RangeError` and none ends the engine. The depths where the `RangeError`
-  comes (the last that works, measured):
+  comes in `engine.wasm` (the last that works, measured):
 
-  | Recursion | Native | `engine.wasm` (Chromium and Firefox alike) |
-  |---|---|---|
-  | Plain JS calls | 508 | 564 |
-  | `JSON.parse` of nested arrays | 3,945 | 2,657 |
-  | `JSON.parse` with a reviver | 1,493 | 1,782 |
-  | `JSON.stringify` | 1,396 | 1,337 |
-  | `Array.prototype.flat(Infinity)` | 1,328 | 1,529 |
-  | A chain of Proxies: `getPrototypeOf`, `has`, `ownKeys`, `defineProperty`, `deleteProperty`, `new` | 571 to 5,976 | 447 to 1,339 |
-  | A chain of Proxies: `isExtensible`, `preventExtensions`, `setPrototypeOf`, `getOwnPropertyDescriptor` | none: 40,000 works | 669 to 2,678 |
-  | A chain of iterator helpers (`map`, `filter`, `flatMap`) | 1,190 | 822 |
-  | A chain of `take` or `drop` | none: 40,000 works | 823 |
-  | A chain of `Iterator.concat` | 1,591 | 1,185 |
-  | Recursion through an array callback (`map`, `forEach`, `reduce`, `Array.from`, `flatMap`) | 136 to 144 | 140 to 152 |
+  | Recursion | `engine.wasm` (Chromium and Firefox alike) |
+  |---|---|
+  | Plain JS calls | 564 |
+  | `JSON.parse` of nested arrays | 2,657 |
+  | `JSON.parse` with a reviver | 1,782 |
+  | `JSON.stringify` | 1,337 |
+  | `Array.prototype.flat(Infinity)` | 1,529 |
+  | A chain of Proxies: `getPrototypeOf`, `has`, `ownKeys`, `defineProperty`, `deleteProperty`, `new` | 447 to 1,339 |
+  | A chain of Proxies: `isExtensible`, `preventExtensions`, `setPrototypeOf`, `getOwnPropertyDescriptor` | 669 to 2,678 |
+  | A chain of iterator helpers (`map`, `filter`, `flatMap`) | 822 |
+  | A chain of `take` or `drop` | 823 |
+  | A chain of `Iterator.concat` | 1,185 |
+  | Recursion through an array callback (`map`, `forEach`, `reduce`, `Array.from`, `flatMap`) | 140 to 152 |
 
-  So an app that walks a 127-level `from json` value (the deepest drsh
-  takes) with `reduce` or `map` recursion gives the same result in both
-  builds; `SAME_AS_NATIVE` checks it.
+  The two builds do not fail at the same depth, and no one limit makes
+  them: native frames differ in size by platform, compiler and build (CI's
+  Linux runner uses more stack per call than the dev machine, so at a
+  384 KiB native limit a 127-level walk threw there and worked here). So
+  the native limit stays at 1 MiB, the value known good on Linux, macOS
+  and Windows, and the gap is documented, not closed. It runs in both
+  directions: natively most recursions go deeper than in `engine.wasm`
+  (a `take` or `drop` chain has no check natively and runs as deep as its
+  thread's stack), and below 256 levels QuickJS's parser gives up sooner
+  in `engine.wasm` (see below); which build goes deeper for a given
+  recursion can change with the platform. An app should not count on a
+  depth between the two builds' limits.
+
+  What both builds promise, and the browser tests check: every value drsh
+  can hold round-trips, and an app that walks a 127-level `from json`
+  value (the deepest drsh takes) with `reduce` or `map` recursion, or a
+  128-level tree, gives the same result (`IN_EVERY_BUILD` in
+  `tests/browser/web.spec.mjs`). Deeper recursion (`RESULT_OR_RANGE_ERROR`,
+  at 300 to 10,000 levels) gives either the result or a caught
+  `RangeError` in each build, never an engine kill.
 
   The frames cost time as well: a CPU-bound app line takes about a
   quarter longer in `engine.wasm` than without them.
-
-  `SAME_AS_NATIVE` in `tests/browser/web.spec.mjs` runs these at depths
-  either side of both builds' limits (300 or 1,000 or 2,000, and 8,000 or
-  10,000) and wants the same result. A depth between the two builds'
-  limits works in one and throws in the other: a `take` or `drop` chain
-  has no check natively and runs as deep as its thread's stack, so it
-  works natively past 2,000 and throws a `RangeError` in the browser.
 - **Source nesting.** oxc parses `main.ts` by recursive descent with no
   depth check, and its frames are on the browser's stack too: nested
   function expressions end Chromium's stack from about 350 levels.

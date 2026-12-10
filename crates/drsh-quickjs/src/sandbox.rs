@@ -29,14 +29,14 @@ use crate::port::{self, Caller, Port, Request};
 const GLUE: &str = include_str!("glue.js");
 
 /// The deepest stack a script may use: past it QuickJS throws a `RangeError`
-/// the app can catch, well before the thread's stack ends (see `lib.rs`). In
-/// `engine.wasm` QuickJS counts the shadow stack in linear memory, where
-/// `wasm/stack.h` makes every C frame count, so any deep C recursion stops
-/// there before the browser's own stack ends: about the same depths in both
-/// builds (docs/decisions/0014).
+/// the app can catch, well before the thread's stack ends (see `lib.rs`).
+/// Depths differ by platform, so the builds do not match (docs/decisions/0014).
 #[cfg(not(target_family = "wasm"))]
-const MAX_STACK: usize = 384 * 1024;
-/// The same, for `engine.wasm` (docs/decisions/0014).
+const MAX_STACK: usize = 1024 * 1024;
+/// The same, for `engine.wasm`: QuickJS counts the shadow stack in linear
+/// memory, where `wasm/stack.h` makes every C frame count, so deep C
+/// recursion stops before the browser's own stack ends. The depths differ
+/// from the native build's (docs/decisions/0014).
 #[cfg(target_family = "wasm")]
 const MAX_STACK: usize = 170 * 1024;
 
