@@ -67,7 +67,10 @@ done.
 ### Swaps
 
 Build the candidate and its receipt with `just kernel-release` (the full
-suite runs; `DREAM_RELEASE_KEY=<seed file>` also signs the shell), then,
+suite runs; `DREAM_RELEASE_KEY=<seed file>` also signs the shell), or with
+`just kernel-release-start` and then `just kernel-release-wait` until it
+exits 0 (it prints `the kernel release passed`; 2 means it still runs),
+then,
 with the token and the key in `$DREAM_HOME/admin`:
 
 ```sh

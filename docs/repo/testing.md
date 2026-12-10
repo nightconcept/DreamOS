@@ -101,6 +101,13 @@ them per version against the candidate (`DREAM_TEST_KERNEL`, debug
 builds only) and writes the outcome into its receipt. A new ABI version
 adds its own `abi_<major>_<minor>_` tests.
 
+`tests/e2e/tests/self_hosting.rs` is the self-hosting demo (F9-05,
+[self-hosting.md](self-hosting.md)): the stand-in, told through the chat
+box, works in a copy of the crates whose `kernel-release` is test-sized
+(it builds the edited kernel into `target/self-hosting/`, runs the
+kernel's unit tests and the golden tests against it, and writes the
+receipt), so the run takes about a minute.
+
 ## Flake check for start-error tests
 
 A test where dream must fail at startup gets dream's full stderr in the

@@ -31,10 +31,14 @@ token, 409 when another `dream chat` is attached.
 that checkout with the file tools (confined to it by `--restricted`) and
 `Bash` for the exact commands `just <recipe>` and `mise exec -- just
 <recipe>` of `build`, `check`, `test`, `fmt`, `lint`, `ready`,
-`kernel-release` and `kernel-stage` only (no argument or option: `sh just
---command id` is refused), and `DREAM_HOME` in its
-environment, so `just kernel-release` and `just kernel-stage` (`dream
-stage target/kernel/kernel.wasm`, as the administrator) work from the box.
+`kernel-release`, `kernel-release-start`, `kernel-release-wait` and
+`kernel-stage` only (no argument or option: `sh just --command id` is
+refused), and `DREAM_HOME` in its environment, so `just kernel-release`
+(or, within a tool call's time limit, `just kernel-release-start` and
+then `just kernel-release-wait` until it exits 0) and `just kernel-stage`
+(`dream stage target/kernel/kernel.wasm`, as the administrator) work from
+the box. The whole self-hosting loop, scripted end to end, is
+`tests/e2e/tests/self_hosting.rs` (see `docs/repo/self-hosting.md`).
 The box shows `repo mode <path>` under its head, and the corner button has
 a warning border and dot. `dream chat --repo <not a folder>` prints
 `dream: --repo <path> is not a folder` and exits 1.
