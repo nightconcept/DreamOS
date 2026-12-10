@@ -17,7 +17,9 @@ pub const VERSIONS: [&str; 2] = ["2025-11-25", "2025-06-18"];
 
 const VERSION_HEADER: &str = "mcp-protocol-version";
 
-const INSTRUCTIONS: &str = "Dream is a virtual computer with its own filesystem (/home, /apps, /sys, /config, /tmp) and shell, drsh. Act on it only through these tools, never through the host's files. dream_run runs one drsh line in the agents' session; its folder and variables carry over between calls. Run `help` for the commands, and `help agents` to build a tool.";
+const INSTRUCTIONS: &str = "Dream is a virtual computer with its own filesystem (/home, /apps, /sys, /config, /tmp) and shell, drsh. Act on it only through these tools, never through the host's files. dream_run runs one drsh line in the agents' session; its folder and variables carry over between calls. dream_app_send and dream_app_state talk to an app with a state that `run <app>` started. Run `help` for the commands, and `help agents` to build a tool.";
+
+const ANY_JSON: [&str; 1] = ["msg"];
 
 struct Tool {
     name: &'static str,
@@ -26,7 +28,7 @@ struct Tool {
     params: &'static [(&'static str, &'static str, bool)],
 }
 
-const TOOLS: [Tool; 8] = [
+const TOOLS: [Tool; 10] = [
     Tool {
         name: "dream_run",
         method: "shell.run",
@@ -73,6 +75,25 @@ const TOOLS: [Tool; 8] = [
         params: &[],
     },
     Tool {
+        name: "dream_app_send",
+        method: "app.send",
+        description: "Send a message to a running app with a state (`run <app>` starts one): its update(state, msg) runs, and you get its new state.",
+        params: &[
+            ("app", "The app's name: its folder in /apps", true),
+            (
+                "msg",
+                "The message, any JSON value, as update(state, msg) gets it",
+                true,
+            ),
+        ],
+    },
+    Tool {
+        name: "dream_app_state",
+        method: "app.state",
+        description: "Read the state of an app with a state, running or stopped.",
+        params: &[("app", "The app's name: its folder in /apps", true)],
+    },
+    Tool {
         name: "dream_kernel_stage",
         method: "kernel.stage",
         description: "Stage a kernel.wasm (or a signed shell.wasm) with its test receipt from `just kernel-release`: Dream checks it, replays recent lines on it in a shadow, activates it live and watches it. Needs the administrator capability (the `Dream-Admin` header), not only the agent token.",
@@ -112,10 +133,12 @@ impl Tool {
             .params
             .iter()
             .map(|(name, description, _)| {
-                (
-                    (*name).to_owned(),
-                    json!({ "type": "string", "description": description }),
-                )
+                let schema = if ANY_JSON.contains(name) {
+                    json!({ "description": description })
+                } else {
+                    json!({ "type": "string", "description": description })
+                };
+                ((*name).to_owned(), schema)
             })
             .collect();
         let required: Vec<&str> = self

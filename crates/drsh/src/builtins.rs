@@ -683,16 +683,19 @@ pub const ALL: &[Builtin] = &[
     b(
         "ps",
         System,
-        "List Dream's processes (for now, the open sessions)",
+        "List Dream's processes: the sessions and the running apps",
         "ps",
-        ("ps", "list the sessions"),
+        ("ps", "list the sessions and the running apps"),
     ),
     b(
         "kill",
         System,
-        "End a process by its id (but not your own session)",
+        "End a session, or stop a running app (its state stays)",
         "kill <id>",
-        ("kill 2", "end session 2"),
+        (
+            "kill 2",
+            "end session 2; `kill counter` stops the app counter",
+        ),
     ),
     b(
         "which",
@@ -773,6 +776,33 @@ pub const ALL: &[Builtin] = &[
             "make /apps/wordcount/main.ts; then run `wordcount`",
         ),
     ),
+    b(
+        "run",
+        Dream,
+        "Start an app with a state, and give its view",
+        "run <app>",
+        (
+            "run counter",
+            "start /apps/counter, an app({ init, update, view })",
+        ),
+    ),
+    b(
+        "app send",
+        Dream,
+        "Send a message to a running app, and give its new state",
+        "app send <app> <msg>",
+        (
+            "app send counter {add: 2}",
+            "run the update(state, msg) of counter",
+        ),
+    ),
+    b(
+        "app state",
+        Dream,
+        "Give the state of an app",
+        "app state <app>",
+        ("app state counter", "give the state of counter"),
+    ),
 ];
 
 /// The builtin with this full name (`ls`, `date now`).
@@ -810,8 +840,8 @@ pub const PATHS: &str = "\
 pub const AGENTS: &str = "\
 Agents act on Dream only through its port, never through the host's files.
 find   DREAM_HOME/run.json has the url; send DREAM_HOME/token as `Authorization: Bearer <token>`
-mcp    POST <url>/mcp, or `dream mcp` on stdio: dream_run, dream_read, dream_write, dream_list, dream_info
-rpc    POST <url>/rpc, JSON-RPC 2.0: shell.run, fs.read, fs.write, fs.list, fs.remove, sys.info
+mcp    POST <url>/mcp, or `dream mcp` on stdio: dream_run, dream_read, dream_write, dream_list, dream_info, dream_app_send, dream_app_state
+rpc    POST <url>/rpc, JSON-RPC 2.0: shell.run, fs.read, fs.write, fs.list, fs.remove, sys.info, app.send, app.state
 cli    dream run \"<line>\" [--json] runs one line here, and prints its text or its value as JSON
 
 Build a tool (a command in /apps) through MCP, then fix and repeat:

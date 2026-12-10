@@ -29,14 +29,14 @@ For `kill` of another session, see `sessions-and-history.md`.
 - `sys | reject uptime` gives `version`, `build`, `sessions`, `cols` and
   `rows` (`cols` is the `--cols` of the run, 120 by default).
 - `date now | describe` gives `datetime`; `ps` lists the open sessions with
-  `id`, `kind` (`browser`), `started` and `idle`.
+  `id`, `kind` (`browser`), `started` and `idle`, then the running apps with
+  a state (kind `app`); while one runs, a `name` column comes after `kind`
+  (see dream.md).
 - `kill (ps | first | get id)` (your own session) fails with
   `drsh::shell::bad_argument` (`session <id> is your own session; you cannot
   kill it`); `kill 99` fails with `drsh::shell::process_not_found`.
 
 ## Known limits
 
-- `apps` and `new tool` (the Dream family in `drsh.md`) are not built yet:
-  `apps` is an unknown command.
-- `ps` lists only sessions, all with kind `browser`, also those from the
-  helper.
+- `ps` lists sessions (kind `browser`, also those from the helper, or
+  `agent`) and running apps (kind `app`).

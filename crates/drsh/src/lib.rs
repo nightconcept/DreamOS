@@ -30,6 +30,7 @@ mod keys;
 mod lexer;
 mod parser;
 mod path;
+mod process;
 mod prompt;
 mod render;
 mod source;
@@ -46,9 +47,9 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 pub use app::{
-    AppError, AppInfo, Engine, Env, Limits, Loaded, MAX_INPUT, MAX_SOURCE, NO_ABI, Param,
-    ParamType, Place, Ran, app_error_text, audit_value, bind_record, check_default, input_too_big,
-    is_app_name, is_taken_name, reply_value,
+    AppError, AppInfo, AppKind, Engine, Env, Handler, Limits, Loaded, MAX_INPUT, MAX_SOURCE,
+    NO_ABI, Param, ParamType, Place, Ran, app_error_text, audit_value, bind_record, check_default,
+    input_too_big, is_app_name, is_taken_name, reply_value,
 };
 pub use config::ShellConfig;
 pub use dream_kernel::abi::{
@@ -252,7 +253,7 @@ const CLEAR: &str = "\x1b[H\x1b[2J\x1b[3J";
 pub struct Drsh;
 
 /// The syscall ABI version the shell was built against.
-pub const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 1);
+pub const ABI: dream_kernel::Version = dream_kernel::Version::new(1, 2);
 
 impl Drsh {
     /// A session before it starts.
@@ -738,16 +739,44 @@ impl State {
                 recursive: true,
             } => ("rm --recursive $path", vec![("path", path)]),
             Request::Info => ("sys", Vec::new()),
+            Request::AppState(app) => ("app state $app", vec![("app", app)]),
+            Request::AppSend { app, msg } => {
+                let msg = match convert::from_json(&msg.to_string()) {
+                    Ok(msg) => msg,
+                    Err(why) => {
+                        let bad = error::Error::whole(
+                            error::name::BAD_ARGUMENT,
+                            format!("the message is not a drsh value: {why}"),
+                        );
+                        out.reply = Some(Err(failure(&bad, "", host)));
+                        return;
+                    }
+                };
+                let mut vars: eval::Vars = BTreeMap::new();
+                vars.insert("app".to_owned(), Value::String(app));
+                vars.insert("msg".to_owned(), msg);
+                return self.request_line("app send $app $msg", &vars, host, out);
+            }
         };
         let vars: eval::Vars = vars
             .into_iter()
             .map(|(name, text)| (name.to_owned(), Value::String(text)))
             .collect();
+        self.request_line(line, &vars, host, out);
+    }
+
+    fn request_line(
+        &mut self,
+        line: &'static str,
+        vars: &eval::Vars,
+        host: &mut dyn Host,
+        out: &mut Out,
+    ) {
         let cols = host.term_size().cols;
         let outcome = eval::run(
             line,
             eval::Ctx {
-                vars: &vars,
+                vars,
                 var_steps: &BTreeMap::new(),
                 cols,
                 cwd: &self.cwd,

@@ -235,10 +235,7 @@ crates/drsh-quickjs/src/compile.rs	/// The 1-based place of byte `offset` in `te
 crates/drsh-quickjs/src/compile.rs	/// The first error of `diagnostics`, as a syntax error.
 crates/drsh-quickjs/src/compile.rs	/// The source map: (JS line, JS column) to (TS line, TS column), all
 crates/drsh-quickjs/src/compile.rs	/// The text of `main.ts`, for places.
-crates/drsh-quickjs/src/compile.rs	/// `export default command(…)` becomes `command(…)`, `export const x`
 crates/drsh-quickjs/src/compile.rs	/// `main.ts` with its module parts made plain script, at the same places:
-crates/drsh-quickjs/src/compile.rs	/// becomes `const x`, and `export { … }` goes. An import, a re-export or a
-crates/drsh-quickjs/src/compile.rs	/// default export that is not `command(…)` is an error.
 crates/drsh-quickjs/src/fault.rs	//!
 crates/drsh-quickjs/src/fault.rs	//!
 crates/drsh-quickjs/src/fault.rs	//! A fault for the e2e test of the engine's panic guard: no app can make
@@ -290,7 +287,6 @@ crates/drsh-quickjs/src/glue.js	// Any JS value as `{"value": <wire>}`, or `{"un
 crates/drsh-quickjs/src/glue.js	// Define the field `key` of a new value: defined, not set, so a setter that
 crates/drsh-quickjs/src/glue.js	// Local time is the recorded UTC offset of the call (`offset_min`), not the
 crates/drsh-quickjs/src/glue.js	// Mulberry32: small and fast, not for cryptography.
-crates/drsh-quickjs/src/glue.js	// Run the app on `args` and `input` (built by `sandbox.rs`), and give its
 crates/drsh-quickjs/src/glue.js	// The definition as JSON text: `{"ok": {name, description, params}}`, or
 crates/drsh-quickjs/src/glue.js	// The fields of a value type, checked: an app can make an object with such
 crates/drsh-quickjs/src/glue.js	// The glue:
@@ -335,7 +331,6 @@ crates/drsh-quickjs/src/glue.js	// proxy whose call and construct throw an `Eval
 crates/drsh-quickjs/src/glue.js	// returns it. Other floats are plain numbers.
 crates/drsh-quickjs/src/glue.js	// the constructors of generator, async and async generator functions
 crates/drsh-quickjs/src/glue.js	// their `target`.
-crates/drsh-quickjs/src/glue.js	// value as wire text (see `encode`).
 crates/drsh-quickjs/src/glue.js	// was read in the host's zone, so it is moved to the recorded offset.
 crates/drsh-quickjs/src/glue.js	// whole float comes to the app as a `Float`, to stay a float when the app
 crates/drsh-quickjs/src/glue.js	// year, month, … and parsing a time with no zone all use that one fixed
@@ -522,7 +517,6 @@ crates/drsh/src/commands.rs	/// The path of the current folder, as an argument.
 crates/drsh/src/commands.rs	/// The record of `sys` and `/sys/info`.
 crates/drsh/src/commands.rs	/// The size of a file or a byte count, as a filesize value.
 crates/drsh/src/commands.rs	/// The table of `history` and `/sys/history`.
-crates/drsh/src/commands.rs	/// The table of `ps` and `/sys/procs`.
 crates/drsh/src/commands.rs	/// The text of an argument: a string, or a number as it is written.
 crates/drsh/src/commands.rs	/// The text of the file `p`, charged by its size before it is read.
 crates/drsh/src/commands.rs	/// Why a waiting line could not commit.
@@ -536,12 +530,10 @@ crates/drsh/src/commands.rs	/// `du [path]...`: the size of each path with all i
 crates/drsh/src/commands.rs	/// `find [pattern | { |it| condition }]`: the entries below the current
 crates/drsh/src/commands.rs	/// `help`: the commands by family. `help <cmd>`: its help text.
 crates/drsh/src/commands.rs	/// `history`: this session's lines, this one last.
-crates/drsh/src/commands.rs	/// `kill <id>`
 crates/drsh/src/commands.rs	/// `ls [path]`
 crates/drsh/src/commands.rs	/// `mkdir <path>...`: each folder, and the folders above it.
 crates/drsh/src/commands.rs	/// `name` shown below the typed folder `dir`: `notes/a.txt`.
 crates/drsh/src/commands.rs	/// `open <path>`: `.json` and `.toml` as values, other files as text.
-crates/drsh/src/commands.rs	/// `ps`: the processes. For now, the open sessions.
 crates/drsh/src/commands.rs	/// `rm [--recursive] <path>...`
 crates/drsh/src/commands.rs	/// `root`, in tree order (a folder, then what is in it). A loop with a
 crates/drsh/src/commands.rs	/// `sys`: facts about this computer and session.

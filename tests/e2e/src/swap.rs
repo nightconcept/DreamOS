@@ -115,14 +115,14 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 /// A passing test receipt for the `module` (`kernel` or `shell`) `bytes`,
 /// as `just kernel-release` writes one: the e2e suite and the ABI golden
-/// tests of 1.0 and 1.1 passed.
+/// tests of 1.0, 1.1 and 1.2 passed.
 pub fn receipt(module: &str, bytes: &[u8]) -> Value {
     json!({
         "format": "dream-receipt/1",
         "module": module,
         "sha256": sha256(bytes),
         "host_calls": "1.0",
-        "golden": { "1.0": "pass", "1.1": "pass" },
+        "golden": { "1.0": "pass", "1.1": "pass", "1.2": "pass" },
         "suite": { "result": "pass", "passed": 1, "failed": 0 },
     })
 }

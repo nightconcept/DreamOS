@@ -12,12 +12,14 @@ use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(20);
 
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 10] = [
     "dream_run",
     "dream_read",
     "dream_write",
     "dream_list",
     "dream_info",
+    "dream_app_send",
+    "dream_app_state",
     "dream_kernel_stage",
     "dream_kernel_status",
     "dream_kernel_rollback",

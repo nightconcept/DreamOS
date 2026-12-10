@@ -9,7 +9,8 @@ It has the same guards as `/rpc`, from the same code: the bearer token
 (401), no `Origin` and a local `Host` (403), JSON (415), the size limit
 (413). The tools `dream_run`, `dream_read`, `dream_write`, `dream_list`
 and `dream_info` run `shell.run`, `fs.read`, `fs.write`, `fs.list` and
-`sys.info` in the same agents' session as `/rpc`. `dream_kernel_stage`,
+`sys.info` in the same agents' session as `/rpc`; `dream_app_send` and
+`dream_app_state` run `app.send` and `app.state`. `dream_kernel_stage`,
 `dream_kernel_status` and `dream_kernel_rollback` run the port's kernel
 operations (see kernel.md); staging and rollback need `Dream-Admin`.
 
@@ -75,7 +76,7 @@ exit 1
 The notification gets no line. `help agents` prints five lines (port,
 `run.json` and the token, MCP, RPC, `dream run`), and `ps` lists one
 `agent` session for all of these calls. Claude Code lists
-`mcp__dream__dream_info`, `_kernel_rollback`, `_kernel_stage`,
+`mcp__dream__dream_app_send`, `_app_state`, `_info`, `_kernel_rollback`, `_kernel_stage`,
 `_kernel_status`, `_list`, `_read`, `_run` and `_write`, and
 `dream_run` gives `hello from dream run`.
 

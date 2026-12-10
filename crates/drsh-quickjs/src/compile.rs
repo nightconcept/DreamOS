@@ -95,7 +95,7 @@ fn first_error<'d>(
 
 /// Compile `main.ts`.
 pub fn compile(text: &str) -> Result<Compiled, AppError> {
-    let script = unexport(text)?;
+    let (script, definer) = unexport(text)?;
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &script, SourceType::ts().with_script(true)).parse();
     if let Some(e) = first_error(text, parsed.diagnostics.errors()) {
@@ -112,13 +112,15 @@ pub fn compile(text: &str) -> Result<Compiled, AppError> {
         return Err(e);
     }
     let scoping = semantic.semantic.into_scoping();
-    if let Some(&symbol) = scoping.get_bindings(scoping.root_scope_id()).get("command") {
-        let offset = scoping.symbol_span(symbol).start;
-        return Err(definition(
-            text,
-            "main.ts declares its own `command`, but that name is Dream's: rename it",
-            Some(offset),
-        ));
+    for name in ["command", definer] {
+        if let Some(&symbol) = scoping.get_bindings(scoping.root_scope_id()).get(name) {
+            let offset = scoping.symbol_span(symbol).start;
+            return Err(definition(
+                text,
+                format!("main.ts declares its own `{name}`, but that name is Dream's: rename it"),
+                Some(offset),
+            ));
+        }
     }
     let ret = Transformer::new(
         &allocator,
@@ -158,25 +160,22 @@ pub fn compile(text: &str) -> Result<Compiled, AppError> {
 }
 
 /// `main.ts` with its module parts made plain script, at the same places:
-/// `export default command(…)` becomes `command(…)`, `export const x`
-/// becomes `const x`, and `export { … }` goes. An import, a re-export or a
-/// default export that is not `command(…)` is an error.
-fn unexport(text: &str) -> Result<String, AppError> {
+fn unexport(text: &str) -> Result<(String, &'static str), AppError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, text, SourceType::ts()).parse();
     if let Some(e) = first_error(text, parsed.diagnostics.errors()) {
         return Err(e);
     }
     let mut blanks = Vec::new();
-    let mut exported = false;
+    let mut exported = None;
     check_module(text, &parsed.program, &mut blanks, &mut exported)?;
-    if !exported {
+    let Some(definer) = exported else {
         return Err(definition(
             text,
-            "main.ts has no `export default command({ … })`",
+            "main.ts has no `export default command({ … })`, or `export default app({ … })` for an app with a state",
             None,
         ));
-    }
+    };
     let mut bytes = text.as_bytes().to_vec();
     for (start, end) in blanks {
         for b in &mut bytes[start as usize..end as usize] {
@@ -187,14 +186,16 @@ fn unexport(text: &str) -> Result<String, AppError> {
     }
     // Only whole tokens (ASCII keywords, and whole statements) were
     // replaced, by ASCII spaces, so the text is still UTF-8.
-    String::from_utf8(bytes).map_err(|_| syntax(text, "main.ts is not UTF-8 text", None))
+    let script =
+        String::from_utf8(bytes).map_err(|_| syntax(text, "main.ts is not UTF-8 text", None))?;
+    Ok((script, definer))
 }
 
 fn check_module(
     text: &str,
     program: &Program<'_>,
     blanks: &mut Vec<(u32, u32)>,
-    exported: &mut bool,
+    exported: &mut Option<&'static str>,
 ) -> Result<(), AppError> {
     for stmt in &program.body {
         let Some(module) = stmt.as_module_declaration() else {
@@ -224,17 +225,19 @@ fn check_module(
                     Expression::CallExpression(call) => Some(call),
                     _ => None,
                 });
-                let is_command = call.is_some_and(
-                    |c| matches!(&c.callee, Expression::Identifier(id) if id.name == "command"),
-                );
-                let Some(call) = call.filter(|_| is_command) else {
+                let definer = call.and_then(|c| match &c.callee {
+                    Expression::Identifier(id) if id.name == "command" => Some("command"),
+                    Expression::Identifier(id) if id.name == "app" => Some("app"),
+                    _ => None,
+                });
+                let (Some(call), Some(definer)) = (call, definer) else {
                     return Err(definition(
                         text,
-                        "the default export must be `command({ … })`",
+                        "the default export must be `command({ … })`, or `app({ … })` for an app with a state",
                         Some(span.start),
                     ));
                 };
-                *exported = true;
+                *exported = Some(definer);
                 blanks.push((span.start, call.span.start));
             }
             ModuleDeclaration::ExportDeclaration(_) => {

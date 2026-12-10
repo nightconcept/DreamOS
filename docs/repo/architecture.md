@@ -179,7 +179,9 @@ target/              every build and test output (gitignored)
     `shell.run {line}` (the line, as if typed; it goes in the shared
     history), `fs.read {path}` (`cat`), `fs.write {path, text}`
     (`save --force`), `fs.list {path?}` (`ls`), `fs.remove {path,
-    recursive?}` (`rm [--recursive]`) and `sys.info` (`sys`). Params come
+    recursive?}` (`rm [--recursive]`), `sys.info` (`sys`), `app.send {app,
+    msg}` (`app send`, with `msg` any JSON value) and `app.state {app}`
+    (`app state`). Params come
     by name or by position. A result is `{"value", "text"}`: the value in
     plain JSON (as `to json` writes it; `null` for a float JSON cannot
     hold; a duration, like `sys.info`'s `uptime`, is in nanoseconds) and
@@ -221,9 +223,10 @@ target/              every build and test output (gitignored)
     an `MCP-Protocol-Version` it does not speak gets 400 (a dual-era client
     then falls back to `initialize`), and an `Accept` without JSON gets
     406. It answers `initialize`, `ping`, `tools/list` and `tools/call`.
-    The tools `dream_run`, `dream_read`, `dream_write`, `dream_list` and
-    `dream_info` map to `shell.run`, `fs.read`, `fs.write`, `fs.list` and
-    `sys.info`: the arguments go through `rpc::request` and the call
+    The tools `dream_run`, `dream_read`, `dream_write`, `dream_list`,
+    `dream_info`, `dream_app_send` and `dream_app_state` map to
+    `shell.run`, `fs.read`, `fs.write`, `fs.list`, `sys.info`, `app.send`
+    and `app.state`: the arguments go through `rpc::request` and the call
     through `Rpc::run`, so they run in the same agents' session as `/rpc`.
     A result has `content` (the text) and `structuredContent`
     (`{"value", "text"}`); a failed call or a bad argument has
@@ -695,15 +698,20 @@ target/              every build and test output (gitignored)
   wire's values nest as deep as drsh lets them). It has no host I/O: `scripts/lint/crates.py`
   forbids every I/O crate, clock and workspace crate, Clippy denies
   printing, and it builds for `wasm32-unknown-unknown` (`just wasm-check`).
-  - `abi.rs`: the **syscall ABI**, version `1.1` (decision 0011; 1.1 adds
+  - `abi.rs`: the **syscall ABI**, version `1.2` (decision 0011; 1.1 adds
     the apps' syscalls, `abi_versions`, `app_spawn`, `app_exit` and
-    `audit_list`). The
+    `audit_list`; 1.2 adds `app_state`, `app_save` and `app_running` for
+    apps with a state, F6-01: the record `/apps/<name>/state.json`, with
+    `running`, `started`, `updated` and the state as tagged JSON, is a
+    file the kernel commits with the line, so a restart, a kernel swap and
+    a supervisor upgrade keep it, and the kernel recomputes its list of
+    running apps when a commit changes `/apps`). The
     `Host` trait is the syscalls (`now`, `term_size`, `shell_config`,
     `last_login`, `record_login`, `running_apps`, `fs_stat` … `fs_copy`,
     `fs_end`, `fs_resume`, `procs`, `session_id`, `kill`, `uptime_ms`,
     `monotonic_ms`, `app_names`, `app_source`, `app_engine`, …) with their
     types, and `Input`, `Request` and `Effect`, what a process gets and
-    gives. `SUPPORTED` is the range the kernel serves (`1.0` to `1.1`).
+    gives. `SUPPORTED` is the range the kernel serves (`1.0` to `1.2`).
     `schemas(version)` gives each syscall's schema in a version: its name
     (`fs.read`), its params and return type, the capability it needs
     (`Cap`: `clock`, `term`, `login`, `fs.read`, `fs.write`, `proc`,

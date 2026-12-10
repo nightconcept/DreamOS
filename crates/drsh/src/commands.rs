@@ -304,6 +304,9 @@ impl Eval<'_> {
             "which" => self.which(call),
             "apps" => self.apps(call),
             "new tool" => self.new_tool(call),
+            "run" => self.run_process(call),
+            "app send" => self.send(call),
+            "app state" => self.state(call),
             "date now" => {
                 call.arity(0, Some(0))?;
                 Ok(Value::Datetime(self.host.now()))
@@ -983,7 +986,6 @@ impl Eval<'_> {
         Value::list(rows)
     }
 
-    /// `ps`: the processes. For now, the open sessions.
     fn ps(&mut self, c: &Args<'_>) -> Result<Value, Error> {
         c.arity(0, Some(0))?;
         let table = self.procs_value();
@@ -991,36 +993,45 @@ impl Eval<'_> {
         Ok(table)
     }
 
-    /// The table of `ps` and `/sys/procs`.
-    #[allow(
-        clippy::arithmetic_side_effects,
-        reason = "ratchet: checked arithmetic and indexing still to do"
-    )]
     pub(crate) fn procs_value(&mut self) -> Value {
+        let id = |id: u64| Value::Int(i64::try_from(id).unwrap_or(i64::MAX));
+        let idle = |ms: u64| {
+            Value::Duration(
+                i64::try_from(ms.saturating_sub(ms % 1000))
+                    .unwrap_or(i64::MAX / 1_000_000)
+                    .saturating_mul(1_000_000),
+            )
+        };
+        let apps = self.host.app_running();
+        let named = !apps.is_empty();
+        let row = |id: Value, kind: &str, name: &str, started, idle: Value| {
+            let mut fields = vec![
+                ("id".to_owned(), id),
+                ("kind".to_owned(), Value::String(kind.to_owned())),
+            ];
+            if named {
+                fields.push(("name".to_owned(), Value::String(name.to_owned())));
+            }
+            fields.push(("started".to_owned(), Value::Datetime(started)));
+            fields.push(("idle".to_owned(), idle));
+            Value::Record(fields)
+        };
         let mut rows = Vec::new();
         for p in self.host.procs() {
-            let row = Value::Record(vec![
-                (
-                    "id".to_owned(),
-                    Value::Int(i64::try_from(p.id).unwrap_or(i64::MAX)),
-                ),
-                ("kind".to_owned(), Value::String(p.kind.name().to_owned())),
-                ("started".to_owned(), Value::Datetime(p.started)),
-                (
-                    "idle".to_owned(),
-                    Value::Duration(
-                        i64::try_from(p.idle_ms / 1000 * 1000)
-                            .unwrap_or(i64::MAX / 1_000_000)
-                            .saturating_mul(1_000_000),
-                    ),
-                ),
-            ]);
-            rows.push(row);
+            rows.push(row(id(p.id), p.kind.name(), "", p.started, idle(p.idle_ms)));
+        }
+        for app in apps {
+            rows.push(row(
+                id(app.id),
+                "app",
+                &app.name,
+                app.started,
+                idle(app.idle_ms),
+            ));
         }
         Value::list(rows)
     }
 
-    /// `kill <id>`
     #[allow(
         clippy::indexing_slicing,
         reason = "ratchet: checked arithmetic and indexing still to do"
@@ -1039,6 +1050,9 @@ impl Eval<'_> {
                 .help("run `ps` to see the processes")
                 .at(arg.span));
             }
+            Value::String(app) if self.names_app(&app) => {
+                return self.stop_process(&app, arg.span);
+            }
             other => {
                 return Err(Error::new(
                     name::TYPE_MISMATCH,
@@ -1048,6 +1062,7 @@ impl Eval<'_> {
                     ),
                 )
                 .label("not a process id")
+                .help("give a process id from `ps`, or the name of a running app")
                 .at(arg.span));
             }
         };
@@ -1059,6 +1074,9 @@ impl Eval<'_> {
             .label("your own session")
             .help("close the tab to end this session")
             .at(arg.span));
+        }
+        if let Some(app) = self.host.app_running().into_iter().find(|a| a.id == id) {
+            return self.stop_process(&app.name, arg.span);
         }
         if !self.host.kill(id) {
             return Err(

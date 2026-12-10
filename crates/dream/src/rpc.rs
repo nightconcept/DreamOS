@@ -53,13 +53,15 @@ pub const SUPERVISOR_METHODS: [(&str, &[&str]); 2] = [
     ("supervisor.status", &[]),
 ];
 
-const METHODS: [(&str, &[&str]); 6] = [
+const METHODS: [(&str, &[&str]); 8] = [
     ("shell.run", &["line"]),
     ("fs.read", &["path"]),
     ("fs.write", &["path", "text"]),
     ("fs.list", &["path"]),
     ("fs.remove", &["path", "recursive"]),
     ("sys.info", &[]),
+    ("app.send", &["app", "msg"]),
+    ("app.state", &["app"]),
 ];
 
 /// The agent port's shared state: the computer, the token, and the one
@@ -611,6 +613,16 @@ pub fn request(
                 }
             },
         },
+        "app.send" => Request::AppSend {
+            app: needed("app")?,
+            msg: params.get("msg").cloned().ok_or_else(|| {
+                (
+                    INVALID_PARAMS,
+                    format!("`{called}` needs the param `msg`, any JSON value"),
+                )
+            })?,
+        },
+        "app.state" => Request::AppState(needed("app")?),
         _ => Request::Info,
     })
 }

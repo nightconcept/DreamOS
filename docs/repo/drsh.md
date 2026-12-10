@@ -501,8 +501,8 @@ that.
 | `help [--source] [command]` | The table of builtins by family, then the topics (family `topic`), or one builtin's or app's help text. `help --source <cmd>` shows its source, read-only: a builtin's Rust code from `/sys/src/drsh` (decision 0009), or an app's `main.ts`. `help paths` explains the [layout](#layout-f3-01), and `help agents` how an agent talks into Dream (F4-02) |
 | `history` | A table with one `command` column: the session's history (see [History](#history)), this line last |
 | `clear` | Nothing. It clears the screen and the scrollback, and drops the output of the pipelines before it on the same line |
-| `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. For now, the open sessions (kind `browser`) |
-| `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error |
+| `ps` | A table of Dream's processes: `id`, `kind`, `started`, `idle`. The open sessions (kind `browser` or `agent`), then the running apps with a state (kind `app`); while an app runs, a `name` column comes after `kind` |
+| `kill <id>` | Nothing. It ends that session, which shows `Session ended: killed by session <id>.` A line that waits in that session saves nothing, as with Ctrl-C. Your own session is an error. `kill <app>`, or the id of a running app, stops the app; its state stays |
 | `which <command>...` | A table: `command`, `path` and `type` (`builtin`, `keyword` or `app`), as in Nushell; `path` is the app's `main.ts`, empty for a builtin or a keyword. A subcommand may be two words: `which ls date now` names `ls` and `date now`. The word operators `and`, `or` and `not` are no commands: `which` does not find them |
 | `date now` | The datetime now, from `sys.clock.now()` |
 | `sys` | A record: `version`, `build`, `uptime`, `sessions`, `cols`, `rows` |
@@ -614,7 +614,8 @@ export default command({
   against its capabilities, limited and audited in `/sys/audit`. See
   [syscalls.md](syscalls.md). It cannot call builtins; pipelines compose
   them instead: `ls | exa`.
-- Stateful apps, `app({ init, update, view })` (F6), are also TypeScript.
+- Apps with a state, `app({ init, update, view })` (F6-01), are also
+  TypeScript: see [Apps with a state](#apps-with-a-state-f6-01).
 
 ### Apps as built (F2-06, F5-01)
 
@@ -774,6 +775,37 @@ A name is taken in any ASCII letter case (`Ls`, `LS`, `Let`): on the
 case-insensitive filesystems of macOS and Windows it is the same folder,
 and it reads as the builtin. The message says
 ``is `ls` in other letter case``.
+
+### Apps with a state (F6-01)
+
+`export default app({ name, description?, abi?, caps?, init(), update(state,
+msg), view?(state) })` defines a process (PRD §5; the types `Process`,
+`Transition` and `app` are in `/sys/apps.d.ts`):
+
+- `run <app>` starts it. With no saved state, `init()` makes the first
+  one. It gives `view(state)`, or the state with no `view`. A running app
+  fails with `drsh::app::running`; a command with `not_a_process`.
+- `app send <app> <msg>` runs `update(state, msg)` and gives the new state;
+  `app state <app>` gives the state. Agents call them as `app.send {app,
+  msg}` and `app.state {app}` on `/rpc`, and the MCP tools
+  `dream_app_send` and `dream_app_state`.
+- `init` and `update` return a transition, `{ state, effects: [] }`.
+  `effects` must be empty or missing, the state a serializable `Value`;
+  anything else fails with `drsh::app::bad_transition` or `bad_state`.
+- Each handler runs as an app call (F2-06): a fresh QuickJS context, the
+  sandbox, the limits, and the `caps` it declares. A throwing or stopped
+  `update` shows its error, keeps the old state, and the app runs on.
+- Each message reads `main.ts` again: an edit takes effect at the next
+  message, with the state kept. A pipeline cannot call such an app
+  (`drsh::app::not_a_command`).
+- The kernel keeps the app's record in `/apps/<name>/state.json`
+  (`running`, `started`, `updated`, the state), through the syscalls
+  `app.state`, `app.save` and `app.running` (ABI 1.2). It is journaled
+  with the line, so a restart, a kernel swap and a supervisor upgrade find
+  the app running with its state.
+- `ps` lists a running app (kind `app`, with its `name`); `kill <app>` or
+  `kill <id>` stops it, and its state stays: `run` resumes it, without
+  `init`.
 
 ## Host primitives
 

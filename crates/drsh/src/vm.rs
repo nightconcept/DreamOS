@@ -8,7 +8,7 @@
 use dream_kernel::Left;
 use serde::{Deserialize, Serialize};
 
-use crate::app::{AppInfo, Env};
+use crate::app::{AppInfo, Env, Handler};
 use crate::{AppSource, Effect, Fault, Input, Value};
 
 /// A call from the supervisor to the shell.
@@ -62,6 +62,8 @@ pub enum AppCall {
     /// [`crate::Ran`].
     Call {
         handle: u32,
+        #[serde(default)]
+        handler: Handler,
         args: Value,
         input: Value,
         env: Env,
