@@ -1037,23 +1037,52 @@ fn deep_nesting_in_an_apps_source_is_an_error_and_the_server_keeps_running() -> 
 #[test]
 fn a_main_ts_that_nests_past_256_levels_does_not_compile_and_says_the_limit() -> Result<(), Error> {
     let dream = Dream::start()?;
-    let too_deep = [
+    let mut too_deep = vec![
         (
-            "functions",
+            "functions".to_string(),
             format!("{}1{}", "(function(){return ".repeat(300), "})".repeat(300)),
         ),
-        ("nots", format!("{}1", "!".repeat(300))),
+        ("nots".to_string(), format!("{}1", "!".repeat(300))),
         (
-            "ifs",
+            "ifs".to_string(),
             format!("(() => {{ {}return 1; }})()", "if (1)\n".repeat(300)),
         ),
     ];
+    for n in [300, 3000] {
+        too_deep.extend([
+            (format!("ternary{n}"), format!("{}1", "1\n?1\n:".repeat(n))),
+            (
+                format!("assign{n}"),
+                format!("({}1)", "globalThis.a\n=".repeat(n)),
+            ),
+            (format!("power{n}"), format!("{}1", "1\n**".repeat(n))),
+            (
+                format!("slashparen{n}"),
+                format!("{{}} / {}1{} / 1", "(".repeat(n), ")".repeat(n)),
+            ),
+            (
+                format!("slashfn{n}"),
+                format!(
+                    "{{}} / {}1{} / 1",
+                    "(function(){return ".repeat(n),
+                    "})".repeat(n)
+                ),
+            ),
+        ]);
+    }
     let fine = [
         (
-            "arrays",
+            "arrays".to_string(),
             format!("typeof {}{}", "[".repeat(100), "]".repeat(100)),
         ),
-        ("fewnots", format!("{}1", "!".repeat(200))),
+        ("fewnots".to_string(), format!("{}1", "!".repeat(200))),
+        (
+            "manylines".to_string(),
+            format!(
+                "(() => {{ let a = 0\n{}if (a) {{}}\n/^[(]'/.test('')\nreturn a }})()",
+                "a = a ** 1 + 1\n".repeat(300)
+            ),
+        ),
     ];
     for (name, body) in too_deep.iter().chain(&fine) {
         install(&dream, name, &deep_app(name, body))?;
@@ -1076,6 +1105,7 @@ fn a_main_ts_that_nests_past_256_levels_does_not_compile_and_says_the_limit() ->
     }
     ok(&mut term, "arrays", "object")?;
     ok(&mut term, "fewnots", "true")?;
+    ok(&mut term, "manylines", "300")?;
     Ok(())
 }
 
