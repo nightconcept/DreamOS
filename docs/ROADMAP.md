@@ -608,7 +608,7 @@ HTML or JS.
   - e2e tests cover the lifecycle, a persisted state across a restart, a throwing update, hot reload, and RPC send and state.
 
 ### F6-02 · Surface protocol and renderer
-- status: implementing
+- status: reviewing
 - deps: F6-01
 - model: opus
 - done when:

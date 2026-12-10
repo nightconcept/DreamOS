@@ -444,3 +444,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 19:51 | F6-01 | reviewer | opus | item/F6-01 | PASS r1 (539+77 green; test changes follow ABI bump)
 - 2026-12-09 20:19 | F6-01 | merge | - | item/F6-01 | PASS r1, merged bc42bdd; 5 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-01-20261209-201118.log
 - 2026-12-09 20:19 | F6-02 | implementer | opus | item/F6-02 | started
+- 2026-12-09 21:00 | F6-02 | implementer | opus | item/F6-02 | done 3b4214f (surface/1, drsh validation, pane+tabs, diffed nodes, events journaled)
+- 2026-12-09 21:01 | F6-02 | reviewer | opus | item/F6-02 | started r1; pushed item/F6-02 and started CI on 3b4214f
