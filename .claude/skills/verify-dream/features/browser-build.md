@@ -7,7 +7,7 @@
 and `build.json`. Served by any static server, the page finds no server
 (`api/config` is a 404), sets `data-host="browser"` on `<body>`, and runs
 drsh, the DreamKernel and the app engine in a Worker. The files live in
-IndexedDB (the database `dream`) and survive a reload. Agent RPC, MCP and
+IndexedDB (the database `dream:/`, named by the site's path) and survive a reload. Agent RPC, MCP and
 the chat box are left out; `help agents` says why. See "Browser build" in
 `docs/repo/architecture.md`.
 
@@ -48,6 +48,8 @@ compares the output, apps included. Screenshots:
 
 - One tab runs the computer; another tab says "Dream is open in another
   tab" and starts when the first closes.
+- It needs https or localhost (Web Locks need a secure context). On plain
+  http from another host it says so and does not start.
 - `term.read` and `term.readLine` fail with `no_terminal`: a Worker cannot
   wait for keys inside a synchronous app call.
 - Ctrl-C while an app runs, or an app past its time limit inside a long

@@ -906,6 +906,11 @@ paths are relative, so the site also works below a path.
   and audited it. `kernel status` and `kernel rollback` say that the
   browser build has no supervisor. A trap in the engine (a panic) fails
   that app call (`the app engine failed`), and a new instance takes the next.
+  QuickJS's stack limit (`MAX_STACK` in `sandbox.rs`) is 384 KiB natively
+  and 128 KiB in `engine.wasm`, where it counts the shadow stack: either
+  way about 450 to 500 plain JS calls nest, and deep recursion throws a
+  `RangeError` the app can catch before the browser's own stack ends, in
+  Chromium and Firefox alike.
 - **The watchdog** is the page (decision 0014): the Worker says when an
   app call starts, with its time limit. Past the limit and 1 s (a long
   native built-in), or on Ctrl-C while an app runs, the page ends the Worker
@@ -914,7 +919,8 @@ paths are relative, so the site also works below a path.
   the terminal says so in one red line. A trap in the kernel or the shell
   does the same.
 - **The store** (`web/browser/store.js`) is the `Store` host calls on
-  IndexedDB (the database `dream`): `files`, `inputs`, `commits`, `lines`,
+  IndexedDB (the database `dream:<path>`, such as `dream:/`, so two Dream
+  sites on one origin keep apart): `files`, `inputs`, `commits`, `lines`,
   `sessions` and `meta` (the last login and counters), with the same rules
   as `sqlite.rs` (unfinished inputs become `interrupted` at load,
   `changed_since`, the retention of `prune`), but no undo records (no
@@ -923,8 +929,12 @@ paths are relative, so the site also works below a path.
   in one IndexedDB transaction (`durability: "strict"`) after an input is
   accepted and after each commit, before any output of the line, so files
   survive a reload. `/tmp` is empty at each boot, as natively. One tab runs
-  the computer (the Web Lock `dream-computer`, like `dream.lock`); another
-  tab says so in the status badge and starts when the first one closes.
+  the computer (the Web Lock `dream-computer:<path>`, like `dream.lock`);
+  another tab says so in the status badge and starts when the first one
+  closes. The page holds the lock for its whole life, so a Worker restart
+  (Ctrl-C, the watchdog, a trap) keeps it. Web Locks exist only in a secure
+  context, so on plain http from any host but localhost the page does not
+  start Dream, and says it needs https or localhost.
 - Left out, as a page has no port: agent RPC, MCP, `dream run`, the chat
   box (its button is hidden), kernel and shell swaps, and supervisor
   upgrades. `help agents` says why.

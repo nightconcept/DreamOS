@@ -1,4 +1,3 @@
-const DB = "dream";
 const DB_VERSION = 1;
 const TABLES = ["files", "inputs", "commits", "lines", "sessions", "meta"];
 const KEYS = { files: "path", inputs: "id", commits: "seq", lines: "id", sessions: "key" };
@@ -19,8 +18,8 @@ function finished(tx) {
   });
 }
 
-function open() {
-  const req = indexedDB.open(DB, DB_VERSION);
+function open(scope) {
+  const req = indexedDB.open(`dream:${scope}`, DB_VERSION);
   req.onupgradeneeded = () => {
     const db = req.result;
     for (const table of TABLES) {
@@ -54,9 +53,9 @@ export class BrowserStore {
   #meta = new Map();
   #queue = [];
 
-  static async open() {
+  static async open(scope) {
     const store = new BrowserStore();
-    store.#db = await open();
+    store.#db = await open(scope);
     const tx = store.#db.transaction(TABLES, "readonly");
     const all = (table) => request(tx.objectStore(table).getAll());
     const [files, inputs, commits, lines, sessions] = await Promise.all(

@@ -5,6 +5,12 @@ const NOTES = {
   interrupt: "Stopped: Ctrl-C ended the app, and Dream restarted its shell from the last saved state.",
   time: "Stopped: the app ran past its time limit inside a long built-in, and Dream restarted its shell from the last saved state.",
 };
+const ANOTHER_TAB =
+  "Dream is open in another tab of this browser, and one tab at a time runs its computer. Close that tab, and this one starts.";
+const NO_LOCKS =
+  "Dream did not start: in the browser it needs https or localhost (a secure context), where the browser lets one tab at a time run its computer. Open this site over https, or from localhost.";
+
+const SITE_PATH = new URL(".", location.href).pathname;
 
 /**
  * The Dream server's page settings (`api/config`), or `server: false` on a
@@ -33,7 +39,10 @@ export async function findServer() {
  * 0014). Past an app call's time limit and a grace, or on Ctrl-C while an
  * app runs, the page ends the Worker and starts a new one, which goes on
  * from the store with the same session key: its folder and the files are
- * kept, its variables are not. It speaks to terminal.js as the socket does:
+ * kept, its variables are not. The page holds the Web Lock that lets one
+ * tab run the computer for its whole life, across those restarts; with no
+ * Web Locks (plain http on another host), it does not start. It speaks to
+ * terminal.js as the socket does:
  * `onText` gets terminal text, `onControl` the socket's JSON messages.
  */
 export class BrowserLink {
@@ -52,7 +61,26 @@ export class BrowserLink {
     this.#key = key;
     this.#onText = onText;
     this.#onControl = onControl;
-    this.#start();
+    this.#claim();
+  }
+
+  #claim() {
+    if (!navigator.locks) {
+      this.#onText(`${RED(NO_LOCKS)}\r\n`);
+      this.#onControl({ status: "Dream needs https or localhost to run in the browser." });
+      return;
+    }
+    const name = `dream-computer:${SITE_PATH}`;
+    const hold = () => {
+      this.#start();
+      return new Promise(() => {});
+    };
+    navigator.locks.request(name, { ifAvailable: true }, (lock) => {
+      if (lock) return hold();
+      this.#onControl({ status: ANOTHER_TAB });
+      navigator.locks.request(name, hold);
+      return null;
+    });
   }
 
   #start() {
@@ -61,7 +89,7 @@ export class BrowserLink {
     const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
     worker.onmessage = (event) => this.#receive(event.data);
     worker.onerror = (event) => this.#restart(`Dream stopped (${event.message ?? "an error in its Worker"}), and restarted its shell from the last saved state.`);
-    worker.postMessage({ start: { size: this.#size, key: this.#key } });
+    worker.postMessage({ start: { size: this.#size, key: this.#key, scope: SITE_PATH } });
     this.#worker = worker;
   }
 
@@ -91,8 +119,6 @@ export class BrowserLink {
       if (this.#inApp) {
         this.#watchdog = setTimeout(() => this.#restart(NOTES.time), message.app.limit_ms + GRACE_MS + SLACK_MS);
       }
-    } else if (typeof message.waiting === "string") {
-      this.#onControl({ status: message.waiting });
     } else if (typeof message.failed === "string") {
       this.#onText(`${RED(`Dream did not start in this browser: ${message.failed}`)}\r\n`);
       this.#onControl({ status: "Dream did not start. Reload the page to try again." });

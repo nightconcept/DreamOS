@@ -573,7 +573,7 @@ What one session can hold, at most:
 |---|---|
 | Its socket and task | A few KiB while it is idle |
 | A running update | One thread of tokio's blocking pool (2 MiB stack), only while an update runs |
-| A running app call | One thread with a 256 MiB stack, reserved address space only: pages are used as the compiler needs them. QuickJS itself has a 1 MiB stack limit and a 64 MiB heap limit. One call at a time |
+| A running app call | One thread with a 256 MiB stack, reserved address space only: pages are used as the compiler needs them. QuickJS itself has a 384 KiB stack limit (128 KiB in the browser build's `engine.wasm`) and a 64 MiB heap limit. One call at a time |
 | Its variables | 16 MiB (see [Session variables](#session-variables)) |
 | One line's work | 1,000,000 steps (about 16 MB of values made during the line), freed when it ends |
 | Its history | The retained history (see [History](#history)) |
