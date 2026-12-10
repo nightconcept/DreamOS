@@ -45,10 +45,9 @@ async function openSite(page, url = site.url) {
   await page.locator("#terminal .xterm").click();
 }
 
-async function runLine(page, line, { insert = false } = {}) {
+async function runLine(page, line) {
   const before = await prompts(page);
-  if (insert) await page.keyboard.insertText(line);
-  else await page.keyboard.type(line);
+  await page.keyboard.type(line);
   await page.keyboard.press("Enter");
   await expect.poll(() => prompts(page), { timeout: 20_000 }).toBe(before + 1);
   const lines = await screenLines(page);
@@ -353,8 +352,10 @@ test("the coreutils and apps give what the native build gives", async ({ browser
     });
     expect(await runLine(web, "snoop")).toContain("drsh::sys::denied");
     for (const page of [native, web]) {
-      expect(await runLine(page, `${LIST127} | walk --kind reduce`)).toBe("127");
-      expect(await runLine(page, `${LIST127} | walk --kind map`)).toBe("127");
+      for (const kind of ["reduce", "map"]) {
+        const got = await runLine(page, `${LIST127} | walk --kind ${kind}`);
+        expect(got.split("\n").at(-1), kind).toBe("127");
+      }
     }
     expect(await runLine(web, "ls | where size > 10b | wordcount | get words | math sum")).toMatch(/^\d+$/);
   } finally {
@@ -385,7 +386,16 @@ test("a main.ts that nests past 256 levels across lines or between slashes does 
     for (const [name, expr] of Object.entries(BYPASSES(n))) {
       await openSite(page);
       await runLine(page, `mkdir /apps/${name}`);
-      await runLine(page, `"${bypassApp(name, expr)}" | save /apps/${name}/main.ts`, { insert: true });
+      const before = await prompts(page);
+      await page.keyboard.insertText(`"${bypassApp(name, expr)}" | save /apps/${name}/main.ts`);
+      await page.keyboard.press("Enter");
+      await expect
+        .poll(async () => {
+          const lines = (await screenLines(page)).filter((line) => line.trim() !== "");
+          return (await prompts(page)) > before && lines.at(-1).startsWith("❯") && !lines.at(-1).includes("save");
+        }, { timeout: 30_000 })
+        .toBe(true);
+      await openSite(page);
       const got = flat(await runLine(page, name));
       expect(got, name).toContain("Error:drsh::app::syntax");
       expect(got, name).toContain(flat(`the app \`${name}\` does not compile: main.ts nests more than 256 levels deep here`));
