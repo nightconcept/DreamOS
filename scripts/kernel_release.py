@@ -20,7 +20,7 @@
 
 The start and wait pair is the same release, the full e2e suite and all,
 in steps short enough for a tool call with a time limit: Claude Code's
-Bash tool stops a command after 10 minutes, and the suite takes longer
+Bash tool stops a command after 10 minutes, and the suite can take longer
 (docs/repo/self-hosting.md).
 
 It builds the DreamKernel and drsh as wasm, runs the full e2e suite with
@@ -101,6 +101,23 @@ def run_tests(args, env, log):
     if code != 0 and failed == 0:
         failed = 1
     return passed, failed, code
+
+
+def run_suite(env, log):
+    """Run the full e2e suite as `just test` does: build everything it runs
+    with `env`, sync the disk so the build's writeback does not stall the
+    timed tests, then run it. Give (passed, failed, exit code)."""
+    if run(["cargo", "build", "-p", "dream", "--locked"], env).returncode != 0:
+        return 0, 1, 1
+    if run(["cargo", "test", "--workspace", "--locked", "--no-run", "--quiet"], env).returncode != 0:
+        return 0, 1, 1
+    if shutil.which("sync"):
+        run(["sync"])
+    if shutil.which("cargo-nextest"):
+        suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
+    else:
+        suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
+    return run_tests(suite, env, log)
 
 
 def version_of(path, name):
@@ -228,11 +245,7 @@ def supervisor(args):
     binary = SUPERVISOR / name
     shutil.copy2(ROOT / "target" / "debug" / name, binary)
     env = dict(os.environ, DREAM_BIN=str(binary))
-    if shutil.which("cargo-nextest"):
-        suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
-    else:
-        suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
-    passed, failed, _ = run_tests(suite, env, SUPERVISOR / "suite.log")
+    passed, failed, _ = run_suite(env, SUPERVISOR / "suite.log")
     return 0 if write_supervisor_receipt(binary, (passed, failed)) == "pass" else 1
 
 
@@ -261,11 +274,7 @@ def release(out):
     shutil.copyfile(BUILT / "drsh.wasm", shell)
     env = dict(os.environ, DREAM_TEST_KERNEL=str(kernel))
 
-    if shutil.which("cargo-nextest"):
-        suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
-    else:
-        suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
-    passed, failed, _ = run_tests(suite, env, out / "suite.log")
+    passed, failed, _ = run_suite(env, out / "suite.log")
 
     golden = {}
     for version in golden_versions():
@@ -432,8 +441,8 @@ def wait(args):
             minutes = int((time.time() - started.get("since", time.time())) // 60)
             print(tail(out / LOG, 3))
             print(
-                f"the kernel release is still running ({minutes} min so far; the full suite takes "
-                "over 10 min); run `just kernel-release-wait` again"
+                f"the kernel release is still running ({minutes} min so far; the full suite can "
+                "outlast one command); run `just kernel-release-wait` again"
             )
             return 2
         time.sleep(min(2.0, max(0.0, deadline - time.monotonic())))

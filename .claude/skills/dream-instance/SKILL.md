@@ -138,7 +138,7 @@ is in `docs/repo/self-hosting.md`; in short:
 2. **A kernel rule:** edit `crates/dream-kernel/src/` and the e2e tests
    that pin the old rule, `just kernel-release-start`, then `just
    kernel-release-wait` again and again until it exits 0 (2 means it
-   still runs; the full suite takes over 10 minutes), then `just
+   still runs; the full suite can outlast one command), then `just
    kernel-stage`. It prints `activated the kernel <sha>` or why it was
    refused.
 3. **Check it:** `dream_run` `kernel status` (`source: staged`, the new
