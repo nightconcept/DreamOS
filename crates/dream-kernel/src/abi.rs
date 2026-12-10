@@ -14,7 +14,12 @@ use crate::sys::{self, Record, Spawn, SysError};
 use crate::version::{Supported, Version};
 
 /// The version of the syscall ABI that this kernel defines.
-pub const VERSION: Version = Version::new(1, 1);
+pub const VERSION: Version = Version::new(1, 2);
+
+/// The first version of the syscall ABI with the stateful apps' calls
+/// (`app({ init, update, view })`, F6-01): `app.state`, `app.save` and
+/// `app.running`.
+pub const PROCESS_SINCE: Version = Version::new(1, 2);
 
 /// The versions of the syscall ABI that this kernel serves.
 #[cfg(not(feature = "fixture-old-abi"))]
@@ -181,6 +186,34 @@ pub fn is_app_name(name: &str) -> bool {
         && name.len() <= 64
 }
 
+/// The record of a stateful app (`app({ init, update, view })`, PRD §5):
+/// whether it runs, and its state. The kernel keeps it in Dream's
+/// filesystem, at `/apps/<name>/state.json`, so it commits with the line
+/// that changed it, through the journal, and a restart, a kernel swap and
+/// a supervisor upgrade find it as it was.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppState {
+    /// `run <app>` starts it; `kill <app>` stops it, and its state stays.
+    pub running: bool,
+    /// When it last started.
+    pub started: Time,
+    /// When its state last changed, for its idle time.
+    pub updated: Time,
+    /// The state: a drsh value, in its tagged JSON form.
+    pub state: serde_json::Value,
+}
+
+/// A stateful app that runs, as `ps` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunningApp {
+    /// Its process id in this run of the kernel.
+    pub id: u64,
+    pub name: String,
+    pub started: Time,
+    /// Time since its state last changed, in milliseconds.
+    pub idle_ms: u64,
+}
+
 /// What a process reacts to: the messages the kernel delivers to it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Input {
@@ -220,6 +253,11 @@ pub enum Request {
     Remove { path: String, recursive: bool },
     /// `sys.info`: facts about the computer, as `sys` gives them.
     Info,
+    /// `app.send`: send a message (plain JSON) to a running app's
+    /// `update`, as `app send` does.
+    AppSend { app: String, msg: serde_json::Value },
+    /// `app.state`: the state of an app, as `app state` gives it.
+    AppState(String),
 }
 
 /// The answer to a [`Request`].
@@ -354,6 +392,15 @@ pub trait Host {
     /// The audit log of the apps' syscalls, oldest first (`audit.list`,
     /// since 1.1).
     fn audit_list(&mut self) -> Vec<Record>;
+
+    /// The record of the stateful app `name` (`app.state`, since 1.2), or
+    /// `None` if it never ran; an error if its record is not one.
+    fn app_state(&mut self, name: &str) -> Result<Option<AppState>, String>;
+    /// Save the record of the stateful app `name` (`app.save`, since
+    /// 1.2): it commits with the line. Its folder must exist.
+    fn app_save(&mut self, name: &str, state: &AppState) -> Result<(), FsError>;
+    /// The stateful apps that run, by id (`app.running`, since 1.2).
+    fn app_running(&mut self) -> Vec<RunningApp>;
 }
 
 /// A capability: the right to make one group of syscalls. The kernel
@@ -495,11 +542,14 @@ pub enum Syscall {
     AppSpawn,
     AppExit,
     AuditList,
+    AppState,
+    AppSave,
+    AppRunning,
 }
 
 impl Syscall {
     /// Every syscall, in the order of [`Host`].
-    pub const ALL: [Syscall; 29] = [
+    pub const ALL: [Syscall; 32] = [
         Syscall::Now,
         Syscall::TermSize,
         Syscall::ShellConfig,
@@ -529,6 +579,9 @@ impl Syscall {
         Syscall::AppSpawn,
         Syscall::AppExit,
         Syscall::AuditList,
+        Syscall::AppState,
+        Syscall::AppSave,
+        Syscall::AppRunning,
     ];
 
     /// Its schema in `version`, if that version has it.
@@ -603,7 +656,7 @@ const fn since(mut schema: Schema, version: Version) -> Schema {
     schema
 }
 
-const V1: [Schema; 29] = [
+const V1: [Schema; 32] = [
     schema(
         Syscall::Now,
         "clock.now",
@@ -847,6 +900,42 @@ const V1: [Schema; 29] = [
             "[]",
         ),
         sys::SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AppState,
+            "app.state",
+            Some(Cap::Apps),
+            &[field("name", "string")],
+            "Result<Option<AppState {running, started, updated, state}>, string>",
+            "Err(string)",
+        ),
+        PROCESS_SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AppSave,
+            "app.save",
+            Some(Cap::Apps),
+            &[
+                field("name", "string"),
+                field("state", "AppState {running, started, updated, state}"),
+            ],
+            "Result<(), FsError>",
+            FS_DENIED,
+        ),
+        PROCESS_SINCE,
+    ),
+    since(
+        schema(
+            Syscall::AppRunning,
+            "app.running",
+            Some(Cap::Apps),
+            &[],
+            "list<RunningApp {id, name, started, idle_ms}>, by id",
+            "[]",
+        ),
+        PROCESS_SINCE,
     ),
 ];
 

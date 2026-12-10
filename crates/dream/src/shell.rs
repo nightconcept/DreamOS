@@ -78,6 +78,7 @@ fn app(mut caller: Caller<'_, ShellSide>, at: u32, len: u32) -> wasmtime::Result
         }
         AppCall::Call {
             handle,
+            handler,
             args,
             input,
             env,
@@ -97,7 +98,7 @@ fn app(mut caller: Caller<'_, ShellSide>, at: u32, len: u32) -> wasmtime::Result
                 }) as Arc<dyn Port>),
                 _ => None,
             };
-            let ran: Ran = loaded.call(&args, &input, env, port);
+            let ran: Ran = loaded.call(handler, &args, &input, env, port);
             if let Some(console) = &side.console {
                 console.release();
             }

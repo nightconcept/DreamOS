@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use drsh::{AppError, AppInfo, AppSource, Env, Ran, Value};
+use drsh::{AppError, AppInfo, AppSource, Env, Handler, Ran, Value};
 
 use crate::clock::{Deadline, Pause};
 use crate::compile::Compiled;
@@ -162,17 +162,24 @@ impl App {
         &self.info
     }
 
-    /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
-    /// record, one field per param) and `input`, and give a copy of its
-    /// value. Its `sys` calls go to `port`; with none, each one fails.
-    pub fn call(&self, args: &Value, input: &Value, env: Env, port: Option<Arc<dyn Port>>) -> Ran {
+    /// Run its `handler` in a fresh sandbox, with copies of `args` and
+    /// `input` (see [`drsh::Loaded::call`]), and give a copy of its value.
+    /// Its `sys` calls go to `port`; with none, each one fails.
+    pub fn call(
+        &self,
+        handler: Handler,
+        args: &Value,
+        input: &Value,
+        env: Env,
+        port: Option<Arc<dyn Port>>,
+    ) -> Ran {
         let compiled = Arc::clone(&self.compiled);
         let (args, input) = (args.clone(), input.clone());
         let pause = self.pause.clone();
         let waited_before = self.pause.total();
         let turns_before = self.pause.turns();
         let value = on_thread(&env, &self.interrupt, &self.pause, move |stop| {
-            Sandbox::new(&env, stop, &pause, port)?.call(&compiled, &env, args, input)
+            Sandbox::new(&env, stop, &pause, port)?.call(&compiled, &env, handler, args, input)
         });
         let waited = self.pause.total().saturating_sub(waited_before);
         let ms = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);

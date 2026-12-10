@@ -10,21 +10,22 @@ versioned API (F9-03). Its types are in `/sys/apps.d.ts`.
 
 The API is versioned with the kernel's syscall ABI, `MAJOR.MINOR`
 ([decision 0011](../decisions/0011-versioned-syscall-abi.md)). This page is
-**ABI 1.1**. Every call below is `since 1.1`.
+**ABI 1.2**. Every call below is `since 1.1`.
 
 | ABI | What it has |
 |---|---|
 | 1.0 | The shell's syscalls. An app had no `sys` (a pure transform). |
 | 1.1 | `sys` for apps: everything on this page. |
+| 1.2 | The shell's calls for apps with a state (F6-01): `app.state`, `app.save` and `app.running`, each needing the `app` capability. They read and write the kernel's record of an app, `/apps/<name>/state.json`, and list the running apps. An app has no `sys` call for them: it gets its state as `update`'s argument. |
 
 An app declares the ABI it needs in `command({ … })`: `abi: "1.1"`. With no
 `abi`, it needs 1.0, so it may define a pure transform but make no syscall.
 
 - A kernel serves an app when their majors match and the app's minor is at
-  most the kernel's. This kernel serves 1.0 to 1.1.
+  most the kernel's. This kernel serves 1.0 to 1.2.
 - An app that needs an ABI the kernel cannot serve fails at load, before it
   runs, with `drsh::app::abi`, naming both versions:
-  ``the app `future` needs the syscall ABI 2.0, but this kernel serves 1.0 to 1.1``.
+  ``the app `future` needs the syscall ABI 2.0, but this kernel serves 1.0 to 1.2``.
 - A call that is newer than the ABI the app declares fails with `abi`:
   ``the app `olden` failed: `fs.list` is in the syscall ABI 1.1, and the app declares 1.0: declare `abi: "1.1"` in its command({ … })``.
 - A minor bump only adds calls, params and error codes. A major bump may

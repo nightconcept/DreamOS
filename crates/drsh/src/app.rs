@@ -159,8 +159,48 @@ pub struct Param {
     pub description: String,
 }
 
+/// What an app defines: a command, `command({ … run })`, which a pipeline
+/// calls, or a stateful app, `app({ … init, update, view })` (PRD §5), a
+/// process that `run <app>` starts and that gets messages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppKind {
+    #[default]
+    Command,
+    /// `view`: it defines `view(state)`.
+    Process { view: bool },
+}
+
+/// Which function of an app one call runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Handler {
+    /// A command's `run(args, input)`.
+    #[default]
+    Run,
+    /// A stateful app's `init()`.
+    Init,
+    /// A stateful app's `update(state, msg)`.
+    Update,
+    /// A stateful app's `view(state)`.
+    View,
+}
+
+impl Handler {
+    /// Its name in `main.ts`: `run`, `init`, `update` or `view`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Handler::Run => "run",
+            Handler::Init => "init",
+            Handler::Update => "update",
+            Handler::View => "view",
+        }
+    }
+}
+
 /// An app's definition, from `command({ name, description, params, abi,
-/// caps, run })`.
+/// caps, run })` or `app({ name, description, abi, caps, init, update,
+/// view })`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppInfo {
     pub name: String,
@@ -173,6 +213,9 @@ pub struct AppInfo {
     /// The capabilities it declares (`caps: ["fs.read"]`), for its
     /// syscalls.
     pub caps: Vec<Cap>,
+    /// A command, or a stateful app.
+    #[serde(default)]
+    pub kind: AppKind,
 }
 
 /// The syscall ABI of an app that declares none.
@@ -259,11 +302,20 @@ pub trait Engine: Send + Sync {
 /// An app that [`Engine::load`] compiled.
 pub trait Loaded: Send + Sync {
     fn info(&self) -> &AppInfo;
-    /// Run `run(args, input)` in a fresh sandbox, with copies of `args` (a
-    /// record, one field per param) and `input`, and give a copy of its
-    /// value. Its `sys` calls are the syscalls of the app process
-    /// `process` ([`crate::Host::app_spawn`]); with none, each one fails.
-    fn call(&self, args: &Value, input: &Value, env: Env, process: Option<u64>) -> Ran;
+    /// Run its `handler` in a fresh sandbox, and give a copy of its value:
+    /// `run(args, input)` with copies of `args` (a record, one field per
+    /// param) and `input`; `init()`; `update(args, input)`, the state and
+    /// the message; or `view(args)`, the state. Its `sys` calls are the
+    /// syscalls of the app process `process` ([`crate::Host::app_spawn`]);
+    /// with none, each one fails.
+    fn call(
+        &self,
+        handler: Handler,
+        args: &Value,
+        input: &Value,
+        env: Env,
+        process: Option<u64>,
+    ) -> Ran;
 }
 
 /// The error names of apps.
@@ -279,6 +331,7 @@ mod names {
     pub const BAD_VALUE: &str = "drsh::app::bad_value";
     pub const NO_ENGINE: &str = "drsh::app::no_engine";
     pub const ABI: &str = "drsh::app::abi";
+    pub const NOT_A_COMMAND: &str = "drsh::app::not_a_command";
 }
 
 pub(crate) fn is_fault_of_app(error: &Error, by_line: bool) -> bool {
@@ -413,8 +466,47 @@ impl Eval<'_> {
         let loaded = self.load_app(&source, at)?;
         let loaded_ms = self.host.monotonic_ms().saturating_sub(started);
         let info = loaded.info();
+        if info.kind != AppKind::Command {
+            return Err(Error::new(
+                names::NOT_A_COMMAND,
+                format!(
+                    "`{app}` is an app({{ … }}) with a state, not a command: a pipeline cannot call it"
+                ),
+            )
+            .label("not a command")
+            .help(format!(
+                "start it with `run {app}`, and send it messages with `app send {app} <msg>`"
+            ))
+            .at(at));
+        }
         let args = self.bind(app, info, args, at)?;
-        let size = json_len(&args).saturating_add(json_len(&input));
+        self.invoke(
+            &*loaded,
+            &source,
+            Handler::Run,
+            &args,
+            &input,
+            loaded_ms,
+            at,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one call of an app needs each of them"
+    )]
+    pub(crate) fn invoke(
+        &mut self,
+        loaded: &dyn Loaded,
+        source: &AppSource,
+        handler: Handler,
+        args: &Value,
+        input: &Value,
+        loaded_ms: u64,
+        at: Span,
+    ) -> Result<Value, Error> {
+        let app = source.name.as_str();
+        let size = json_len(args).saturating_add(json_len(input));
         if size > MAX_INPUT {
             return Err(Error::new(
                 names::INPUT_TOO_BIG,
@@ -429,8 +521,8 @@ impl Eval<'_> {
             .at(at));
         }
         // The app gets copies.
-        self.charge_copy(&args)?;
-        self.charge_copy(&input)?;
+        self.charge_copy(args)?;
+        self.charge_copy(input)?;
         let left = budget::call_left(loaded_ms);
         let (env, by_line) = self.env(app, left, at)?;
         let info = loaded.info();
@@ -445,13 +537,13 @@ impl Eval<'_> {
             .app_spawn(&spawn)
             .map_err(|e| spawn_error(&e, app, at))?;
         let started = self.host.monotonic_ms();
-        let ran = loaded.call(&args, &input, env, Some(process));
+        let ran = loaded.call(handler, args, input, env, Some(process));
         self.host.app_exit(process);
         match ran.turn_ms {
             Some(ms) => self.app_time = Duration::from_millis(ms),
             None => self.spend(started, ran.waited_ms),
         }
-        ran.value.map_err(|e| app_error(e, &source, at, by_line))
+        ran.value.map_err(|e| app_error(e, source, at, by_line))
     }
 
     /// The time the next sandbox of `app` may run: at most `call` (what is
@@ -926,6 +1018,33 @@ fn usage(info: &AppInfo) -> String {
 
 /// The help text of an app, like a builtin's (`builtins::help`).
 pub fn help(info: &AppInfo, path: &str) -> String {
+    let name = &info.name;
+    let mut out = if let AppKind::Process { .. } = info.kind {
+        format!(
+            "{name}: {}\n\nUsage:\n  run {name}\n  app send {name} <msg>\n  app state {name}\n\nAn app with a state: `run {name}` starts it, each message goes to its update(state, msg), and `kill {name}` stops it; its state stays.\n",
+            info.description
+        )
+    } else {
+        command_help(info)
+    };
+    if info.abi != NO_ABI || !info.caps.is_empty() {
+        let caps: Vec<&str> = info.caps.iter().map(|c| c.name()).collect();
+        let caps = if caps.is_empty() {
+            "none".to_owned()
+        } else {
+            caps.join(", ")
+        };
+        let _ = write!(
+            out,
+            "\nSyscalls:\n  ABI {}, capabilities: {caps}\n",
+            info.abi
+        );
+    }
+    let _ = write!(out, "\nSource:\n  {path}\n");
+    out
+}
+
+fn command_help(info: &AppInfo) -> String {
     let mut out = format!(
         "{}: {}\n\n{}\n",
         info.name,
@@ -954,20 +1073,6 @@ pub fn help(info: &AppInfo, path: &str) -> String {
             let _ = writeln!(out, "  {flag:<wide$}  {what}");
         }
     }
-    if info.abi != NO_ABI || !info.caps.is_empty() {
-        let caps: Vec<&str> = info.caps.iter().map(|c| c.name()).collect();
-        let caps = if caps.is_empty() {
-            "none".to_owned()
-        } else {
-            caps.join(", ")
-        };
-        let _ = write!(
-            out,
-            "\nSyscalls:\n  ABI {}, capabilities: {caps}\n",
-            info.abi
-        );
-    }
-    let _ = write!(out, "\nSource:\n  {path}\n");
     out
 }
 
@@ -996,7 +1101,7 @@ fn time_limit(app: &str, by_line: bool, at: Span) -> Error {
 
 /// An [`AppError`] as a drsh error. An error at a place in `main.ts`
 /// shows that line. `by_line`: the line's time limit was the tighter one.
-fn app_error(error: AppError, source: &AppSource, at: Span, by_line: bool) -> Error {
+pub(crate) fn app_error(error: AppError, source: &AppSource, at: Span, by_line: bool) -> Error {
     let app = &source.name;
     // At its place in main.ts with the full message as the label, or at
     // the command's name with a short label.

@@ -122,7 +122,8 @@ fn checkout() -> Result<TempDir, Error> {
          \x20   cargo test --locked -p dream-kernel --target-dir {native} 2>&1 | tee target/kernel/suite.log || true\n\
          {golden_10}\
          {golden_11}\
-         \x20   python3 {script} receipts --kernel target/kernel/kernel.wasm --shell {shell} --suite target/kernel/suite.log --golden 1.0=target/kernel/golden-1.0.log --golden 1.1=target/kernel/golden-1.1.log --out target/kernel\n\
+         {golden_12}\
+         \x20   python3 {script} receipts --kernel target/kernel/kernel.wasm --shell {shell} --suite target/kernel/suite.log --golden 1.0=target/kernel/golden-1.0.log --golden 1.1=target/kernel/golden-1.1.log --golden 1.2=target/kernel/golden-1.2.log --out target/kernel\n\
          \n\
          kernel-stage:\n\
          \x20   {dream} stage target/kernel/kernel.wasm\n",
@@ -136,6 +137,7 @@ fn checkout() -> Result<TempDir, Error> {
         native = quoted(&builds.join("native")),
         golden_10 = golden("1.0"),
         golden_11 = golden("1.1"),
+        golden_12 = golden("1.2"),
         script = quoted(&root.join("scripts").join("kernel_release.py")),
         shell = quoted(&built_shell()),
         dream = quoted(&std::path::absolute(dream_bin())?),
@@ -326,7 +328,7 @@ fn claude_code_builds_an_app_and_swaps_a_changed_kernel_live_through_the_port_on
     assert_eq!(receipt["sha256"], sha256(&candidate), "{receipt}");
     assert_eq!(
         receipt["golden"],
-        json!({ "1.0": "pass", "1.1": "pass" }),
+        json!({ "1.0": "pass", "1.1": "pass", "1.2": "pass" }),
         "{receipt}"
     );
     assert!(

@@ -279,7 +279,7 @@ fn an_app_that_needs_another_abi_fails_at_load_naming_both_versions() -> Result<
         &mut term,
         "future",
         "drsh::app::abi",
-        "the app `future` needs the syscall ABI 2.0, but this kernel serves 1.0 to 1.1",
+        "the app `future` needs the syscall ABI 2.0, but this kernel serves 1.0 to 1.2",
     )?;
     still_works(&mut term)?;
     fails_with_one_error(

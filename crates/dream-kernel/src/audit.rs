@@ -46,6 +46,10 @@ fn request_record(request: &Request) -> String {
             serde_json::json!({ "path": path, "recursive": recursive }),
         ),
         Request::Info => ("sys.info", serde_json::json!({})),
+        Request::AppSend { app, msg } => {
+            ("app.send", serde_json::json!({ "app": app, "msg": msg }))
+        }
+        Request::AppState(app) => ("app.state", serde_json::json!({ "app": app })),
     };
     serde_json::json!({ "by": Client::Agent.name(), "method": method, "params": params })
         .to_string()

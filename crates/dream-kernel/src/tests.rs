@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use crate::abi::{
-    self, Cap, Caps, Client, FsError, Host, Input, LineEnd, Login, Size, Syscall, Time,
+    self, AppState, Cap, Caps, Client, FsError, Host, Input, LineEnd, Login, Size, Syscall, Time,
 };
 use crate::host::{self, Accepted, Clock, HostCalls, Recent, Retention, Saved, no_probe};
 use crate::host::{SavedSession, Store, StoreError, Terminals, Transition};
@@ -105,10 +105,18 @@ impl<const MAJOR: u16, const MINOR: u16> Shell for Everything<MAJOR, MINOR> {
         };
         let _ = sys.app_spawn(&spawn);
         sys.app_exit(9_999);
+        let record = AppState {
+            running: true,
+            started: login.at,
+            updated: login.at,
+            state: serde_json::Value::Null,
+        };
+        let _ = (sys.app_state("a"), sys.app_save("a", &record));
+        let _ = sys.app_running();
     }
 }
 
-type Current = Everything<1, 1>;
+type Current = Everything<1, 2>;
 
 fn calls(version: Version) -> HostCalls {
     HostCalls {
@@ -264,8 +272,9 @@ fn the_kernel_refuses_host_calls_of_another_major() {
 fn the_kernel_refuses_a_shell_built_for_an_abi_it_does_not_serve() {
     assert!(boot::<Everything<1, 0>>(host::VERSION).is_ok());
     assert!(boot::<Everything<1, 1>>(host::VERSION).is_ok());
+    assert!(boot::<Everything<1, 2>>(host::VERSION).is_ok());
     assert!(matches!(
-        boot::<Everything<1, 2>>(host::VERSION),
+        boot::<Everything<1, 3>>(host::VERSION),
         Err(BootError::Version(_))
     ));
     assert!(matches!(

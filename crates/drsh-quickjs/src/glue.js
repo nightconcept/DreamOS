@@ -331,6 +331,7 @@ for (const type of [Filesize, Duration, Datetime, Float]) {
 // --- command() -------------------------------------------------------------
 
 let defined;
+let kind = "command";
 let calls = 0;
 
 // `export default command({ name, description, params, run })`. The
@@ -347,7 +348,20 @@ function command(definition) {
 }
 freeze(command);
 
+function app(definition) {
+  calls++;
+  if (calls > 1) throw new ErrorOf("main.ts calls command() or app() more than once; an app defines one");
+  if (definition === null || typeof definition !== "object") {
+    throw new TypeErrorOf("app() needs an object: app({ name, init, update, view })");
+  }
+  kind = "app";
+  defined = definition;
+  return definition;
+}
+freeze(app);
+
 define("command", command);
+define("app", app);
 define("Filesize", Filesize);
 define("Duration", Duration);
 define("Datetime", Datetime);
@@ -667,10 +681,24 @@ function errorText(message) {
 function describeText() {
   const bad = errorText;
   if (calls === 0) return bad("main.ts never calls command()");
-  const { name, description, params, run } = defined;
+  const { name, params, run } = defined;
+  const description = kind === "app" ? defined.description ?? "" : defined.description;
   if (typeof name !== "string") return bad("`name` must be a string");
   if (typeof description !== "string") return bad("`description` must be a string");
-  if (typeof run !== "function") return bad("`run` must be a function: run(args, input) { … }");
+  let kindText = '"command"';
+  if (kind === "app") {
+    const { init, update, view } = defined;
+    if (typeof init !== "function") return bad("`init` must be a function: init() { return { state, effects: [] }; }");
+    if (typeof update !== "function") {
+      return bad("`update` must be a function: update(state, msg) { return { state, effects: [] }; }");
+    }
+    if (view !== undefined && typeof view !== "function") return bad("`view` must be a function: view(state) { … }");
+    if (params !== undefined) return bad("an app({ … }) has no `params`: it gets messages, through update(state, msg)");
+    if (run !== undefined) return bad("an app({ … }) has no `run`: its handlers are init, update and view");
+    kindText = `{"process":{"view":${view === undefined ? "false" : "true"}}}`;
+  } else if (typeof run !== "function") {
+    return bad("`run` must be a function: run(args, input) { … }");
+  }
   const { abi, caps } = defined;
   if (abi !== undefined && (typeof abi !== "string" || apply(exec, ABI, [abi]) === null)) {
     return bad('`abi` must be the syscall ABI the app needs, like "1.1"');
@@ -681,7 +709,7 @@ function describeText() {
     if (typeof caps[i] !== "string") return bad('`caps` must be a list of capabilities, like ["fs.read"]');
     capsText += `${i > 0 ? "," : ""}${stringText(caps[i])}`;
   }
-  let text = `{"ok":{"name":${stringText(name)},"description":${stringText(description)},"abi":${stringText(abi ?? "1.0")},"caps":[${capsText}],"params":[`;
+  let text = `{"ok":{"kind":${kindText},"name":${stringText(name)},"description":${stringText(description)},"abi":${stringText(abi ?? "1.0")},"caps":[${capsText}],"params":[`;
   if (params !== undefined) {
     if (params === null || typeof params !== "object" || isArray(params)) {
       return bad("`params` must be an object, like { top: { type: \"int\", default: 10 } }");
@@ -714,12 +742,20 @@ function describeText() {
   return `${text}]}}`;
 }
 
-// Run the app on `args` and `input` (built by `sandbox.rs`), and give its
-// value as wire text (see `encode`).
-function call(args, input) {
-  const { run } = defined;
-  if (typeof run !== "function") return errorText("`run` must be a function");
-  return encode(apply(run, defined, [args, input]));
+function call(args, input, handler) {
+  if (kind === "command") {
+    const { run } = defined;
+    if (handler !== "run") return errorText(`a command has no \`${handler}\`: it is not an app({ … })`);
+    if (typeof run !== "function") return errorText("`run` must be a function");
+    return encode(apply(run, defined, [args, input]));
+  }
+  const f = handler === "run" ? undefined : defined[handler];
+  if (typeof f !== "function") {
+    return errorText(handler === "run" ? "an app({ … }) is not a command: start it with `run`" : `\`${handler}\` must be a function`);
+  }
+  if (handler === "init") return encode(apply(f, defined, []));
+  if (handler === "view") return encode(apply(f, defined, [args]));
+  return encode(apply(f, defined, [args, input]));
 }
 
 const api = create(null);

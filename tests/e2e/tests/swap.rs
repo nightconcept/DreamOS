@@ -304,7 +304,7 @@ fn a_kernel_that_does_not_serve_the_shells_abi_is_refused() -> Result<(), Error>
     old["golden"] = json!({ "1.0": "pass" });
     let why = refusal(&dream.stage(json!({ "wasm": base64(&bytes), "receipt": old }))?);
     assert!(
-        why.contains("the shell needs syscall ABI 1.1, and this kernel serves 1.0"),
+        why.contains("the shell needs syscall ABI 1.2, and this kernel serves 1.0"),
         "{why}"
     );
     assert_eq!(dream.kernel_status()?["kernel"]["source"], "built-in");

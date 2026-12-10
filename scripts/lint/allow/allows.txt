@@ -9,7 +9,6 @@ crates/drsh/src/commands.rs	fn help
 crates/drsh/src/commands.rs	fn info_value
 crates/drsh/src/commands.rs	fn kill
 crates/drsh/src/commands.rs	fn open
-crates/drsh/src/commands.rs	fn procs_value
 crates/drsh/src/commands.rs	fn save
 crates/drsh/src/config.rs	fn parse
 crates/drsh/src/convert.rs	fn object

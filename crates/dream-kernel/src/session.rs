@@ -44,8 +44,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::abi::{
-    self, AppSource, Cap, Caps, Client, FsEntry, FsError, Host, Input, LineEnd, Login, Proc, Size,
-    Syscall, Time,
+    self, AppSource, AppState, Cap, Caps, Client, FsEntry, FsError, Host, Input, LineEnd, Login,
+    Proc, RunningApp, Size, Syscall, Time,
 };
 use crate::audit::{self, Denial, Denials};
 use crate::boot::{self, OldApp, Outcome};
@@ -114,6 +114,27 @@ fn apps_in(fs: &Fs) -> Apps {
     fs.peek_dirs("/apps")
         .into_iter()
         .filter_map(|name| fs.peek_read(&main_of(&name)).map(|text| (name, text)))
+        .collect()
+}
+
+type Actors = BTreeMap<String, (Time, Time)>;
+
+/// Where the kernel keeps the record of the stateful app `name`
+/// ([`AppState`]).
+pub fn state_of(name: &str) -> String {
+    format!("/apps/{name}/state.json")
+}
+
+fn actors_in(fs: &Fs) -> Actors {
+    fs.peek_dirs("/apps")
+        .into_iter()
+        .filter_map(|name| {
+            let text = fs.peek_read(&state_of(&name))?;
+            let record: AppState = serde_json::from_str(&text).ok()?;
+            record
+                .running
+                .then_some((name, (record.started, record.updated)))
+        })
         .collect()
 }
 
@@ -223,6 +244,8 @@ pub struct Kernel {
     store: Box<dyn Store>,
     machine: Machine,
     apps: Apps,
+    actors: Actors,
+    actor_ids: BTreeMap<String, u64>,
     procs: ProcTable,
     denials: Denials,
     running: BTreeMap<u64, apps::AppProc>,
@@ -295,6 +318,8 @@ impl Kernel {
             host_calls,
             booted_ms: clock.monotonic_ms(),
             apps: apps_in(&fs),
+            actors: actors_in(&fs),
+            actor_ids: BTreeMap::new(),
             machine: Machine {
                 fs,
                 last_login: saved.last_login,
@@ -372,6 +397,8 @@ impl Kernel {
             host_calls,
             booted_ms,
             apps: apps_in(&fs),
+            actors: actors_in(&fs),
+            actor_ids: BTreeMap::new(),
             machine: Machine {
                 fs,
                 last_login: saved.last_login,
@@ -511,6 +538,30 @@ impl Kernel {
 
     fn uptime_ms(&self) -> u64 {
         self.clock.monotonic_ms().saturating_sub(self.booted_ms)
+    }
+
+    fn running_list(&mut self, actors: &Actors) -> Vec<RunningApp> {
+        self.actor_ids.retain(|name, _| actors.contains_key(name));
+        let now = self.clock.now();
+        let mut list = Vec::with_capacity(actors.len());
+        for (name, (started, updated)) in actors {
+            let id = match self.actor_ids.get(name) {
+                Some(id) => *id,
+                None => {
+                    let id = self.procs.reserve();
+                    self.actor_ids.insert(name.clone(), id);
+                    id
+                }
+            };
+            list.push(RunningApp {
+                id,
+                name: name.clone(),
+                started: *started,
+                idle_ms: u64::try_from(now.unix_ms.saturating_sub(updated.unix_ms)).unwrap_or(0),
+            });
+        }
+        list.sort_by_key(|app| app.id);
+        list
     }
 
     fn machine_busy(&self, id: u64) -> bool {
@@ -718,7 +769,9 @@ impl Kernel {
             | SysCall::FsMkdir { .. }
             | SysCall::FsRemove { .. }
             | SysCall::FsMove { .. }
-            | SysCall::FsCopy { .. } => (allowed, false),
+            | SysCall::FsCopy { .. }
+            | SysCall::AppState { .. }
+            | SysCall::AppSave { .. } => (allowed, false),
             SysCall::FsResume { keep } => {
                 let commits = allowed && *keep && session.parked.is_some();
                 (commits, commits)
@@ -912,6 +965,7 @@ impl Kernel {
             }
             if apps {
                 self.apps = apps_in(&self.machine.fs);
+                self.actors = actors_in(&self.machine.fs);
             }
         }
         if let Some(session) = self.sessions.get_mut(&id) {
@@ -990,6 +1044,14 @@ impl Syscalls<'_> {
         }
     }
 
+    fn visible_actors(&self) -> Actors {
+        if self.holds() {
+            actors_in(&self.kernel.machine.fs)
+        } else {
+            self.kernel.actors.clone()
+        }
+    }
+
     fn visible_source(&self, name: &str) -> Option<String> {
         if self.holds() {
             self.kernel.machine.fs.peek_read(&main_of(name))
@@ -1041,8 +1103,10 @@ impl Host for Syscalls<'_> {
     }
 
     fn running_apps(&mut self) -> usize {
-        let _ = self.dispatch(Syscall::RunningApps);
-        0
+        if self.dispatch(Syscall::RunningApps).is_err() {
+            return 0;
+        }
+        self.visible_actors().len()
     }
 
     fn fs_stat(&mut self, path: &str) -> Result<FsEntry, FsError> {
@@ -1214,6 +1278,41 @@ impl Host for Syscalls<'_> {
             return Vec::new();
         }
         self.kernel.audit_log.iter().cloned().collect()
+    }
+
+    fn app_state(&mut self, name: &str) -> Result<Option<AppState>, String> {
+        self.dispatch_text(Syscall::AppState)?;
+        if !abi::is_app_name(name) {
+            return Ok(None);
+        }
+        let path = state_of(name);
+        match self.fs().read(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map(Some)
+                .map_err(|e| format!("{path} is not the record of an app's state: {e}")),
+            Err(FsError::NotFound | FsError::NotADir) => Ok(None),
+            Err(e) => Err(format!("{path}: {}", describe(&e))),
+        }
+    }
+
+    fn app_save(&mut self, name: &str, state: &AppState) -> Result<(), FsError> {
+        self.dispatch_fs(Syscall::AppSave)?;
+        if !abi::is_app_name(name) {
+            return Err(FsError::NotFound);
+        }
+        let text = serde_json::to_string(state)
+            .expect("an app's record is JSON data with string keys, so it has a JSON text");
+        (self.kernel.probe)(Boundary::Write);
+        let now = self.kernel.clock.now();
+        self.fs().write(&state_of(name), text, now)
+    }
+
+    fn app_running(&mut self) -> Vec<RunningApp> {
+        if self.dispatch(Syscall::AppRunning).is_err() {
+            return Vec::new();
+        }
+        let actors = self.visible_actors();
+        self.kernel.running_list(&actors)
     }
 
     fn app_engine(&self) -> Option<&()> {

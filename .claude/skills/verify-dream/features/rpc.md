@@ -15,6 +15,8 @@ files, journal and shared history as the terminal. The methods:
 | `fs.list` | `path` (default: the session's folder) | `ls [path]` |
 | `fs.remove` | `path`, `recursive` (default `false`) | `rm [--recursive] <path>` |
 | `sys.info` | none | `sys` |
+| `app.send` | `app`, `msg` (any JSON) | `app send <app> <msg>` |
+| `app.state` | `app` | `app state <app>` |
 | `kernel.stage` | `wasm`, `receipt`, `module`, `signature`, `override` | the supervisor (needs `Dream-Admin`; see kernel.md) |
 | `kernel.status` | none | the supervisor, as `kernel status` |
 | `kernel.rollback` | `module` (default `kernel`) | the supervisor (needs `Dream-Admin`) |

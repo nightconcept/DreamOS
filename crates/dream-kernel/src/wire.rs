@@ -7,7 +7,10 @@
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::abi::{AppSource, FsEntry, FsError, Host, LineEnd, Login, Proc, Size, Syscall, Time};
+use crate::abi::{
+    AppSource, AppState, FsEntry, FsError, Host, LineEnd, Login, Proc, RunningApp, Size, Syscall,
+    Time,
+};
 use crate::sys::{Record, Spawn, SysError};
 use crate::version::Version;
 
@@ -44,6 +47,9 @@ pub enum SysCall {
     AppSpawn { spawn: Spawn },
     AppExit { pid: u64 },
     AuditList,
+    AppState { name: String },
+    AppSave { name: String, state: AppState },
+    AppRunning,
 }
 
 impl SysCall {
@@ -79,6 +85,9 @@ impl SysCall {
             SysCall::AppSpawn { .. } => Syscall::AppSpawn,
             SysCall::AppExit { .. } => Syscall::AppExit,
             SysCall::AuditList => Syscall::AuditList,
+            SysCall::AppState { .. } => Syscall::AppState,
+            SysCall::AppSave { .. } => Syscall::AppSave,
+            SysCall::AppRunning => Syscall::AppRunning,
         }
     }
 }
@@ -109,6 +118,8 @@ pub enum SysReply {
     Versions(Vec<Version>),
     Spawned(Result<u64, SysError>),
     Audit(Vec<Record>),
+    AppState(Result<Option<AppState>, String>),
+    Running(Vec<RunningApp>),
 }
 
 /// Answer `call` on `host`.
@@ -149,6 +160,9 @@ pub fn serve<H: Host + ?Sized>(host: &mut H, call: SysCall) -> SysReply {
             SysReply::Ended
         }
         SysCall::AuditList => SysReply::Audit(host.audit_list()),
+        SysCall::AppState { name } => SysReply::AppState(host.app_state(&name)),
+        SysCall::AppSave { name, state } => SysReply::Fs(host.app_save(&name, &state)),
+        SysCall::AppRunning => SysReply::Running(host.app_running()),
     }
 }
 
@@ -354,6 +368,20 @@ impl<F: Fn(SysCall) -> SysReply, E: ?Sized> Host for Remote<'_, F, E> {
 
     fn audit_list(&mut self) -> Vec<Record> {
         ask!(self, SysCall::AuditList, Audit)
+    }
+
+    fn app_state(&mut self, name: &str) -> Result<Option<AppState>, String> {
+        let name = name.to_owned();
+        ask!(self, SysCall::AppState { name }, AppState)
+    }
+
+    fn app_save(&mut self, name: &str, state: &AppState) -> Result<(), FsError> {
+        let (name, state) = (name.to_owned(), state.clone());
+        ask!(self, SysCall::AppSave { name, state }, Fs)
+    }
+
+    fn app_running(&mut self) -> Vec<RunningApp> {
+        ask!(self, SysCall::AppRunning, Running)
     }
 }
 

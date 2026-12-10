@@ -153,6 +153,7 @@ impl SysPort {
         };
         let spent = Duration::from_millis(clock::monotonic_ms().saturating_sub(started));
         let ran = app.call(
+            drsh::Handler::Run,
             &args,
             &input,
             env(caller.left.saturating_sub(spent)),

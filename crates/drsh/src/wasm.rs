@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use crate::app::{AppError, AppInfo, Env, Loaded, Ran};
+use crate::app::{AppError, AppInfo, Env, Handler, Loaded, Ran};
 use crate::vm::{AppCall, AppLoaded, ShellCall, Updated};
 use crate::{ABI, AppSource, Drsh, Engine, State, Value};
 
@@ -76,9 +76,17 @@ impl Loaded for App {
         &self.info
     }
 
-    fn call(&self, args: &Value, input: &Value, env: Env, process: Option<u64>) -> Ran {
+    fn call(
+        &self,
+        handler: Handler,
+        args: &Value,
+        input: &Value,
+        env: Env,
+        process: Option<u64>,
+    ) -> Ran {
         let request = AppCall::Call {
             handle: self.handle,
+            handler,
             args: args.clone(),
             input: input.clone(),
             env,

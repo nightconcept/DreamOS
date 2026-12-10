@@ -1,6 +1,6 @@
 //! F9-04: the ABI golden tests. For each syscall ABI version a kernel
 //! serves, its calls give these exact results. `just kernel-release` runs
-//! the tests of each version (`abi_1_0_`, `abi_1_1_`) against a candidate
+//! the tests of each version (`abi_1_0_`, `abi_1_1_`, `abi_1_2_`) against a candidate
 //! kernel and writes the outcome into its test receipt.
 
 use std::time::Duration;
@@ -141,5 +141,72 @@ fn abi_1_1_the_syscalls_of_apps_give_their_golden_results() -> Result<(), Error>
         "alpha\na.txt:file,c.txt:file\nfile\n1\ngolden 1.1 fs.read,fs.write,app,audit\nchild,golden\n16\ntrue not_found\nfs.mkdir,fs.write,fs.read,fs.copy,fs.move,fs.list,fs.stat,fs.remove,proc.self,app.list,app.run,app.spawn,app.exit",
     )?;
     ok(&mut term, "open ~/g/a.txt", "alpha")?;
+    Ok(())
+}
+
+const PROCESS_1_2: &str = r#"export default app({
+  name: "tally",
+  description: "An app with a state: the calls of ABI 1.2 keep it",
+  init() {
+    return { state: { n: 0, seen: [] }, effects: [] };
+  },
+  update(state: { n: number; seen: string[] }, msg: { add: number; tag: string }) {
+    return { state: { n: state.n + msg.add, seen: [...state.seen, msg.tag] }, effects: [] };
+  },
+  view(state: { n: number }) {
+    return `tally ${state.n}`;
+  },
+});
+"#;
+
+#[test]
+fn abi_1_2_the_calls_of_apps_with_a_state_give_their_golden_results() -> Result<(), Error> {
+    let dream = Dream::start()?;
+    dream.install_app("tally", PROCESS_1_2)?;
+    let mut term = session(&dream)?;
+    ok(&mut term, "run tally", "tally 0")?;
+    ok(
+        &mut term,
+        "app send tally {add: 2, tag: a} | to json --raw",
+        r#"{"n":2,"seen":["a"]}"#,
+    )?;
+    ok(
+        &mut term,
+        "app send tally {add: 3, tag: b} | to json --raw",
+        r#"{"n":5,"seen":["a","b"]}"#,
+    )?;
+    ok(
+        &mut term,
+        "app state tally | to json --raw",
+        r#"{"n":5,"seen":["a","b"]}"#,
+    )?;
+    ok(
+        &mut term,
+        "ps | where kind == app | select kind name | to json --raw",
+        r#"[{"kind":"app","name":"tally"}]"#,
+    )?;
+    ok(
+        &mut term,
+        "open /apps/tally/state.json | columns | to json --raw",
+        r#"["running","started","updated","state"]"#,
+    )?;
+    ok(
+        &mut term,
+        "open /apps/tally/state.json | get running",
+        "true",
+    )?;
+    ok(&mut term, "kill tally", "")?;
+    ok(&mut term, "ps | where kind == app | length", "0")?;
+    ok(
+        &mut term,
+        "open /apps/tally/state.json | get running",
+        "false",
+    )?;
+    ok(
+        &mut term,
+        "app state tally | to json --raw",
+        r#"{"n":5,"seen":["a","b"]}"#,
+    )?;
+    ok(&mut term, "run tally", "tally 5")?;
     Ok(())
 }

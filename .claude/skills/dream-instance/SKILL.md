@@ -70,6 +70,8 @@ notification gets 202. Tools:
 | `dream_write` | `path`, `text` | `fs.write` |
 | `dream_list` | `path` (optional) | `fs.list` |
 | `dream_info` | none | `sys.info` |
+| `dream_app_send` | `app`, `msg` (any JSON) | `app.send` |
+| `dream_app_state` | `app` | `app.state` |
 | `dream_kernel_stage` | `wasm`, `receipt`, `module`, `signature`, `override` | `kernel.stage` |
 | `dream_kernel_status` | none | `kernel.status` |
 | `dream_kernel_rollback` | `module` (optional) | `kernel.rollback` |
@@ -101,7 +103,8 @@ curl -s "$URL/mcp" -H "Authorization: Bearer $(cat "$DREAM_HOME/token")" \
 ### RPC
 
 Methods: `shell.run {line}`, `fs.read {path}`, `fs.write {path, text}`,
-`fs.list {path?}`, `fs.remove {path, recursive?}`, `sys.info`, and
+`fs.list {path?}`, `fs.remove {path, recursive?}`, `sys.info`,
+`app.send {app, msg}`, `app.state {app}`, and
 `kernel.stage {wasm, receipt, module?, signature?, override?}`,
 `kernel.status`, `kernel.rollback {module?}` (see MCP above). A result is
 `{"value", "text"}`. Batches of up to 64 calls run in order.

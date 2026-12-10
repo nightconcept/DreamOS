@@ -9,7 +9,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use drsh::sys::{self, APP_CAPS, Code, SysError};
-use drsh::{AppError, AppInfo, Cap, Env, NO_ABI, Param, ParamType, Value, Version};
+use drsh::{
+    AppError, AppInfo, AppKind, Cap, Env, Handler, NO_ABI, Param, ParamType, Value, Version,
+};
 use rquickjs::allocator::{Allocator, RustAllocator};
 use rquickjs::context::EvalOptions;
 use rquickjs::object::Property;
@@ -48,7 +50,11 @@ pub struct Sandbox {
 /// What the sandbox reads from `main.ts`, or the value of a call.
 enum Want {
     Info,
-    Call { args: Value, input: Value },
+    Call {
+        args: Value,
+        input: Value,
+        handler: Handler,
+    },
 }
 
 /// What came back.
@@ -118,15 +124,25 @@ impl Sandbox {
         }
     }
 
-    /// Run the app's `run(args, input)`.
+    /// Run the app's `handler`: `run(args, input)`, `init()`,
+    /// `update(args, input)` or `view(args)`.
     pub fn call(
         &self,
         app: &Compiled,
         env: &Env,
+        handler: Handler,
         args: Value,
         input: Value,
     ) -> Result<Value, AppError> {
-        match self.run(app, env, Want::Call { args, input })? {
+        match self.run(
+            app,
+            env,
+            Want::Call {
+                args,
+                input,
+                handler,
+            },
+        )? {
             Got::Value(value) => Ok(value),
             Got::Info(_) => Err(AppError::Crashed("no value".to_owned())),
         }
@@ -237,7 +253,11 @@ fn steps(
     let info = info(&text)?;
     match want {
         Want::Info => Ok(Got::Info(info)),
-        Want::Call { args, input } => {
+        Want::Call {
+            args,
+            input,
+            handler,
+        } => {
             let types = Types {
                 filesize: glue.get("Filesize")?,
                 duration: glue.get("Duration")?,
@@ -247,7 +267,7 @@ fn steps(
             let args = to_js(ctx, &types, &args)?;
             let input = to_js(ctx, &types, &input)?;
             let call: Function = glue.get("call")?;
-            let text: String = call.call((args, input))?;
+            let text: String = call.call((args, input, handler.name()))?;
             Ok(Got::Value(value(&text)?))
         }
     }
@@ -321,6 +341,7 @@ fn info(text: &str) -> Result<AppInfo, Step> {
         params,
         abi: abi(ok["abi"].as_str().unwrap_or_default())?,
         caps: caps(&ok["caps"])?,
+        kind: serde_json::from_value::<AppKind>(ok["kind"].clone()).unwrap_or_default(),
     })
 }
 

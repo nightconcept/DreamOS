@@ -1,6 +1,6 @@
 // /sys/apps.d.ts: the types of the `dream` module, for agents and editors.
 // Dream {{version}} makes this file each time it is read; it is read-only.
-// A tool is /apps/<name>/main.ts, with no import: `command`, `sys`,
+// A tool is /apps/<name>/main.ts, with no import: `command`, `app`, `sys`,
 // `SysError`, `Filesize`, `Duration`, `Datetime` and `Float` are globals of
 // its sandbox. Copy this file next to main.ts to check a tool in an editor.
 // See `help agents`, and docs/repo/syscalls.md for `sys`.
@@ -191,9 +191,52 @@ declare module "dream" {
 
   /** Define the tool, once, as the default export: `export default command({ name, description, params, run })`. */
   export function command<const P extends Params = {}>(definition: Command<P>): Command<P>;
+
+  /** An effect an app asks for. Dream defines none an app may ask for, so `effects` is always `[]`. */
+  export type Effect = never;
+
+  /** What `init` and `update` give (PRD §5): the next state, and the effects to carry out. */
+  export type Transition<S extends Value = Value> = Readonly<{
+    state: S;
+    effects: readonly Effect[];
+  }>;
+
+  /** What `view` gives: a value that shows the state. */
+  export type Surface = Value;
+
+  /**
+   * An app with a state, a process (PRD §5): `run <name>` starts it, each
+   * message (`app send <name> <msg>`, or the port's `app.send`) goes to
+   * `update`, and `kill <name>` stops it. Its state is a drsh value, saved
+   * with each message, so a restart finds it. Each handler runs in a fresh
+   * sandbox, with the limits of a tool's call, and reads main.ts as it is
+   * then: an edit takes effect at the next message, and the state stays.
+   */
+  export interface Process<S extends Value = Value, M extends Value = Value> {
+    /** The app's name: the name of its folder, /apps/<name>. */
+    name: string;
+    /** One line that says what it does, shown by `apps` and `help <name>`. */
+    description?: string;
+    /** The syscall ABI the app needs, as for a tool. */
+    abi?: string;
+    /** The capabilities its handlers need, as for a tool. */
+    caps?: Cap[];
+    /** Its first state, when `run <name>` starts it with no saved state. */
+    init(): Transition<S>;
+    /** The next state from a message. If it throws, the state stays as it was, and the app runs on. */
+    update(state: Readonly<S>, msg: Readonly<M>): Transition<S>;
+    /** What `run <name>` shows of the state. */
+    view?(state: Readonly<S>): Surface;
+  }
+
+  /** Define an app with a state, once, as the default export: `export default app({ name, init, update, view })`. */
+  export function app<S extends Value = Value, M extends Value = Value>(
+    definition: Process<S, M>,
+  ): Process<S, M>;
 }
 
 declare const command: typeof import("dream").command;
+declare const app: typeof import("dream").app;
 declare const sys: import("dream").Sys;
 declare const SysError: typeof import("dream").SysError;
 type SysError = import("dream").SysError;
