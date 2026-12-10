@@ -29,11 +29,11 @@ impl Console {
     }
 
     /// Write `text` to the terminal now, without the control sequences
-    /// that a terminal could answer ([`crate::inert`]). The first text of
+    /// that a terminal could answer ([`drsh_quickjs::inert`]). The first text of
     /// an app call starts on a line of its own, below the line that runs
     /// the app.
     pub fn write(&self, text: &str) {
-        let text = crate::inert::inert(text);
+        let text = drsh_quickjs::inert(text);
         let first = !std::mem::replace(&mut self.keys().capturing, true);
         let mut out = self.out.lock().unwrap_or_else(PoisonError::into_inner);
         if first {

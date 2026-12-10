@@ -1,14 +1,15 @@
 // The terminal page: xterm.js on /ws/terminal, with Tokyo Night colors.
 // No bundler: the vendored ES modules load as they are.
 
-import { Terminal } from "/vendor/xterm/xterm.mjs";
-import { FitAddon } from "/vendor/xterm/addon-fit.mjs";
-import { Unicode11Addon } from "/vendor/xterm/addon-unicode11.mjs";
-import { WebLinksAddon } from "/vendor/xterm/addon-web-links.mjs";
-import { WebglAddon } from "/vendor/xterm/addon-webgl.mjs";
-import { ChatChannel } from "/chat.js";
-import { isChatToggle, mountChatBox } from "/chat-box.js";
-import { isPaneSwitch, mountSurfaces } from "/surfaces.js";
+import { Terminal } from "./vendor/xterm/xterm.mjs";
+import { FitAddon } from "./vendor/xterm/addon-fit.mjs";
+import { Unicode11Addon } from "./vendor/xterm/addon-unicode11.mjs";
+import { WebLinksAddon } from "./vendor/xterm/addon-web-links.mjs";
+import { WebglAddon } from "./vendor/xterm/addon-webgl.mjs";
+import { ChatChannel } from "./chat.js";
+import { isChatToggle, mountChatBox } from "./chat-box.js";
+import { isPaneSwitch, mountSurfaces } from "./surfaces.js";
+import { BrowserLink, findServer } from "./browser/host.js";
 
 // JetBrains Mono, then Nerd Font symbols, then the system emoji font.
 const FONT_FAMILY = [
@@ -46,10 +47,11 @@ async function tryJson(url) {
     return null;
   }
 }
-const [palette, config] = await Promise.all([
-  tryJson("/theme/tokyo-night.json"),
-  tryJson("/api/config"),
+const [palette, { server, config }] = await Promise.all([
+  tryJson("theme/tokyo-night.json"),
+  findServer(),
 ]);
+document.body.dataset.host = server ? "server" : "browser";
 
 // The CSS picks the page colors from data-theme. "auto" follows the OS.
 const configured = config?.theme ?? (palette ? "auto" : FALLBACK_THEME);
@@ -217,9 +219,12 @@ function saveSession(key) {
 }
 const status = document.getElementById("status");
 let socket = null;
+let link = null;
 const surfaces = mountSurfaces({
   send: (message) => {
-    if (socket && socket.readyState === WebSocket.OPEN) {
+    if (link) {
+      if (message.event) link.event(message.event);
+    } else if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(new TextEncoder().encode(JSON.stringify(message)));
     }
   },
@@ -304,19 +309,39 @@ function connect() {
   };
 }
 
+function connectBrowser() {
+  link = new BrowserLink({
+    size: { cols: term.cols, rows: term.rows },
+    key: savedSession(),
+    onText: (text) => term.write(text),
+    onControl: ({ session, surface, status: note }) => {
+      if (surface !== undefined) surfaces.handle(surface);
+      else if (typeof session === "string") {
+        saveSession(session);
+        setStatus("");
+      } else if (typeof note === "string") setStatus(note);
+    },
+  });
+}
+
 term.onData((data) => {
-  if (!holding && socket && socket.readyState === WebSocket.OPEN) {
+  if (link) {
+    link.send(data);
+  } else if (!holding && socket && socket.readyState === WebSocket.OPEN) {
     socket.send(data);
   } else if (held.length + data.length <= HELD_MAX) {
     held += data;
   }
 });
 term.onResize(({ cols, rows }) => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
+  if (link) {
+    link.resize({ cols, rows });
+  } else if (socket && socket.readyState === WebSocket.OPEN) {
     socket.send(new TextEncoder().encode(JSON.stringify({ resize: { cols, rows } })));
   }
 });
-connect();
+if (server) connect();
+else connectBrowser();
 
 term.attachCustomKeyEventHandler((event) => !isChatToggle(event) && !isPaneSwitch(event));
 document.addEventListener("keydown", (event) => {
@@ -325,9 +350,13 @@ document.addEventListener("keydown", (event) => {
   if (surfaces.has(document.activeElement)) term.focus();
   else surfaces.focus();
 });
-const chatChannel = new ChatChannel();
-const chatBox = mountChatBox({ channel: chatChannel, onClose: () => term.focus() });
-window.dreamChat = { channel: chatChannel, box: chatBox };
+if (server) {
+  const chatChannel = new ChatChannel();
+  const chatBox = mountChatBox({ channel: chatChannel, onClose: () => term.focus() });
+  window.dreamChat = { channel: chatChannel, box: chatBox };
+} else {
+  document.getElementById("chat-open").hidden = true;
+}
 
 // For the browser tests: the xterm buffer API.
 window.dreamTerminal = term;

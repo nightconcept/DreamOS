@@ -868,13 +868,19 @@ Build an app with a view, a counter with + and − buttons, through MCP:
              dream_app_state counter reads { count: 3 }, and dream_app_send counter sends a message too
 4. change    dream_write main.ts again, to step by 2: the next press runs the new code on the kept state, so 3 becomes 5
 5. restart   kill dream and start it again: counter is still running, with { count: 5 }, and the page reconnects to it
-The node types (Surface, SurfaceNode) and the events (UiEvent) are in /sys/apps.d.ts.";
+The node types (Surface, SurfaceNode) and the events (UiEvent) are in /sys/apps.d.ts.
+
+In the browser build (`just web-build`: Dream as a static page, with no server), RPC and MCP are left out:
+a web page cannot listen on a port, so no agent can reach it there, and no host holds run.json or a token.
+Run the native `dream` to let agents in.";
 
 /// The line that the `help` table shows for a topic.
 pub fn topic_description(topic: &str) -> &'static str {
     match topic {
         "paths" => "Dream's filesystem layout: /home, /apps, /sys, /config and /tmp",
-        "agents" => "How an agent talks into Dream: run.json, the token, MCP and RPC",
+        "agents" => {
+            "How an agent talks into Dream: run.json, the token, MCP and RPC (not in the browser build)"
+        }
         _ => "",
     }
 }

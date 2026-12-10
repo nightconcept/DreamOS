@@ -3,7 +3,7 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/fonts/JetBrainsMono/JetBrainsMono-Variable.woff2") format("woff2");
+  src: url("fonts/JetBrainsMono/JetBrainsMono-Variable.woff2") format("woff2");
   font-weight: 100 800;
   font-style: normal;
   font-display: block;
@@ -11,7 +11,7 @@
 
 @font-face {
   font-family: "JetBrains Mono";
-  src: url("/fonts/JetBrainsMono/JetBrainsMono-Italic-Variable.woff2") format("woff2");
+  src: url("fonts/JetBrainsMono/JetBrainsMono-Italic-Variable.woff2") format("woff2");
   font-weight: 100 800;
   font-style: italic;
   font-display: block;
@@ -19,7 +19,7 @@
 
 @font-face {
   font-family: "Symbols Nerd Font Mono";
-  src: url("/fonts/SymbolsNerdFont/SymbolsNerdFontMono-Regular.woff2") format("woff2");
+  src: url("fonts/SymbolsNerdFont/SymbolsNerdFontMono-Regular.woff2") format("woff2");
   font-display: block;
 }
 

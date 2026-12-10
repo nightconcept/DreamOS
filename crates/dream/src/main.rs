@@ -19,7 +19,6 @@ mod hello;
     reason = "the host disk (DREAM_HOME): the one module that reads and writes it"
 )]
 mod home;
-mod inert;
 mod kernel;
 mod launcher;
 mod listen;

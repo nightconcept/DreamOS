@@ -54,6 +54,10 @@ wasm-check:
     cargo check -p dream-kernel -p drsh --target wasm32-unknown-unknown --locked
     cargo check -p dream-kernel -p drsh --target wasm32-unknown-unknown --locked --features module
 
+# build Dream as a static site with no server into target/web/: the web/ page, and kernel.wasm, shell.wasm and engine.wasm for the browser (QuickJS needs wasi-sdk 24: WASI_SDK, or a pinned download into target/wasi-sdk/)
+web-build:
+    python3 scripts/web_build.py
+
 # e2e suite against the real binary (the only gate; CI runs this)
 test:
     cargo build -p dream --locked
