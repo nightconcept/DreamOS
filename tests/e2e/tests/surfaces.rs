@@ -642,7 +642,7 @@ fn table_interactive_shows_markup_and_script_file_names_as_text() -> Result<(), 
         &mut term,
         "{ surface: \"surface/1\", root: { type: \"text\", id: \"t\", text: \"a<b\" } }",
         "drsh::surface::html",
-        "raw HTML",
+        "the `text` of the text at root holds raw HTML",
     )?;
     Ok(())
 }
