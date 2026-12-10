@@ -32,6 +32,14 @@ kernel:
 kernel-release:
     python3 scripts/kernel_release.py
 
+# start `just kernel-release` in the background and return at once, for a tool call with a time limit (its log: target/kernel/release.log)
+kernel-release-start:
+    python3 scripts/kernel_release.py start
+
+# wait up to 100 s (under the 2 min a tool call may take) for the release that kernel-release-start started: exit 0 if it passed, 1 if it failed or stopped, 2 if it still runs (run it again)
+kernel-release-wait:
+    python3 scripts/kernel_release.py wait
+
 # stage target/kernel/kernel.wasm with its receipt into the running Dream (DREAM_HOME) through its port, as the administrator
 kernel-stage:
     cargo run --quiet -p dream --locked -- stage target/kernel/kernel.wasm

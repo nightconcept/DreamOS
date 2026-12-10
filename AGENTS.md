@@ -49,6 +49,7 @@ few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
 - [Terminal look](docs/repo/terminal-look.md): premium terminal design study and implementation checklist.
 - [Testing](docs/repo/testing.md): e2e harness and browser tests.
+- [Self-hosting](docs/repo/self-hosting.md): the loop that builds Dream from its chat box: apps, kernel release, stage, rollback.
 - [Build loop](docs/repo/loop.md): orchestrator, roles and where Danny comes in.
 - [CI](docs/repo/ci.md): GitHub workflow on Linux and Windows.
 - [PRD](docs/PRD.md): the long-term product spec. Cite its ids.

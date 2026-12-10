@@ -10,6 +10,18 @@
       target/supervisor/dream[.exe] and dream[.exe].receipt.json
   kernel_release.py supervisor-receipt --binary B --suite OUT
       write the receipt of the dream binary B from saved test output
+  just kernel-release-start      (kernel_release.py start [--out DIR])
+      start `just kernel-release` in the background and return at once;
+      its output goes to target/kernel/release.log
+  just kernel-release-wait       (kernel_release.py wait [--out DIR] [--for S])
+      wait up to 100 s for the release that kernel-release-start started:
+      exit 0 if it passed, 1 if it failed or stopped, 2 if it still runs
+      (then run it again)
+
+The start and wait pair is the same release, the full e2e suite and all,
+in steps short enough for a tool call with a time limit: Claude Code's
+Bash tool stops a command after 10 minutes, and the suite takes longer
+(docs/repo/self-hosting.md).
 
 It builds the DreamKernel and drsh as wasm, runs the full e2e suite with
 the candidate kernel as the built-in one (DREAM_TEST_KERNEL, read by a
@@ -36,6 +48,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -232,20 +246,17 @@ def supervisor_receipt(args):
     return 0 if write_supervisor_receipt(given.binary, suite) == "pass" else 1
 
 
-def main():
-    if sys.argv[1:2] == ["receipts"]:
-        return receipts(sys.argv[2:])
-    if sys.argv[1:2] == ["supervisor"]:
-        return supervisor(sys.argv[2:])
-    if sys.argv[1:2] == ["supervisor-receipt"]:
-        return supervisor_receipt(sys.argv[2:])
+def release(out):
+    """Build kernel.wasm and shell.wasm, run the full e2e suite and the ABI
+    golden tests against them, and write their receipts into `out`; give
+    the exit code, 0 if the suite passed."""
     if run(["rustup", "target", "add", "wasm32-unknown-unknown"]).returncode != 0:
         return 1
     if run(["cargo", "build", "--workspace", "--locked"]).returncode != 0:
         return 1
-    OUT.mkdir(parents=True, exist_ok=True)
-    kernel = OUT / "kernel.wasm"
-    shell = OUT / "shell.wasm"
+    out.mkdir(parents=True, exist_ok=True)
+    kernel = out / "kernel.wasm"
+    shell = out / "shell.wasm"
     shutil.copyfile(BUILT / "dream_kernel.wasm", kernel)
     shutil.copyfile(BUILT / "drsh.wasm", shell)
     env = dict(os.environ, DREAM_TEST_KERNEL=str(kernel))
@@ -254,7 +265,7 @@ def main():
         suite = ["cargo", "nextest", "run", "--workspace", "--locked", "--no-fail-fast", "--no-tests=pass"]
     else:
         suite = ["cargo", "test", "--workspace", "--locked", "--no-fail-fast"]
-    passed, failed, _ = run_tests(suite, env, OUT / "suite.log")
+    passed, failed, _ = run_tests(suite, env, out / "suite.log")
 
     golden = {}
     for version in golden_versions():
@@ -262,12 +273,186 @@ def main():
         ran, broke, code = run_tests(
             ["cargo", "test", "--locked", "-p", "dream-e2e", "--test", "abi", "--", prefix],
             env,
-            OUT / f"golden-{version}.log",
+            out / f"golden-{version}.log",
         )
         golden[version] = (ran, broke if code == 0 else max(broke, 1))
 
-    result = write_receipts(kernel, shell, (passed, failed), golden, OUT, os.environ.get("DREAM_RELEASE_KEY"))
+    result = write_receipts(kernel, shell, (passed, failed), golden, out, os.environ.get("DREAM_RELEASE_KEY"))
     return 0 if result == "pass" else 1
+
+
+WAIT = 100
+STARTED = "release.started.json"
+FINISHED = "release.finished.json"
+LOG = "release.log"
+
+
+def alive(pid):
+    """True while the process `pid` runs."""
+    if os.name == "nt":
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            return kernel32.WaitForSingleObject(handle, 0) == 0x102
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_text(json.dumps(value) + "\n", encoding="utf-8")
+    os.replace(partial, path)
+
+
+def out_option(prog, args, more=None):
+    parser = argparse.ArgumentParser(prog=f"kernel_release.py {prog}")
+    parser.add_argument("--out", type=Path, default=OUT)
+    if more:
+        more(parser)
+    return parser.parse_args(args)
+
+
+def start(args):
+    """`start`: run the release in the background, detached, and return."""
+    given = out_option("start", args)
+    out = given.out.resolve()
+    started = read_json(out / STARTED)
+    finished = read_json(out / FINISHED)
+    running = started and not (finished and finished.get("run") == started.get("run"))
+    if running and alive(started.get("pid", 0)):
+        print(
+            f"a kernel release is already running (process {started['pid']}, started {started['at']}); "
+            "`just kernel-release-wait` waits for it"
+        )
+        return 0
+    out.mkdir(parents=True, exist_ok=True)
+    (out / FINISHED).unlink(missing_ok=True)
+    run_id = uuid.uuid4().hex
+    detached = (
+        {"creationflags": 0x00000008 | 0x00000200}
+        if os.name == "nt"
+        else {"start_new_session": True}
+    )
+    with (out / LOG).open("w", encoding="utf-8") as log:
+        proc = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "background", "--out", str(out), "--run", run_id],
+            cwd=ROOT,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            **detached,
+        )
+    at = time.strftime("%Y-%m-%d %H:%M:%S")
+    write_json(out / STARTED, {"run": run_id, "pid": proc.pid, "at": at, "since": time.time()})
+    print(
+        f"started the kernel release in the background (process {proc.pid}): it builds the kernel, "
+        f"runs the full e2e suite and the ABI golden tests against it, and writes the receipts; "
+        f"its output goes to {out / LOG}. `just kernel-release-wait` waits for it."
+    )
+    return 0
+
+
+def background(args):
+    """`background`: the release that `start` runs; record how it ended."""
+    given = out_option("background", args, lambda p: p.add_argument("--run", required=True))
+    code = 1
+    try:
+        code = release(given.out)
+    finally:
+        result = "pass" if code == 0 else "fail"
+        write_json(given.out / FINISHED, {"run": given.run, "result": result, "code": code})
+    return code
+
+
+def tail(path, lines=12):
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(text[-lines:])
+
+
+def wait(args):
+    """`wait`: wait for the background release; 0 passed, 1 failed, 2 runs."""
+    given = out_option("wait", args, lambda p: p.add_argument("--for", dest="seconds", type=float, default=WAIT))
+    out = given.out.resolve()
+    deadline = time.monotonic() + given.seconds
+    while True:
+        started = read_json(out / STARTED)
+        if not started:
+            print("no kernel release was started; `just kernel-release-start` starts one")
+            return 1
+
+        def outcome():
+            finished = read_json(out / FINISHED)
+            if not finished or finished.get("run") != started.get("run"):
+                return None
+            print(tail(out / LOG))
+            if finished.get("result") == "pass":
+                print(
+                    f"the kernel release passed: {out / 'kernel.wasm'} and its receipt are ready; "
+                    "`just kernel-stage` stages it"
+                )
+                return 0
+            print(f"the kernel release failed (exit code {finished.get('code')}); its log is {out / LOG}")
+            return 1
+
+        done = outcome()
+        if done is not None:
+            return done
+        if not alive(started.get("pid", 0)):
+            done = outcome()
+            if done is not None:
+                return done
+            print(
+                f"the kernel release stopped without a result (process {started.get('pid')} is gone); "
+                f"its log is {out / LOG}; `just kernel-release-start` starts it again"
+            )
+            return 1
+        if time.monotonic() >= deadline:
+            minutes = int((time.time() - started.get("since", time.time())) // 60)
+            print(tail(out / LOG, 3))
+            print(
+                f"the kernel release is still running ({minutes} min so far; the full suite takes "
+                "over 10 min); run `just kernel-release-wait` again"
+            )
+            return 2
+        time.sleep(min(2.0, max(0.0, deadline - time.monotonic())))
+
+
+def main():
+    commands = {
+        "receipts": receipts,
+        "supervisor": supervisor,
+        "supervisor-receipt": supervisor_receipt,
+        "start": start,
+        "background": background,
+        "wait": wait,
+    }
+    if len(sys.argv) > 1 and sys.argv[1] in commands:
+        return commands[sys.argv[1]](sys.argv[2:])
+    if len(sys.argv) > 1:
+        raise SystemExit(f"kernel_release.py: unknown command {sys.argv[1]!r}")
+    return release(OUT)
 
 
 if __name__ == "__main__":

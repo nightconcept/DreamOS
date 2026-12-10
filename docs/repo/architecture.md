@@ -280,8 +280,8 @@ target/              every build and test output (gitignored)
     "Bash,Edit,Write,Read,Glob,Grep"`, `--allowedTools` with
     `mcp__dream`, the file tools and the exact commands `Bash(just
     <recipe>)` and `Bash(mise exec -- just <recipe>)` for the recipes
-    `build`, `check`, `test`, `fmt`, `lint`, `ready`, `kernel-release`
-    and `kernel-stage`, `--disallowedTools` with the other host tools and
+    `build`, `check`, `test`, `fmt`, `lint`, `ready`, `kernel-release`,
+    `kernel-release-start`, `kernel-release-wait` and `kernel-stage`, `--disallowedTools` with the other host tools and
     `Bash(just -*)`, `Bash(just --*)` and their `mise exec --` forms,
     each command in `HOST_READERS` (the read-only commands Claude Code
     runs with no rule, such as `ps`, `id`, `uname` and `echo`) and any
@@ -557,7 +557,9 @@ target/              every build and test output (gitignored)
     rollback only ever goes to the last known good build, and it is
     audited with who asked (`admin`, `session <id>` or `supervisor`).
   - The receipt (`dream-receipt/1`, written by `just kernel-release`,
-    `scripts/kernel_release.py`) names the module and its SHA-256, the
+    `scripts/kernel_release.py`, or in the background by `just
+    kernel-release-start` and `just kernel-release-wait`, which waits at
+    most 100 s per call; see [self-hosting.md](self-hosting.md)) names the module and its SHA-256, the
     host-call version, the outcome of the ABI golden tests of each
     version (`tests/e2e/tests/abi.rs`) and of the full e2e suite.
   - Checks before activation: the receipt is bound to the bytes, its

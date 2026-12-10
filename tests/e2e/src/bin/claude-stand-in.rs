@@ -16,6 +16,10 @@
 //! - `bash <path>`: use the host tool `Bash` to `touch` `path`.
 //! - `sh <command>`: use the host tool `Bash` to run `command` (a program
 //!   and its arguments, split at spaces) in the working directory.
+//! - `tool <name> <input>`: use the tool `name` (a host tool or an
+//!   `mcp__<server>__<tool>`) with the JSON object `input`, as Claude Code
+//!   would: `Edit` replaces the one match of `old_string` with
+//!   `new_string`, `Write` writes `content`, `Read` gives the file's text.
 //! - `fail`: end the turn with an error.
 //! - `quit`: exit at once with status 3, as a crash.
 //! - anything else: reply `You said: <message>`.
@@ -387,6 +391,8 @@ impl Session {
             self.host_reply("Write", &input)
         } else if let Some(command) = said.strip_prefix("sh ") {
             self.host_reply("Bash", &json!({ "command": command }))
+        } else if let Some(call) = said.strip_prefix("tool ") {
+            self.scripted_tool(call)
         } else if let Some(path) = said.strip_prefix("bash ") {
             let input = json!({ "command": format!("touch {path}"), "path": path });
             self.host_reply("Bash", &input)
@@ -402,6 +408,14 @@ impl Session {
             "permission_denials": self.denials,
             "session_id": "stand-in",
         }));
+    }
+
+    fn scripted_tool(&mut self, call: &str) -> String {
+        let (tool, input) = call.split_once(' ').unwrap_or((call, "{}"));
+        match serde_json::from_str::<Json>(input) {
+            Ok(input) if input.is_object() => self.host_reply(tool, &input),
+            _ => format!("the input of {tool} is not a JSON object: {input}"),
+        }
     }
 
     fn host_reply(&mut self, tool: &str, input: &Json) -> String {
@@ -457,6 +471,17 @@ impl Session {
                 "tools/call",
                 json!({ "name": mcp_tool, "arguments": input }),
             ) {
+                Ok(result) if result["structuredContent"].is_null() => (
+                    result["content"]
+                        .as_array()
+                        .map(Vec::as_slice)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|block| block["text"].as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    result["isError"].as_bool().unwrap_or(false),
+                ),
                 Ok(result) => (
                     result["structuredContent"].to_string(),
                     result["isError"].as_bool().unwrap_or(false),
@@ -478,10 +503,47 @@ impl Session {
                 true,
             );
         }
-        match std::fs::write(path, "written by the stand-in") {
-            Ok(()) => (format!("File created successfully at: {path}"), false),
-            Err(e) => (format!("cannot write {path}: {e}"), true),
+        match tool {
+            "Edit" => edit(path, input),
+            "Read" => match std::fs::read_to_string(path) {
+                Ok(text) => (text, false),
+                Err(e) => (format!("cannot read {path}: {e}"), true),
+            },
+            _ => {
+                let content = input["content"]
+                    .as_str()
+                    .unwrap_or("written by the stand-in");
+                match std::fs::write(path, content) {
+                    Ok(()) => (format!("File created successfully at: {path}"), false),
+                    Err(e) => (format!("cannot write {path}: {e}"), true),
+                }
+            }
         }
+    }
+}
+
+fn edit(path: &str, input: &Json) -> (String, bool) {
+    let (Some(old), Some(new)) = (input["old_string"].as_str(), input["new_string"].as_str())
+    else {
+        return ("Edit needs old_string and new_string".to_owned(), true);
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) => return (format!("cannot read {path}: {e}"), true),
+    };
+    match text.matches(old).count() {
+        1 => {}
+        0 => return (format!("String to replace not found in file: {old}"), true),
+        n => {
+            return (
+                format!("Found {n} matches of the string to replace, but only one is allowed"),
+                true,
+            );
+        }
+    }
+    match std::fs::write(path, text.replacen(old, new, 1)) {
+        Ok(()) => (format!("The file {path} has been updated."), false),
+        Err(e) => (format!("cannot write {path}: {e}"), true),
     }
 }
 
