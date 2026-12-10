@@ -575,7 +575,7 @@ the port (decision 0008).
   - (Decided with Danny, 2026-12-06: the chat box is Dream-only until this item.)
 
 ### F9-05 · Self-hosting demo, end to end
-- status: reviewing
+- status: fixing
 - deps: F9-06, F4-03, F9-07
 - model: opus
 - done when:
