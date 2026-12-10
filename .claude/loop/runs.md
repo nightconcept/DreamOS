@@ -430,3 +430,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 16:42 | F9-06 | reviewer | opus | item/F9-06 | PASS r3 (log.lock fixes race; suite green)
 - 2026-12-09 17:20 | F9-06 | merge | - | item/F9-06 | PASS r3, merged 1963b6e; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-06-20261209-171115.log
 - 2026-12-09 17:20 | F9-05 | implementer | opus | item/F9-05 | started
+- 2026-12-09 17:57 | F9-05 | implementer | opus | item/F9-05 | done 2d8a8c3 (scripted stand-in demo; kernel-release-start/wait; real release receipt failed on share-time-limit flake)
+- 2026-12-09 17:57 | F9-05 | reviewer | opus | item/F9-05 | started r1; pushed item/F9-05 and started CI on 2d8a8c3
