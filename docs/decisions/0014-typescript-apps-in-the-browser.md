@@ -1,8 +1,8 @@
 # 0014 · TypeScript apps in the browser: QuickJS on WASI, not a Web Worker
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-12-09
-- Deciders: Danny (with the orchestrator)
+- Deciders: Danny (with the orchestrator). Danny chose option A and the target browsers on 2026-12-10.
 - Related: ROADMAP F7-01 (this spike), F7-02; [0002](0002-drsh-native-pipeline-language.md),
   [0003](0003-mvp-threat-model.md), [0009](0009-sealed-source-available-primitives.md),
   [0011](0011-versioned-syscall-abi.md); [drsh.md](../repo/drsh.md) "Apps"
@@ -35,6 +35,9 @@ and time probes ran in Node with the same `engine.wasm`, not in Chromium.
 | Effort for F7-02 | the `wasm32-wasip1` module build (spike `module.rs`, about 90 lines), the 9-function WASI shim, wasi-sdk caching in CI, the Worker watchdog. Little new code; the Rust engine is reused | port `sandbox.rs` (693 lines: `Value` conversion, limits, errors) to JS; reuse `glue.js`; add an `Intl` removal; keep `compile.rs` as `strip.wasm`; the iframe, CSP and global-deletion harness; the sync bridge (JSPI, or a COI service worker plus `Atomics.wait`). More new code, and two engines to keep equal |
 
 ## Decision
+
+Danny chose option A. F7-02 targets Chrome and Firefox. Option A needs only
+wasm in both, with no JSPI or cross-origin isolation.
 
 Option A: build `drsh-quickjs` for `wasm32-wasip1` as `engine.wasm`, with a
 hand-written WASI shim of 9 functions, and call it from the shell's `app`
