@@ -13,7 +13,7 @@ use crate::abi::{Cap, Client, Input, Request, Syscall, Time};
 /// The journal form of one input.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Record {
-    /// `start`, `keys`, `timer` or `rpc`.
+    /// `start`, `keys`, `timer`, `rpc` or `event`.
     pub kind: &'static str,
     pub data: String,
 }
@@ -28,8 +28,21 @@ pub fn record(input: &Input) -> Option<Record> {
         Input::Keys(_) => return None,
         Input::Timer(id) => ("timer", id.to_string()),
         Input::Request(request) => ("rpc", request_record(request)),
+        Input::Event(event) => ("event", event_record(event)),
     };
     Some(Record { kind, data })
+}
+
+fn event_record(event: &crate::abi::UiEvent) -> String {
+    let mut record = serde_json::Map::new();
+    record.insert("by".to_owned(), Client::Browser.name().into());
+    record.insert("app".to_owned(), event.app.clone().into());
+    record.insert("id".to_owned(), event.id.clone().into());
+    record.insert("type".to_owned(), event.kind.name().into());
+    if let Some(value) = &event.value {
+        record.insert("value".to_owned(), value.clone().into());
+    }
+    serde_json::Value::Object(record).to_string()
 }
 
 fn request_record(request: &Request) -> String {

@@ -62,7 +62,7 @@ crates/dream/        binary: the supervisor
 crates/dream-kernel/ the DreamKernel (kernel.wasm): the system's rules, the syscall ABI and the host calls
 crates/drsh/         the shell (shell.wasm): editor, parser, evaluator, builtins, renderer, app boundary
 crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
-web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), style.css, theme/ (colors), vendor/xterm/, fonts/
+web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), surfaces.js (the surface pane, F6-02), style.css, theme/ (colors), vendor/xterm/, fonts/
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
@@ -328,8 +328,14 @@ target/              every build and test output (gitignored)
     messages are keystrokes, and the server sends drsh's output back as text.
     The page gives its size in the URL (`/ws/terminal?cols=120&rows=40`,
     80x24 if absent) and sends a resize as a binary JSON message
-    `{"resize":{"cols":120,"rows":40}}`. The server's first message is a
-    binary JSON `{"session":"<key>"}` (32 hex digits). The page keeps the key
+    `{"resize":{"cols":120,"rows":40}}`; a UI event on a surface is a
+    binary `{"event":{…}}`, which the session runs as `Input::Event`
+    (journaled as `event`). The server's first message is a
+    binary JSON `{"session":"<key>"}` (32 hex digits). The surfaces come as
+    binary `{"surface":{…}}` messages: `surface.rs` keeps the running apps'
+    trees on the computer's board, which every page shows, and for each page
+    what it sent, so it sends only the nodes that changed (see
+    [surfaces.md](surfaces.md)). The page keeps the key
     in `sessionStorage` (one for each tab) and reconnects with
     `/ws/terminal?session=<key>`: the session goes on in its saved
     current folder, with the shared history of all sessions (drsh.md,

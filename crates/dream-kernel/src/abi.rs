@@ -232,6 +232,68 @@ pub enum Input {
     /// A call from an agent (RPC). It runs like a line, with no echo and no
     /// prompt, and ends with one [`Effect::Reply`].
     Request(Request),
+    /// A UI event on a running app's surface in the page (F6-02): it
+    /// becomes a typed message to the app's `update`, with no echo and no
+    /// prompt.
+    Event(UiEvent),
+}
+
+/// What happened on a surface node (`surface/1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiEventKind {
+    /// A `button` was pressed.
+    Click,
+    /// An `input`'s value was changed.
+    Change,
+    /// Enter was pressed in an `input`.
+    Submit,
+}
+
+impl UiEventKind {
+    /// The `type` of the message `update` gets: `click`, `change` or
+    /// `submit`.
+    pub fn name(self) -> &'static str {
+        match self {
+            UiEventKind::Click => "click",
+            UiEventKind::Change => "change",
+            UiEventKind::Submit => "submit",
+        }
+    }
+}
+
+/// A UI event from the page: the running app whose surface it came from,
+/// the id of the node, what happened, and an input's value.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiEvent {
+    pub app: String,
+    pub id: String,
+    pub kind: UiEventKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// A surface to show in the pane beside the terminal (F6-02).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Surface {
+    /// The running app it is the view of, shown in every page; `None` for
+    /// a surface that a line gave, shown in its own session's page only.
+    pub app: Option<String>,
+    /// The tab's label.
+    pub title: String,
+    pub view: SurfaceView,
+}
+
+/// What a [`Surface`] shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceView {
+    /// A `surface/1` tree that drsh validated, as JSON.
+    Tree(serde_json::Value),
+    /// The view, or the UI event, failed with this error.
+    Failed { name: String, message: String },
+    /// The app stopped: its tab closes.
+    Closed,
 }
 
 /// A call from an agent over Dream's port. Each one runs as a line of the
@@ -296,6 +358,8 @@ pub enum Effect {
     Timer { id: u64, after_ms: u64 },
     /// The answer to the [`Input::Request`] that ran.
     Reply(Reply),
+    /// Show, change or close a surface beside the terminal.
+    Surface(Surface),
 }
 
 /// The syscalls, version [`VERSION`]. Every call is synchronous. A call

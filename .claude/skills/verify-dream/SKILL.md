@@ -180,6 +180,7 @@ limits. Start from the feature that your item or finding touches.
 | [syscalls.md](features/syscalls.md) | `sys` for apps, `/sys/audit`, `help --source`, `/sys/src` |
 | [dream.md](features/dream.md) | Dream builtins: `new tool`, `/sys/apps.d.ts`, the build workflow in `help agents` |
 | [processes.md](features/processes.md) | Apps with a state: `app({ init, update, view })`, `run`, `app send`, `app state`, `kill <app>` |
+| [surfaces.md](features/surfaces.md) | `surface/1`: an app's view in the pane beside the terminal, UI events, `table --interactive` |
 | [rpc.md](features/rpc.md) | `POST /rpc`: agents' calls, the token, `run.json` |
 | [mcp.md](features/mcp.md) | `POST /mcp`, `dream mcp` (stdio bridge), `dream run`, `.mcp.json`, `help agents` |
 | [chat.md](features/chat.md) | The chat box (Ctrl+`), `dream chat` (Claude Code on the host), `/ws/chat` |

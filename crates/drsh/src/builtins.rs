@@ -601,12 +601,21 @@ pub const ALL: &[Builtin] = &[
         "any value",
     ),
     input(
-        b(
-            "table",
-            Formats,
-            "Draw a value as a table, as text",
-            "<value> | table",
-            ("ls | table", "give the drawn table of files as text"),
+        flags(
+            b(
+                "table",
+                Formats,
+                "Draw a value as a table, as text, or as a pane (--interactive)",
+                "<value> | table [--interactive]",
+                (
+                    "ls | table --interactive",
+                    "open the files as a sortable table pane",
+                ),
+            ),
+            &[(
+                "interactive",
+                "open a sortable table in the pane beside the terminal (a surface/1 tree)",
+            )],
         ),
         "any value",
     ),

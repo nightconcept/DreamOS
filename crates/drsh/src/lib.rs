@@ -34,6 +34,7 @@ mod process;
 mod prompt;
 mod render;
 mod source;
+pub mod surface;
 mod sysfs;
 mod text;
 pub mod theme;
@@ -54,7 +55,7 @@ pub use app::{
 pub use config::ShellConfig;
 pub use dream_kernel::abi::{
     Answer, AppSource, Client, Effect, Failure, FsEntry, FsError, FsKind, Input, LineEnd, Login,
-    Proc, Reply, Request, Size, Time,
+    Proc, Reply, Request, Size, Surface, SurfaceView, Time, UiEvent, UiEventKind,
 };
 pub use dream_kernel::budget::{MAX_HISTORY, MAX_HISTORY_BYTES};
 pub use dream_kernel::{abi::Cap, sys, version::Version};
@@ -201,6 +202,8 @@ struct Running {
 }
 
 const BUSY: &str = "the session is still running a line; send the request when it ends";
+
+const EVENT_BUSY: &str = "the terminal is running a line, so the app did not get this event; try again when the line ends";
 
 fn answer(done: &eval::Success) -> Answer {
     let value = convert::to_json(&done.value, false, commands::TEXT_CAP)
@@ -349,6 +352,7 @@ impl Drsh {
             Input::Keys(text) => state.keys(&text, host, &mut out),
             Input::Timer(id) => state.timer(id, host, &mut out),
             Input::Request(request) => state.request(request, host, &mut out),
+            Input::Event(event) => state.event(event, host, &mut out),
         }
         (state, out.into_effects())
     }
@@ -360,6 +364,7 @@ struct Out {
     text: String,
     timer: Option<(u64, u64)>,
     reply: Option<Reply>,
+    surfaces: Vec<Surface>,
 }
 
 impl Out {
@@ -374,6 +379,7 @@ impl Out {
         if let Some(reply) = self.reply {
             effects.push(Effect::Reply(reply));
         }
+        effects.extend(self.surfaces.into_iter().map(Effect::Surface));
         effects
     }
 }
@@ -508,7 +514,82 @@ impl State {
         if greeted {
             out.text.push_str(&prompt::greeting(version, stamp, last));
         }
+        if client == Client::Browser {
+            self.show_running(host, out);
+        }
         self.prompt(host, out, greeted);
+    }
+
+    fn show_running(&mut self, host: &mut dyn Host, out: &mut Out) {
+        if host.running_apps() == 0 {
+            return;
+        }
+        let cols = host.term_size().cols;
+        let shown = eval::running_views(eval::Ctx {
+            vars: &self.vars,
+            var_steps: &self.var_steps,
+            cols,
+            cwd: &self.cwd,
+            history: self.history.lines(),
+            version: &self.version,
+            stamp: self.stamp.as_deref(),
+            host,
+            interrupted: false,
+            fault: self.fault,
+        });
+        out.surfaces.extend(shown);
+    }
+
+    fn event(&mut self, event: UiEvent, host: &mut dyn Host, out: &mut Out) {
+        let failed = |name: &str, message: &str| Surface {
+            app: Some(event.app.clone()),
+            title: event.app.clone(),
+            view: SurfaceView::Failed {
+                name: name.to_owned(),
+                message: message.to_owned(),
+            },
+        };
+        if self.running.is_some() {
+            out.surfaces.push(failed(error::name::BUSY, EVENT_BUSY));
+            return;
+        }
+        let mut msg = vec![
+            (
+                "type".to_owned(),
+                Value::String(event.kind.name().to_owned()),
+            ),
+            ("id".to_owned(), Value::String(event.id.clone())),
+        ];
+        if let Some(value) = &event.value {
+            msg.push(("value".to_owned(), Value::String(value.clone())));
+        }
+        let mut vars: eval::Vars = BTreeMap::new();
+        vars.insert("app".to_owned(), Value::String(event.app.clone()));
+        vars.insert("msg".to_owned(), Value::Record(msg));
+        let cols = host.term_size().cols;
+        let outcome = eval::run(
+            "app send $app $msg",
+            eval::Ctx {
+                vars: &vars,
+                var_steps: &BTreeMap::new(),
+                cols,
+                cwd: &self.cwd,
+                history: self.history.lines(),
+                version: &self.version,
+                stamp: self.stamp.as_deref(),
+                host,
+                interrupted: false,
+                fault: self.fault,
+            },
+        );
+        host.fs_end(match &outcome {
+            Ok(_) => LineEnd::Commit,
+            Err(_) => LineEnd::Rollback,
+        });
+        match outcome {
+            Ok(done) => out.surfaces.extend(done.surfaces),
+            Err(e) => out.surfaces.push(failed(e.name(), e.message())),
+        }
     }
 
     fn keys(&mut self, text: &str, host: &mut dyn Host, out: &mut Out) {
@@ -700,6 +781,7 @@ impl State {
     /// A line ran to its end: print its output, and keep its binding and
     /// its folder. `true` if it cleared the screen.
     fn complete(&mut self, done: eval::Success, out: &mut Out) -> bool {
+        out.surfaces.extend(done.surfaces);
         if done.clear {
             out.text.push_str(CLEAR);
             self.editor.forget_position();
@@ -794,7 +876,10 @@ impl State {
         });
         out.reply = Some(match outcome {
             Ok(done) if line == READ_LINE => file_answer(done).map_err(|e| failure(&e, line, host)),
-            Ok(done) => Ok(answer(&done)),
+            Ok(done) => {
+                out.surfaces.extend(done.surfaces.iter().cloned());
+                Ok(answer(&done))
+            }
             Err(e) => Err(failure(&e, line, host)),
         });
     }
@@ -840,13 +925,14 @@ impl State {
                     request: true,
                 });
             }
-            Ok(done) => out.reply = Some(Ok(self.settle(done))),
+            Ok(done) => out.reply = Some(Ok(self.settle(done, out))),
             Err(e) => out.reply = Some(Err(failure(&e, &line, host))),
         }
     }
 
-    fn settle(&mut self, done: eval::Success) -> Answer {
+    fn settle(&mut self, done: eval::Success, out: &mut Out) -> Answer {
         let answer = answer(&done);
+        out.surfaces.extend(done.surfaces);
         for (name, value, steps) in done.bind {
             self.vars.insert(name.clone(), value);
             self.var_steps.insert(name, steps);
@@ -902,7 +988,7 @@ impl State {
             };
             if running.request {
                 out.reply = Some(match resumed {
-                    Ok(()) => Ok(self.settle(running.done)),
+                    Ok(()) => Ok(self.settle(running.done, out)),
                     Err(e) => Err(failure(&e, "", host)),
                 });
                 return;

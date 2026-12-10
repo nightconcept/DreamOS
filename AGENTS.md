@@ -46,6 +46,7 @@ few restricted primitives. AI agents build it from `docs/ROADMAP.md`. Read
 - [Architecture](docs/repo/architecture.md): MVP shape, repo layout and runtime paths.
 - [Syscalls](docs/repo/syscalls.md): the `sys` API for apps, versioned, with its error codes.
 - [drsh](docs/repo/drsh.md): the shell design, the builtins list and the app runtime.
+- [Surfaces](docs/repo/surfaces.md): `surface/1`, the UI trees apps draw beside the terminal, and their events.
 - [Design](docs/repo/design.md): Tokyo Night colors, tokens, ANSI roles and contrast rules.
 - [Terminal look](docs/repo/terminal-look.md): premium terminal design study and implementation checklist.
 - [Testing](docs/repo/testing.md): e2e harness and browser tests.
