@@ -35,7 +35,7 @@ Viewed target/browser/screenshots/web-chromium-light.png (dark and Firefox shots
 ## Suite output
 - `just check` (worktree, under lock): Finished `dev` profile, no errors.
 - Playwright `web-chromium` and `web-firefox` (plus the `web-build` setup): 17 passed (36.0 s).
-- `just test` (e2e): at the time of writing, every `test result:` line so far is `ok` with 0 failed; the run was still finishing the last builtin-survival tests. The orchestrator's merge suite will give the final line.
+- `just test` (worktree, under lock): every Rust `test result:` line ok, 0 failed. The Playwright stage ended `2 failed, 102 passed`: web.spec.mjs "files, the folder and the history survive a reload" in web-chromium and web-firefox (`expect(stored).toContain("dream")`, received `["dream:/"]`). I do not count this against 1ad9f8b. While I reviewed, the worktree held uncommitted edits by someone else (`git status` shows web/browser/{store,worker,host,wasm}.js, sandbox.rs, tests/browser/web.spec.mjs, docs modified; HEAD still 1ad9f8b). The store now names its database `dream:/`, and the spec file changed under my run (the failure trace shows line 143, the file now has the check at line 173). My own findings and the 17/17 run were on the committed 1ad9f8b build (built 08:03, before those edits). The orchestrator should rerun on the committed subject.
 
 ## Earlier rounds
 Round 1, none.

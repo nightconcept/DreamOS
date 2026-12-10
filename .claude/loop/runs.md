@@ -479,3 +479,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 07:46 | F7-02 | reviewer | opus | item/F7-02 | started r1; pushed item/F7-02 and started CI on 1ad9f8b
 - 2026-12-10 08:08 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r1 panel (P0 no lock on insecure origin; P1 recursion parity; P1 Ctrl-C frees tab lock; all reproduced)
 - 2026-12-10 08:08 | F7-02 | fixer | opus | item/F7-02 | started r1
+- 2026-12-10 08:29 | F7-02 | fixer | opus | item/F7-02 | done r1 450b5cd (no-locks refuse; page holds lock; QuickJS stack 384K native/128K wasm, ~509/448 depth; scoped store names)
+- 2026-12-10 08:29 | F7-02 | reviewer | opus | item/F7-02 | started r2; pushed item/F7-02 and started CI on 450b5cd
