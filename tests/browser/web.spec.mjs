@@ -333,11 +333,14 @@ test("the coreutils and apps give what the native build gives", async ({ browser
     for (const page of [native, web]) {
       const build = page === web ? "the browser build" : "the native build";
       for (const [line, ok] of IN_EVERY_BUILD) {
-        expect((await runLine(page, line)).split("\n").at(-1), `\`${line}\` in ${build}`).toBe(ok);
+        const got = await runLine(page, line);
+        expect(got.includes("the app engine failed"), `\`${line}\` in ${build} killed the engine: ${got}`).toBe(false);
+        expect(got.split("\n").at(-1), `\`${line}\` in ${build}`).toBe(ok);
       }
       for (const [line, ok] of RESULT_OR_RANGE_ERROR) {
         const got = await runLine(page, line);
-        const overflow = got === "caught RangeError" || (got.includes("drsh::app::failed") && got.includes("RangeError: Maximum call stack size exceeded"));
+        expect(got.includes("the app engine failed"), `\`${line}\` in ${build} killed the engine: ${got}`).toBe(false);
+        const overflow = got === "caught RangeError" || (got.includes("drsh::app::failed") && got.includes("failed: RangeError: Maximum call stack size exceeded"));
         expect(got === ok || overflow, `\`${line}\` in ${build} gave ${got}`).toBe(true);
       }
     }
