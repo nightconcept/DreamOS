@@ -462,3 +462,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 22:47 | F6-03 | reviewer | opus | item/F6-03 | PASS r1 (demo 20/20 stable; suite green)
 - 2026-12-09 23:18 | F6-03 | merge | - | item/F6-03 | PASS r1, merged 1c19fc7; 4 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-03-20261209-231115.log
 - 2026-12-09 23:18 | F7-01 | implementer | opus | item/F7-01 | started
+- 2026-12-09 23:49 | F7-01 | implementer | opus | item/F7-01 | NEEDS_DANNY 1de65be (decision 0014 proposed; recommends A QuickJS wasm32-wasip1; PoC in target/spike/F7-01)
+- 2026-12-09 23:49 | F7-01 | reviewer | opus | item/F7-01 | started r1; pushed item/F7-01 and started CI on 1de65be
