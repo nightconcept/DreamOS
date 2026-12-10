@@ -475,3 +475,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 06:14 | F7-01 | reviewer | opus | item/F7-01 | PASS r3 (0014 Accepted: A, Chrome+Firefox)
 - 2026-12-10 06:38 | F7-01 | merge | - | item/F7-01 | PASS r3, merged aa30553; 3 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F7-01-20261210-063155.log
 - 2026-12-10 06:39 | F7-02 | implementer | opus | item/F7-02 | started
+- 2026-12-10 07:46 | F7-02 | implementer | opus | item/F7-02 | done 1ad9f8b (web-build, Worker+real kernel, IndexedDB, QuickJS engine, chromium+firefox)
+- 2026-12-10 07:46 | F7-02 | reviewer | opus | item/F7-02 | started r1; pushed item/F7-02 and started CI on 1ad9f8b

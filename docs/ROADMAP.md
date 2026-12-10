@@ -647,9 +647,10 @@ anyone can try Dream.
   - The verdict is `NEEDS_DANNY`. Danny picks the option before F7-02 starts.
 
 ### F7-02 · Browser build
-- status: implementing
+- status: reviewing
 - deps: F7-01
 - model: opus
+- review: panel
 - done when:
   - `just web-build` produces a static site in `target/web/`: the same `web/` page, plus drsh and its builtins compiled to WebAssembly, and the app engine Danny chose.
   - The page detects that no server is present and runs drsh in the browser. The filesystem layout and persistence use IndexedDB or OPFS. Files survive a reload.
