@@ -17,5 +17,15 @@ export default defineConfig({
     viewport: { width: 1280, height: 800 },
     launchOptions: { args: GL_ARGS },
   },
-  projects: [{ name: "chromium" }],
+  projects: [
+    { name: "chromium", testIgnore: /web\.(spec|setup)\.mjs$/ },
+    { name: "web-build", testMatch: /web\.setup\.mjs$/, timeout: 30 * 60_000 },
+    { name: "web-chromium", testMatch: /web\.spec\.mjs$/, dependencies: ["web-build"] },
+    {
+      name: "web-firefox",
+      testMatch: /web\.spec\.mjs$/,
+      dependencies: ["web-build"],
+      use: { ...devices["Desktop Firefox"], viewport: { width: 1280, height: 800 }, launchOptions: {} },
+    },
+  ],
 });

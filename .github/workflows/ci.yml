@@ -19,6 +19,7 @@ env:
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
   PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+  DREAM_WASI_SDK_DIR: ${{ github.workspace }}/.wasi-sdk
 
 jobs:
   lint:
@@ -110,14 +111,30 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .playwright-browsers
-          key: playwright-${{ runner.os }}-${{ hashFiles('tests/browser/package-lock.json') }}
+          key: playwright-${{ runner.os }}-chromium-firefox-${{ hashFiles('tests/browser/package-lock.json') }}
 
+      # The static site's tests (tests/browser/web.spec.mjs) run in Chromium
+      # and Firefox, on Linux only: the browser build pins wasi-sdk there.
       - name: Install Playwright browsers
         if: steps.has.outputs.browser == 'true'
         working-directory: tests/browser
         run: |
           npm ci
-          npx playwright install --with-deps chromium
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            npx playwright install --with-deps chromium firefox
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      # `just web-build` (run by the web-build Playwright project) builds
+      # QuickJS for wasm32-wasip1 with wasi-sdk 24, downloaded once and
+      # checked against its pinned SHA-256 (scripts/web_build.py).
+      - name: Cache wasi-sdk
+        if: steps.has.outputs.rust == 'true' && runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .wasi-sdk/*.tar.gz
+          key: wasi-sdk-24.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web_build.py') }}
 
       - name: Build
         if: steps.has.outputs.rust == 'true'

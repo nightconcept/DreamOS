@@ -7,4 +7,5 @@ node_modules/
 .claude/settings.local.json
 __pycache__/
 .playwright-browsers/
+.wasi-sdk/
 .claude/loop/merge-in-progress.*

@@ -190,6 +190,7 @@ limits. Start from the feature that your item or finding touches.
 | [limits-and-errors.md](features/limits-and-errors.md) | Error format and the limits |
 | [kernel.md](features/kernel.md) | `kernel.wasm` and `shell.wasm` on Wasmtime, faults that fail one line, `dream rescue` |
 | [upgrade.md](features/upgrade.md) | `dream upgrade` and `supervisor.upgrade`: a new supervisor binary takes over live, or rolls back |
+| [browser-build.md](features/browser-build.md) | `just web-build`: the static site with no server, drsh in a Worker, IndexedDB |
 
 **Keep the map current.** When an item adds or changes a user-facing feature
 (a builtin, a family in `help`, a limit, an error), update its feature file

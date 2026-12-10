@@ -68,6 +68,7 @@ export class BrowserLink {
   #restart(note) {
     clearTimeout(this.#watchdog);
     this.#queued = [];
+    this.#onControl({ app: false });
     this.#worker?.terminate();
     this.#onText(`\r\n${RED(note)}\r\n`);
     this.#start();
@@ -86,6 +87,7 @@ export class BrowserLink {
     } else if ("app" in message) {
       clearTimeout(this.#watchdog);
       this.#inApp = message.app !== null;
+      this.#onControl({ app: this.#inApp });
       if (this.#inApp) {
         this.#watchdog = setTimeout(() => this.#restart(NOTES.time), message.app.limit_ms + GRACE_MS + SLACK_MS);
       }
