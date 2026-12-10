@@ -595,7 +595,7 @@ UI is data, and the trusted browser renderer draws it. Apps can never inject
 HTML or JS.
 
 ### F6-01 · App contract (Process interface)
-- status: reviewing
+- status: done
 - deps: F5-02
 - model: opus
 - done when:
