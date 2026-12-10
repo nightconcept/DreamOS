@@ -485,3 +485,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 08:47 | F7-02 | fixer | opus | item/F7-02 | started r2
 - 2026-12-10 09:31 | F7-02 | fixer | opus | item/F7-02 | done r2 99ff4a4 (wasm stack.h reserves shadow stack in recursive built-ins; 22 nest parity cases; oxc >800-level main.ts bound documented)
 - 2026-12-10 09:31 | F7-02 | reviewer | opus | item/F7-02 | started r3; pushed item/F7-02 and started CI on 99ff4a4
+- 2026-12-10 09:46 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r3 (iterator-helper chains kill engine.wasm; oxc nesting doc wrong: fn exprs at 350)
+- 2026-12-10 09:46 | F7-02 | fixer | opus | item/F7-02 | started r3
