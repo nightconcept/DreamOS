@@ -487,3 +487,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 09:31 | F7-02 | reviewer | opus | item/F7-02 | started r3; pushed item/F7-02 and started CI on 99ff4a4
 - 2026-12-10 09:46 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r3 (iterator-helper chains kill engine.wasm; oxc nesting doc wrong: fn exprs at 350)
 - 2026-12-10 09:46 | F7-02 | fixer | opus | item/F7-02 | started r3
+- 2026-12-10 11:10 | F7-02 | fixer | opus | item/F7-02 | done r3 e971cbd (48B per C frame + JS_IteratorNext2 check; 136K limit; nesting guard 256 both builds; stack.h name check)
+- 2026-12-10 11:10 | F7-02 | reviewer | opus | item/F7-02 | started r4; pushed item/F7-02 and started CI on e971cbd
