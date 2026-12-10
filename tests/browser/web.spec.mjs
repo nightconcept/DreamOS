@@ -1,0 +1,242 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import { removeHome, startDream, tempHome } from "./dream.mjs";
+import { serveStatic, webDir } from "./static.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SCREENSHOTS = join(ROOT, "target", "browser", "screenshots");
+const PALETTE = JSON.parse(readFileSync(join(ROOT, "web", "theme", "tokyo-night.json"), "utf8"));
+
+test.skip(process.platform === "win32", "the browser build pins wasi-sdk for Linux and macOS; CI builds and tests it on Linux");
+
+let site;
+
+test.beforeAll(async () => {
+  site = await serveStatic(webDir());
+});
+
+test.afterAll(async () => {
+  await site?.close();
+});
+
+function screenLines(page) {
+  return page.evaluate(() => {
+    const buffer = window.dreamTerminal.buffer.active;
+    const lines = [];
+    for (let y = 0; y < buffer.length; y++) lines.push(buffer.getLine(y).translateToString(true));
+    return lines;
+  });
+}
+
+async function screen(page) {
+  return (await screenLines(page)).join("\n");
+}
+
+async function prompts(page) {
+  return (await screenLines(page)).filter((line) => line.startsWith("❯")).length;
+}
+
+async function openSite(page, url = site.url) {
+  await page.goto(url);
+  await page.waitForFunction(() => window.dreamTerminal !== undefined);
+  await expect.poll(() => prompts(page), { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.locator("#terminal .xterm").click();
+}
+
+async function runLine(page, line) {
+  const before = await prompts(page);
+  await page.keyboard.type(line);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => prompts(page), { timeout: 20_000 }).toBe(before + 1);
+  const lines = await screenLines(page);
+  const at = lines.flatMap((text, i) => (text.startsWith("❯") ? [i] : []));
+  return lines.slice(at.at(-2) + 1, at.at(-1) - 2).join("\n").trimEnd();
+}
+
+const PEEK = [
+  'export default command({ name: "peek", description: "What an app sees", abi: "1.1",',
+  ' caps: ["fs.read"], params: {}, run() { return { files: sys.fs.list("~").map((e) => e.name),',
+  ' fetch: typeof fetch, indexedDB: typeof indexedDB, postMessage: typeof postMessage,',
+  ' WebAssembly: typeof WebAssembly, self: typeof self }; } });',
+].join("");
+const SNOOP = 'export default command({ name: "snoop", description: "Reads with no caps", abi: "1.1", params: {}, run() { return sys.fs.read("~/notes.txt"); } });';
+const WORDCOUNT = [
+  'export default command({ name: "wordcount", description: "Count the words in each file name",',
+  ' params: { top: { type: "int", default: 10, description: "The most rows to give" } },',
+  " run(args, input) { return input.slice(0, args.top).map((row) => ({ name: row.name,",
+  ' words: row.name.split(/[^A-Za-z]+/).filter((w) => w.length > 0).length, size: row.size })); } });',
+].join("");
+
+const SAME_AS_NATIVE = [
+  "mkdir notes",
+  "cd notes",
+  `'{"items": [1, 2, 3]}' | save data.json`,
+  '"todo: buy milk\\ndone: tea\\ntodo: call home" | save notes.txt',
+  "touch todo.txt",
+  "pwd",
+  "ls | select name type size",
+  "open data.json | get items",
+  "cat notes.txt | lines | grep todo",
+  "[1, 2] | each { |n| $n * 10 }",
+  "[[1, 2], [3]] | flatten",
+  "[1, 2, 1] | uniq",
+  "[3, 1, 2] | math min",
+  "[1, 2] | math avg",
+  '"a,b" | split row ","',
+  '"hi, you" | split words',
+  '"a-b-c" | str replace --all "-" "+"',
+  "{a: 1, b: [x, y]} | to toml",
+  "ls | reject modified | to json",
+  "ls | get size | math sum",
+  "[1, 2] | describe",
+  "cp todo.txt done.txt",
+  "mv done.txt old-notes.txt",
+  "rm old-notes.txt",
+  "find { |it| $it.size > 10b } | get name",
+  "ls | sort-by size | select name size",
+  "ls | group-by type | columns",
+  "which ls",
+  "help ls",
+  "cat nope.txt",
+  "ls | where size >",
+  "mkdir /apps/peek",
+  "mkdir /apps/snoop",
+  "mkdir /apps/wordcount",
+  `'${PEEK}' | save /apps/peek/main.ts`,
+  `'${SNOOP}' | save /apps/snoop/main.ts`,
+  `'${WORDCOUNT}' | save /apps/wordcount/main.ts`,
+  "apps | select name description",
+  "peek",
+  "snoop",
+  "ls | where size > 10b | wordcount",
+  "help wordcount",
+];
+
+test("the static site finds no server and runs drsh in the browser", async ({ page }) => {
+  const sockets = [];
+  page.on("websocket", (ws) => sockets.push(ws.url()));
+  await openSite(page);
+  await expect(page.locator("body")).toHaveAttribute("data-host", "browser");
+  await expect(page.locator("#chat-open")).toBeHidden();
+  await expect.poll(() => screen(page)).toContain("DreamOS 0.1.0");
+  const root = await runLine(page, "ls / | get name");
+  for (const folder of ["/apps", "/config", "/home", "/sys", "/tmp"]) expect(root).toContain(folder);
+  expect(await runLine(page, "pwd")).toContain("/home");
+  expect(sockets).toEqual([]);
+});
+
+test("files, the folder and the history survive a reload", async ({ page }) => {
+  await openSite(page);
+  await runLine(page, "mkdir projects");
+  await runLine(page, "cd projects");
+  await runLine(page, '"kept across reloads" | save note.txt');
+  await page.reload();
+  await page.waitForFunction(() => window.dreamTerminal !== undefined);
+  await expect.poll(() => prompts(page), { timeout: 30_000 }).toBeGreaterThan(0);
+  await page.locator("#terminal .xterm").click();
+  expect(await screen(page)).toContain("~/projects");
+  expect(await runLine(page, "cat note.txt")).toBe("kept across reloads");
+  expect(await runLine(page, "history | to json")).toContain("save note.txt");
+  const stored = await page.evaluate(async () => (await indexedDB.databases()).map((db) => db.name));
+  expect(stored).toContain("dream");
+});
+
+test("a second tab waits for the first, then opens the same files", async ({ context }) => {
+  const first = await context.newPage();
+  await openSite(first);
+  await runLine(first, '"from the first tab" | save shared.txt');
+  const second = await context.newPage();
+  await second.goto(site.url);
+  await expect(second.locator("#status")).toContainText("Dream is open in another tab");
+  await first.close();
+  await expect.poll(() => prompts(second), { timeout: 30_000 }).toBeGreaterThan(0);
+  await second.locator("#terminal .xterm").click();
+  expect(await runLine(second, "cat shared.txt")).toBe("from the first tab");
+});
+
+test("the coreutils and apps give what the native build gives", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const home = tempHome();
+  const dream = await startDream({ home });
+  try {
+    const native = await browser.newPage();
+    const web = await browser.newPage();
+    await openSite(native, dream.url);
+    await openSite(web);
+    await expect(web.locator("body")).toHaveAttribute("data-host", "browser");
+    await expect(native.locator("body")).toHaveAttribute("data-host", "server");
+    for (const line of SAME_AS_NATIVE) {
+      const there = await runLine(native, line);
+      const here = await runLine(web, line);
+      expect(here, `\`${line}\` in the browser build`).toBe(there);
+    }
+    const peek = await runLine(web, "peek | to json");
+    expect(JSON.parse(peek)).toMatchObject({
+      fetch: "undefined",
+      indexedDB: "undefined",
+      postMessage: "undefined",
+      WebAssembly: "undefined",
+      self: "undefined",
+    });
+    expect(await runLine(web, "snoop")).toContain("drsh::sys::denied");
+    expect(await runLine(web, "ls | where size > 10b | wordcount | get words | math sum")).toMatch(/^\d+$/);
+  } finally {
+    await dream.stop();
+    removeHome(home);
+  }
+});
+
+test("help says why agent RPC and MCP are left out", async ({ page }) => {
+  await openSite(page);
+  const help = await runLine(page, "help agents");
+  expect(help).toContain("In the browser build");
+  expect(help).toContain("RPC and MCP are left out");
+  expect(help).toContain("a web page cannot listen on a port");
+  expect(await runLine(page, "help | where name == agents | get description | to text")).toContain("not in the browser build");
+});
+
+test("Ctrl-C stops a running app: a new Worker goes on from the store", async ({ page }) => {
+  await openSite(page);
+  await runLine(page, '"still here" | save kept.txt');
+  await runLine(page, "mkdir /apps/spin");
+  await runLine(page, `'export default command({ name: "spin", description: "Loops", params: {}, run() { for (;;) {} } });' | save /apps/spin/main.ts`);
+  const before = await prompts(page);
+  await page.keyboard.type("spin");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("body")).toHaveAttribute("data-app", "running");
+  await page.keyboard.press("Control+C");
+  await expect.poll(() => screen(page)).toContain("Stopped: Ctrl-C ended the app");
+  await expect.poll(() => prompts(page), { timeout: 30_000 }).toBeGreaterThan(before);
+  expect(await screen(page)).not.toContain("time_limit");
+  expect(await runLine(page, "cat kept.txt")).toBe("still here");
+});
+
+for (const scheme of ["dark", "light"]) {
+  test(`the ${scheme} Tokyo Night theme and the fonts load as in the native build`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await openSite(page);
+    const name = `tokyo-night-${scheme}`;
+    const { xterm, tokens } = PALETTE.themes[name];
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "auto");
+    const theme = await page.evaluate(() => window.dreamTerminal.options.theme);
+    expect(theme.background).toBe(xterm.background);
+    expect(theme.foreground).toBe(xterm.foreground);
+    expect(theme.blue).toBe(xterm.blue);
+    const bg = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue("--bg").trim());
+    expect(bg.toLowerCase()).toBe(tokens.bg.toLowerCase());
+    const fonts = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return [...document.fonts].filter((f) => f.status === "loaded").map((f) => f.family.replaceAll('"', ""));
+    });
+    expect(fonts).toContain("JetBrains Mono");
+    expect(fonts).toContain("Symbols Nerd Font Mono");
+    await runLine(page, "mkdir notes");
+    await runLine(page, '"a note" | save notes/today.txt');
+    await runLine(page, "ls");
+    await runLine(page, "cat nope.txt");
+    mkdirSync(SCREENSHOTS, { recursive: true });
+    await page.screenshot({ path: join(SCREENSHOTS, `${info.project.name}-${scheme}.png`) });
+  });
+}

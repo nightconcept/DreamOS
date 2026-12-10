@@ -29,7 +29,11 @@ The `test` job:
    Playwright browsers.
 3. Install `cargo-nextest` and the `clippy` component (the lint-gate tests
    run Clippy on fixture crates).
-4. Run `just build`, then `just test` (protocol and browser e2e tests).
+4. Run `just build`, then `just test` (protocol and browser e2e tests). On
+   Linux, `just test` also builds the static site (`just web-build`) and runs
+   its tests in Chromium and Firefox; Linux installs both browsers, Windows
+   only Chromium. The wasi-sdk archive the web build downloads is cached
+   (`DREAM_WASI_SDK_DIR`, `.wasi-sdk/`).
 5. On Linux only, run `just wasm-check`: drsh must build for
    `wasm32-unknown-unknown`, so it stays free of host I/O.
 

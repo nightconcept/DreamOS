@@ -146,6 +146,21 @@ dream.exec(&["cat", "/data/config.toml"])?;
 let dream = dream.restart()?;           // new container, same volume
 ```
 
+## Browser build tests (F7-02)
+
+`tests/browser/web.spec.mjs` runs Dream's static site (`just web-build`,
+see [architecture.md](architecture.md#browser-build-f7-02)) from a local
+static server, `serveStatic()` in `tests/browser/static.mjs` (files only, a
+404 for the rest, `application/wasm` for the modules). Its Playwright
+projects are `web-chromium` and `web-firefox`; both depend on the project
+`web-build` (`web.setup.mjs`), which runs `just web-build` first, so `just
+test` and `npx playwright test web.spec.mjs` always test a fresh site. They
+skip on Windows. The tests type commands, reload, and check that the data
+persists; one runs the same lines on a native `dream` and on the site and
+compares the output. Screenshots: `target/browser/screenshots/web-<browser>-<dark or light>.png`.
+Install Firefox for Playwright with `npx playwright install firefox` in
+`tests/browser/`.
+
 ## Driving Dream by hand: verify-dream
 
 To launch Dream, drive it like a user and keep the evidence, use the

@@ -62,12 +62,12 @@ crates/dream/        binary: the supervisor
 crates/dream-kernel/ the DreamKernel (kernel.wasm): the system's rules, the syscall ABI and the host calls
 crates/drsh/         the shell (shell.wasm): editor, parser, evaluator, builtins, renderer, app boundary
 crates/drsh-quickjs/ the native app engine: QuickJS (rquickjs) and oxc
-web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), surfaces.js (the surface pane, F6-02), style.css, theme/ (colors), vendor/xterm/, fonts/
+web/                 index.html (served at /), terminal.js, chat.js (the chat channel), chat-box.js (the chat box), surfaces.js (the surface pane, F6-02), style.css, theme/ (colors), vendor/xterm/, fonts/, browser/ (the browser build's Worker, F7-02)
 docker/              Dockerfile (the Alpine image); .dockerignore is at the root
 tests/e2e/           protocol e2e tests + harness (crate dream-e2e)
 tests/browser/       Playwright tests
 docs/                PRD.md, repo/ (spokes), research/, decisions/
-scripts/             clean.py, release.py, backlog.py, ready.py (`just ready`), looplib.py (Python 3.13, stdlib only)
+scripts/             clean.py, release.py, backlog.py, ready.py (`just ready`), web_build.py (`just web-build`), looplib.py (Python 3.13, stdlib only)
 scripts/lint/        the checks `just lint` runs after Clippy: crates.py, comments.py, waits.py; allow/ holds their shrink-only allowlists (decision 0013)
 clippy.toml          the banned APIs and the module that owns each (tests/e2e/clippy.toml for the tests)
 .claude/skills/      agent skills; verify-dream/ has the helper `just verify` runs and the feature map; orchestrate/scripts/loop.py runs the loop's mechanical steps
@@ -781,7 +781,10 @@ target/              every build and test output (gitignored)
   a 256 MiB stack, behind `catch_unwind`. The caller waits for it at most
   its time limit and 0.5 s, or until Ctrl-C, then leaves a thread stuck in
   a native built-in to end on its own (at most 4 in the process). See
-  "Apps" in [drsh.md](drsh.md).
+  "Apps" in [drsh.md](drsh.md). `run_app` (with the `Syscalls` trait) is
+  `sys.app.run` for both hosts, and `inert` is `term.write`'s filter of
+  terminal queries. With the cargo feature `module`, `module.rs` makes the
+  crate `engine.wasm` for the browser build (see "Browser build").
 - `crates/drsh`: the shell library. Dependencies: dream-kernel (the
   syscall ABI, path resolution and budgets), toml (`shell.toml`,
   `open` and `save`), unicode-width (cell widths) and serde_json (the JSON
@@ -856,6 +859,80 @@ target/              every build and test output (gitignored)
 - `docker/Dockerfile`: the container image. See [Container image](#container-image).
 - `tests/browser`: Playwright tests (`*.spec.mjs`, `playwright.config.mjs`).
   `dream.mjs` starts the binary with a temp `DREAM_HOME`.
+
+## Browser build (F7-02)
+
+`just web-build` (`scripts/web_build.py`) writes Dream as a static site with
+no server into `target/web/`: a copy of `web/`, `build.json` (the version and
+the build stamp, as `build.rs` makes them) and three modules in `wasm/`:
+
+- `kernel.wasm` and `shell.wasm`, the same modules `just kernel` builds
+  (`wasm32-unknown-unknown`, into `target/wasm/`);
+- `engine.wasm`: `drsh-quickjs` with its feature `module`, for
+  `wasm32-wasip1` (decision 0014), release, `opt-level = "s"`, LTO,
+  `panic = "abort"`, a 32 MiB stack, into `target/web-engine/`. QuickJS's C
+  code needs wasi-sdk 24: `WASI_SDK` names an install, or the script
+  downloads the release archive for the host (Linux and macOS, x86_64 and
+  arm64) into `DREAM_WASI_SDK_DIR` (default `target/wasi-sdk/`), checks it
+  against its pinned SHA-256, and unpacks it there. Its imports are 9 WASI
+  functions (the clocks, random bytes, an empty environment, `fd_write` to
+  the console, `proc_exit` and three that fail) and `dream_engine`'s
+  `syscall`, `write` and `take`: no files, no preopens, no network.
+
+Any static server serves it (`tests/browser/static.mjs` in the tests). The
+page is the same: `terminal.js` asks `api/config` (`web/browser/host.js`,
+`findServer`); a 404 or an answer that is not JSON means no server
+(`data-host="browser"` on `<body>`), a network error keeps the server. Asset
+paths are relative, so the site also works below a path.
+
+- **The Worker** (`web/browser/worker.js`) is the supervisor: it compiles
+  the three modules, opens the store, boots the kernel
+  (`KernelCall::Boot`, host calls 1.0, the shell's ABI), opens one session
+  of kind `browser` with the tab's saved key (`sessionStorage`, as the
+  socket's), and runs each input as `begin`, the shell's update and
+  `finish`, one line of a paste at a time, as `DreamHost` does. It answers
+  the kernel's host calls (`Now` with the browser's UTC offset,
+  `MonotonicMs`, `TermSize`, `HangUp`) and passes the shell's syscalls to
+  the kernel, Ctrl-C and timers (`Effect::Timer`) included. The page's
+  terminal speaks to it as to the socket (`BrowserLink`): keys, resizes and
+  surface events go in; text, the session key and the surfaces
+  (`web/browser/surfaces.js`, a port of `surface.rs`'s `Pane`) come out.
+- **Apps** run on `engine.wasm` in the same Worker, called from the shell's
+  `app` import, with the native engine's sandbox, limits, recorded clock
+  and glue. An app's `sys` calls go to the kernel as `AppSyscall` of its
+  process; `term.write` goes to the page at once through `inert`; `app.run`
+  is the same `run_app`. `term.read` cannot wait for keys inside a
+  synchronous call, so it fails with `no_terminal` after the kernel checked
+  and audited it. `kernel status` and `kernel rollback` say that the
+  browser build has no supervisor. A trap in the engine (a panic) fails
+  that app call (`the app engine failed`), and a new instance takes the next.
+- **The watchdog** is the page (decision 0014): the Worker says when an
+  app call starts, with its time limit. Past the limit and 1 s (a long
+  native built-in), or on Ctrl-C while an app runs, the page ends the Worker
+  and starts a new one from the store, with the same session key: the
+  files, the folder and the history are kept, the variables are not, and
+  the terminal says so in one red line. A trap in the kernel or the shell
+  does the same.
+- **The store** (`web/browser/store.js`) is the `Store` host calls on
+  IndexedDB (the database `dream`): `files`, `inputs`, `commits`, `lines`,
+  `sessions` and `meta` (the last login and counters), with the same rules
+  as `sqlite.rs` (unfinished inputs become `interrupted` at load,
+  `changed_since`, the retention of `prune`), but no undo records (no
+  shadow replay). Calls run on a copy in memory, as the kernel's
+  synchronous calls need, and queue their writes; the Worker flushes them
+  in one IndexedDB transaction (`durability: "strict"`) after an input is
+  accepted and after each commit, before any output of the line, so files
+  survive a reload. `/tmp` is empty at each boot, as natively. One tab runs
+  the computer (the Web Lock `dream-computer`, like `dream.lock`); another
+  tab says so in the status badge and starts when the first one closes.
+- Left out, as a page has no port: agent RPC, MCP, `dream run`, the chat
+  box (its button is hidden), kernel and shell swaps, and supervisor
+  upgrades. `help agents` says why.
+
+The Playwright projects `web-chromium` and `web-firefox` run
+`tests/browser/web.spec.mjs` on the site, after the project `web-build`
+(`web.setup.mjs`) runs `just web-build` (skipped on Windows, which has no
+pinned wasi-sdk).
 
 ## Container image
 

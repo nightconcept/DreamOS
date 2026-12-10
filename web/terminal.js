@@ -314,8 +314,9 @@ function connectBrowser() {
     size: { cols: term.cols, rows: term.rows },
     key: savedSession(),
     onText: (text) => term.write(text),
-    onControl: ({ session, surface, status: note }) => {
-      if (surface !== undefined) surfaces.handle(surface);
+    onControl: ({ session, surface, status: note, app }) => {
+      if (typeof app === "boolean") document.body.dataset.app = app ? "running" : "idle";
+      else if (surface !== undefined) surfaces.handle(surface);
       else if (typeof session === "string") {
         saveSession(session);
         setStatus("");

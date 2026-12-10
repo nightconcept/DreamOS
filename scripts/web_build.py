@@ -15,7 +15,8 @@ docs/repo/architecture.md):
 
 QuickJS's C code needs wasi-sdk 24 to build for wasm32-wasip1. WASI_SDK names
 an install; else the pinned release archive for this host is downloaded once
-into target/wasi-sdk/, checked against its SHA-256, and unpacked there.
+into DREAM_WASI_SDK_DIR (default target/wasi-sdk/), checked against its
+SHA-256, and unpacked there.
 Python stdlib only.
 """
 import argparse
@@ -92,7 +93,7 @@ def wasi_sdk(target):
             fail(f"WASI_SDK={given} is not a wasi-sdk install (it has no bin/)")
         return Path(given)
     suffix = host_suffix()
-    home = target / "wasi-sdk"
+    home = Path(os.environ.get("DREAM_WASI_SDK_DIR") or target / "wasi-sdk")
     sdk = home / f"wasi-sdk-{WASI_SDK}-{suffix}"
     if (sdk / "bin").is_dir():
         return sdk
