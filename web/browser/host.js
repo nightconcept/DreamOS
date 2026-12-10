@@ -66,7 +66,7 @@ export class BrowserLink {
 
   #claim() {
     if (!navigator.locks) {
-      this.#onText(`${RED(NO_LOCKS)}\r\n`);
+      this.#onText(`\r\n${RED(NO_LOCKS)}\r\n`);
       this.#onControl({ status: "Dream needs https or localhost to run in the browser." });
       return;
     }

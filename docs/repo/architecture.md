@@ -907,10 +907,39 @@ paths are relative, so the site also works below a path.
   browser build has no supervisor. A trap in the engine (a panic) fails
   that app call (`the app engine failed`), and a new instance takes the next.
   QuickJS's stack limit (`MAX_STACK` in `sandbox.rs`) is 384 KiB natively
-  and 128 KiB in `engine.wasm`, where it counts the shadow stack: either
-  way about 450 to 500 plain JS calls nest, and deep recursion throws a
-  `RangeError` the app can catch before the browser's own stack ends, in
-  Chromium and Firefox alike.
+  and 128 KiB in `engine.wasm`, where it counts the shadow stack in linear
+  memory: either way about 450 to 500 plain JS calls nest, and deep
+  recursion throws a `RangeError` the app can catch before the browser's
+  own stack ends, in Chromium and Firefox alike. Each C frame also takes
+  room on the browser's stack, which QuickJS cannot see, and some C
+  recursion keeps few bytes in linear memory. So QuickJS is built with
+  `crates/drsh-quickjs/wasm/stack.h` included first (`web_build.py`): the
+  functions of that recursion (JSON parse and stringify, the reviver,
+  `flat`, the Proxy traps that forward to their target, the parser) each
+  reserve unused bytes on the shadow stack, sized by measuring both
+  browsers, so QuickJS's own check ends them first. The depths where the
+  `RangeError` comes (the last that works, measured):
+
+  | Recursion | Native | `engine.wasm` | Browser stack ends (no header) |
+  |---|---|---|---|
+  | Plain JS calls | 508 | 446 | not reached |
+  | `JSON.parse` of nested arrays | 3,945 | 2,636 | 3,730 (Chromium) |
+  | `JSON.parse` with a reviver | 1,493 | 1,601 | 2,480 (Chromium) |
+  | `JSON.stringify` | 1,406 | 1,337 | 2,480 (Chromium), 5,351 (Firefox) |
+  | `Array.prototype.flat(Infinity)` | 1,328 | 1,337 | 1,943 (Chromium) |
+  | A chain of Proxies: `getPrototypeOf`, `has`, `ownKeys`, `defineProperty`, `deleteProperty`, `new` | 571 to 5,976 | 537 to 1,005 | 956 to 2,831 (Chromium) |
+  | A chain of Proxies: `isExtensible`, `preventExtensions`, `setPrototypeOf`, `getOwnPropertyDescriptor` | none: 40,000 works | 893 to 1,005 | 2,421 to 5,195 (Chromium) |
+  | Nested arrays, objects, calls or blocks in `main.ts` (QuickJS's parser) | 200 to 700 | 200 to 400 | about 400 (Chromium) |
+
+  `SAME_AS_NATIVE` in `tests/browser/web.spec.mjs` runs these at depths
+  either side of both builds' limits (300 or 1,000 or 2,000, and 8,000)
+  and wants the same result. Two bounds stay: a depth between the two
+  builds' limits works in one and throws in the other, and a `main.ts`
+  that nests more than about 800 levels of what QuickJS never sees
+  (parentheses, type arguments, `**`, `!`, arrows) compiles natively but
+  ends the browser's stack inside oxc, which has no depth check. That app
+  call fails with `the app engine failed (RangeError: …)`, the shell and
+  its files go on, as for any trap.
 - **The watchdog** is the page (decision 0014): the Worker says when an
   app call starts, with its time limit. Past the limit and 1 s (a long
   native built-in), or on Ctrl-C while an app runs, the page ends the Worker

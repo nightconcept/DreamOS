@@ -17,6 +17,11 @@ QuickJS's C code needs wasi-sdk 24 to build for wasm32-wasip1. WASI_SDK names
 an install; else the pinned release archive for this host is downloaded once
 into DREAM_WASI_SDK_DIR (default target/wasi-sdk/), checked against its
 SHA-256, and unpacked there.
+
+QuickJS's C code is built with crates/drsh-quickjs/wasm/stack.h included first,
+so that its stack check ends deep C recursion (JSON.parse, JSON.stringify,
+Array.prototype.flat, Proxy chains, the parser) before the browser's own stack
+ends ("Browser build" in docs/repo/architecture.md).
 Python stdlib only.
 """
 import argparse
@@ -32,6 +37,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+STACK_H = ROOT / "crates" / "drsh-quickjs" / "wasm" / "stack.h"
 WASI_SDK = "24.0"
 WASI_SDK_URL = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-24/wasi-sdk-24.0-{suffix}.tar.gz"
 WASI_SDK_SHA256 = {
@@ -127,6 +133,12 @@ def cargo_env(flags, extra=None):
     return env
 
 
+def quickjs_cflags():
+    """The include, and the header's hash so that cargo rebuilds QuickJS when it changes."""
+    digest = hashlib.sha256(STACK_H.read_bytes()).hexdigest()[:16]
+    return f"-include {STACK_H} -DDREAM_STACK_H={digest}"
+
+
 def build(target, sdk):
     subprocess.run(["rustup", "target", "add", "wasm32-unknown-unknown", "wasm32-wasip1"], cwd=ROOT, check=True)
     built = {}
@@ -135,7 +147,7 @@ def build(target, sdk):
         target_dir = target / ("web-engine" if engine else "wasm")
         argv = ["cargo", "rustc", "--quiet", "--locked", "--release", "--lib", "--features", "module"]
         argv += ["--target", triple, "--crate-type", "cdylib", "-p", krate, "--target-dir", str(target_dir)]
-        extra = {"WASI_SDK": str(sdk)} if engine else {}
+        extra = {"WASI_SDK": str(sdk), "CFLAGS_wasm32_wasip1": quickjs_cflags()} if engine else {}
         if engine:
             for key, value in ENGINE_PROFILE.items():
                 argv += ["--config", f"{key}={value}"]
