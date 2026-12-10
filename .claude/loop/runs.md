@@ -428,3 +428,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 16:30 | F9-06 | fixer | sonnet | item/F9-06 | done r2 6eb6984 (log.lock file around audit read-edit-write; flood test; 0/5 lost)
 - 2026-12-09 16:30 | F9-06 | reviewer | opus | item/F9-06 | started r3; pushed item/F9-06 and started CI on 6eb6984
 - 2026-12-09 16:42 | F9-06 | reviewer | opus | item/F9-06 | PASS r3 (log.lock fixes race; suite green)
+- 2026-12-09 17:20 | F9-06 | merge | - | item/F9-06 | PASS r3, merged 1963b6e; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-06-20261209-171115.log
