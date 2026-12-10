@@ -620,7 +620,7 @@ HTML or JS.
   - Browser e2e tests (with screenshots) cover rendering each primitive, a click that changes state, an input submit, tabs with two apps, and a rejected bad tree.
 
 ### F6-03 · PRD first demo: an agent builds a counter app
-- status: implementing
+- status: reviewing
 - deps: F6-02
 - model: opus
 - done when:

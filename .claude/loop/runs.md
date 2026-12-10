@@ -457,3 +457,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-09 21:56 | F6-02 | reviewer | opus | item/F6-02 | PASS r3 (docs match code; suite green)
 - 2026-12-09 22:19 | F6-02 | merge | - | item/F6-02 | PASS r3, merged 3dfabb6; 6 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-02-20261209-221117.log
 - 2026-12-09 22:19 | F6-03 | implementer | opus | item/F6-03 | started
+- 2026-12-09 22:38 | F6-03 | implementer | opus | item/F6-03 | done 4c096a3 (Playwright+MCP demo, e2e twin, help agents tutorial; no product code)
+- 2026-12-09 22:38 | F6-03 | reviewer | opus | item/F6-03 | started r1; pushed item/F6-03 and started CI on 4c096a3
