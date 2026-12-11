@@ -669,14 +669,15 @@ anyone can try Dream.
 ## F8 · Polish and release (after the MVP)
 
 ### F8-01 · UX pass from Danny's feedback
-- status: blocked
+- status: done
 - deps: F7-03
 - model: opus
 - done when:
   - Danny fills this in from the screenshots.
+  - Danny, 2026-12-10: "needs no changes. ux looks fine." No UX changes for 0.1.0; closed on his sign-off with no code work.
 
 ### F8-02 · Release v0.1.0
-- status: blocked
+- status: implementing
 - deps: F8-01
 - model: sonnet
 - done when:
