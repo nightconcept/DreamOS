@@ -30,7 +30,7 @@ just screenshot <url> --type "ls\n" --wait-for "<text you expect>"
 - The steps run in the order that you give them. You can repeat `--type` and `--key`.
 - `\n` in `--type` presses Enter. `--key` takes a key name, for example `Enter`, `Tab` or `ArrowUp`.
 - `--wait-for` waits up to 10 seconds for the text to show.
-- Other options: `--out <path>`, `--width 1280 --height 800`, `--full-page`.
+- Other options: `--out <path>`, `--width 1280 --height 800`, `--full-page`, `--dark` (dark theme; the default is the browser's, light in headless).
 - The command prints one line: the absolute path of the PNG.
 - If it fails, it prints `ERROR screenshot: <reason>`. If chromium is missing, run the command that the error gives.
 

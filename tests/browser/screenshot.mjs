@@ -1,7 +1,7 @@
 // Screenshot a web page so an agent can see it.
 //
 // node tests/browser/screenshot.mjs <url> [--out <path>] [--type <text>]...
-//   [--key <Key>]... [--wait-for <text>] [--width 1280 --height 800] [--full-page]
+//   [--key <Key>]... [--wait-for <text>] [--width 1280 --height 800] [--full-page] [--dark]
 //
 // --type and --key run in the order given. "\n" in --type presses Enter.
 // Prints one line: the absolute PNG path. The visible text goes next to it as .txt.
@@ -31,6 +31,7 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     switch (a) {
+      case "--dark": opts.dark = true; break;
       case "--out": opts.out = value(++i, a); break;
       case "--type": opts.steps.push({ type: value(++i, a) }); break;
       case "--key": opts.steps.push({ key: value(++i, a) }); break;
@@ -118,7 +119,7 @@ async function main() {
   }
 
   try {
-    const page = await browser.newPage({ viewport: { width: opts.width, height: opts.height } });
+    const page = await browser.newPage({ viewport: { width: opts.width, height: opts.height }, colorScheme: opts.dark ? "dark" : "light" });
     await page.goto(opts.url, { waitUntil: "load", timeout: WAIT_MS * 3 });
 
     let focused = false;
