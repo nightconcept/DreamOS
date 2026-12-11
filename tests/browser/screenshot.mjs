@@ -1,7 +1,7 @@
 // Screenshot a web page so an agent can see it.
 //
 // node tests/browser/screenshot.mjs <url> [--out <path>] [--type <text>]...
-//   [--key <Key>]... [--wait-for <text>] [--width 1280 --height 800] [--full-page] [--dark]
+//   [--key <Key>]... [--wait-for <text>] [--width 1280 --height 800] [--full-page]
 //
 // --type and --key run in the order given. "\n" in --type presses Enter.
 // Prints one line: the absolute PNG path. The visible text goes next to it as .txt.
