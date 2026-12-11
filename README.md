@@ -36,6 +36,11 @@ actors, a replaceable WASM microkernel, replay of any failure) is in [docs/PRD.m
    on the host, then press Ctrl+` on the page. Claude Code gets only
    Dream's tools there, no host tools.
 
+## Try it in the browser
+
+A static build of Dream, with no server, runs at <https://nightconcept.github.io/DreamOS/>. Its files live in your
+browser's storage.
+
 ## Requirements
 
 * macOS, Linux or Windows 10/11, on x86-64 or arm64.

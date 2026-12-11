@@ -47,6 +47,33 @@ The `container` job runs on `ubuntu-latest` only:
 3. Write the image size to the job summary. The target is under 30 MB.
 4. Run `just docker-test` (the container e2e tests).
 
+## Pages
+
+`.github/workflows/pages.yml` publishes the static site (`just web-build`,
+decision 0014) to GitHub Pages at <https://nightconcept.github.io/DreamOS/>.
+It runs on a push to `dev/0.1.0` or `main` (main gets merges only at
+releases), and by hand. The site is served under a project path, which works
+because its asset URLs are relative and its IndexedDB and lock names are
+scoped to the path (F7-02). Pages serves https, which the site requires.
+
+1. `build` (`contents: read`, `pages: read`): installs rust, just and python,
+   restores the cargo cache and the wasi-sdk archive (same key as `ci.yml`),
+   runs `just web-build`, then `configure-pages` and `upload-pages-artifact`
+   on `target/web/`.
+2. `deploy` (`pages: write`, `id-token: write`, environment `github-pages`):
+   `deploy-pages`; its `page_url` output goes to the next job.
+3. `smoke`: Playwright (Chromium) runs `tests/browser/pages.spec.mjs` in the
+   `pages` project against `DREAM_PAGES_URL`. That project exists only when
+   the variable is set, so `just test` never runs it. Locally: serve
+   `target/web/` and run `DREAM_PAGES_URL=<url> npx playwright test
+   --project=pages` in `tests/browser/`.
+
+The `pages` concurrency group queues deploys and never cancels one midway.
+
+One-time repository settings (not done by the workflow): Settings > Pages >
+Source = GitHub Actions; and Settings > Environments > github-pages >
+Deployment branches must allow `dev/0.1.0` and `main`.
+
 ## Rules
 
 - CI builds, runs the e2e tests, and runs the lint and format gates
