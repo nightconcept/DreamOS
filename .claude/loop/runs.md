@@ -510,3 +510,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 17:24 | F7-03 | reviewer | opus | item/F7-03 | PASS r1 (actionlint 0 errors; smoke passes under /DreamOS/; NEEDS_DANNY: Pages source=Actions, env allows dev/0.1.0)
 - 2026-12-10 18:00 | F7-03 | merge | - | item/F7-03 | PASS r1, merged 6b202de; 6 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F7-03-20261210-175155.log
 - 2026-12-10 21:43 | F8-02 | implementer | sonnet | item/F8-02 | started
+- 2026-12-10 22:18 | F8-02 | implementer | sonnet | item/F8-02 | done bbaf2cb (quick start walked on Linux, dark screenshot, CHANGELOG, release-0.1.0.md checklist); NEEDS_DANNY: macOS check, just release
+- 2026-12-10 22:18 | F8-02 | reviewer | opus | item/F8-02 | started r1; pushed item/F8-02 and started CI on bbaf2cb
