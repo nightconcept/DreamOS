@@ -514,3 +514,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 22:18 | F8-02 | reviewer | opus | item/F8-02 | started r1; pushed item/F8-02 and started CI on bbaf2cb
 - 2026-12-10 22:25 | F8-02 | reviewer | opus | item/F8-02 | PASS r1 (release script checked; checklist notes: stop loop, fish, rerun, pages trigger)
 - 2026-12-10 22:25 | F8-02 | fixer | sonnet | item/F8-02 | started r1
+- 2026-12-10 22:36 | F8-02 | fixer | sonnet | item/F8-02 | done r1 000c672 (stop-loop step, fish-safe notes, recovery, pages dev/**, --dark usage)
+- 2026-12-10 22:36 | F8-02 | reviewer | opus | item/F8-02 | started r2; pushed item/F8-02 and started CI on 000c672
