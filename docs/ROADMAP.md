@@ -658,7 +658,7 @@ anyone can try Dream.
   - Playwright e2e tests run the static site from a local static server: type commands, reload, and see the data persist, with screenshots in both themes.
 
 ### F7-03 · Publish to GitHub Pages
-- status: blocked
+- status: implementing
 - deps: F7-02
 - model: sonnet
 - done when:
