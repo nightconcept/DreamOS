@@ -44,3 +44,8 @@ F7-03 passed review. Its `pages` workflow deploys on each push to `dev/0.1.0`, w
 - [x] Settings > Environments > github-pages > Deployment branches: add `dev/0.1.0` (or `dev/*`); `main` is allowed by default.
   - **Danny (2026-12-10): "Pages set". Verified: build_type=workflow; branch policies dev/*, main.**
 Tick both (or say "pages set") and the loop pushes dev, which runs the first deploy and its smoke test.
+
+## 2026-12-10 · F8-02 (release v0.1.0) · reviews/F8-02-r2.md, docs/repo/release-0.1.0.md
+The release prep is merged into dev (676f8bb) and pushed. Both "done when" bullets are Danny's hand steps; F8-02 stays blocked on them:
+- [ ] Walk the README quick start on macOS (docs/repo/release-0.1.0.md, section 1).
+- [ ] Stop the loop (tell the orchestrator, or `/orchestrate stop`), commit the main checkout's loop files, then run `mise exec -- just release 0.1.0` from ~/git/DreamOS (section 2).
