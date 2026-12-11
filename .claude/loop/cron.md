@@ -24,3 +24,6 @@ Machine notes: mise python/node installed with MISE_ALL_COMPILE=false (nix-ld); 
 
 ## 2026-12-07 22:45
 Hourly keep-going cron 9af178ff (53 * * * *) added at Danny's request, alongside the tick 7c169692. Both session-only.
+
+## Paused 2026-12-11 08:14
+Danny turned off the ticks. Crons 7c169692 (tick) and 9af178ff (hourly check) deleted. Nothing in flight; only F8-02 is open, blocked on Danny: the macOS quick-start check and `mise exec -- just release 0.1.0` (docs/repo/release-0.1.0.md). After the release, mark F8-02 done. To resume, re-create the tick cron.
