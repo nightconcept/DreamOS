@@ -517,3 +517,4 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 22:36 | F8-02 | fixer | sonnet | item/F8-02 | done r1 000c672 (stop-loop step, fish-safe notes, recovery, pages dev/**, --dark usage)
 - 2026-12-10 22:36 | F8-02 | reviewer | opus | item/F8-02 | started r2; pushed item/F8-02 and started CI on 000c672
 - 2026-12-10 22:38 | F8-02 | reviewer | opus | item/F8-02 | PASS r2 (recovery tested on a throwaway repo; fish/bash notes ok; actionlint 0)
+- 2026-12-10 23:00 | F8-02 | merge | - | item/F8-02 | PASS r2, merged 676f8bb; 0 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F8-02-20261210-225156.log
