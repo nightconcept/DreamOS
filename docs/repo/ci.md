@@ -51,7 +51,7 @@ The `container` job runs on `ubuntu-latest` only:
 
 `.github/workflows/pages.yml` publishes the static site (`just web-build`,
 decision 0014) to GitHub Pages at <https://nightconcept.github.io/DreamOS/>.
-It runs on a push to `dev/0.1.0` or `main` (main gets merges only at
+It runs on a push to `dev/**` or `main` (main gets merges only at
 releases), and by hand. The site is served under a project path, which works
 because its asset URLs are relative and its IndexedDB and lock names are
 scoped to the path (F7-02). Pages serves https, which the site requires.
@@ -72,7 +72,7 @@ The `pages` concurrency group queues deploys and never cancels one midway.
 
 One-time repository settings (not done by the workflow): Settings > Pages >
 Source = GitHub Actions; and Settings > Environments > github-pages >
-Deployment branches must allow `dev/0.1.0` and `main`.
+Deployment branches must allow `dev/*` and `main`.
 
 ## Rules
 

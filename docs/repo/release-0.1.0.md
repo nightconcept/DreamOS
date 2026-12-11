@@ -42,7 +42,12 @@ If a step fails or reads wrong, fix the README step and tell the loop. Do not re
 
 ## 2. Release
 
-From the main checkout (`/home/danny/git/DreamOS` on the Linux box), on a clean tree
+First stop the build loop (`/orchestrate stop` in the orchestrator session, or tell the
+orchestrator to stop) and commit the main checkout's loop files (`.claude/loop/*`,
+`docs/ROADMAP.md`), so a loop tick cannot dirty the tree while the release runs `just test`
+and switches branches.
+
+Then, from the main checkout (`/home/danny/git/DreamOS` on the Linux box), on a clean tree
 with `dev/0.1.0` up to date:
 
 ```sh
@@ -64,7 +69,12 @@ changes anything:
    `chore(release): open dev/0.2.0` and pushes it. You end on `dev/0.2.0`.
 
 It does not create a GitHub Release page. Optional, with the changelog text:
-`gh release create v0.1.0 --title v0.1.0 --notes-file <(sed -n '/^## 0.1.0/,$p' CHANGELOG.md)`.
+write the notes to a file, then pass it (works in fish and bash):
+
+```sh
+sed -n '/^## 0.1.0/,$p' CHANGELOG.md > /tmp/notes-0.1.0.md
+gh release create v0.1.0 --title v0.1.0 --notes-file /tmp/notes-0.1.0.md
+```
 
 Pass a second argument to name another next branch: `just release 0.1.0 0.2.0`.
 
@@ -80,5 +90,17 @@ gh run list --repo nightconcept/DreamOS --limit 4   # ci and pages green on main
 curl -sI https://nightconcept.github.io/DreamOS/ | head -1   # HTTP/2 200
 ```
 
-If the release stops halfway, nothing is pushed before step 4. After step 4, fix forward
-(a delete of the tag needs `git push origin :refs/tags/v0.1.0` and Danny's say-so).
+If the release stops halfway:
+
+- Before the tag (a failed `just test`, a dirty tree, a wrong version): nothing changed except the
+  checked-out branch. Fix the cause and rerun.
+- The merge or tag step failed, or the push in step 4 failed (network, auth): `main` already has the
+  merge commit and the local tag `v0.1.0` exists, so a plain rerun fails at the tag. Either push by hand
+  and finish step 5 by hand:
+  `git push origin main v0.1.0 dev/0.1.0`, then `git checkout -b dev/0.2.0`, change the dev branch line
+  in `AGENTS.md`, `git commit -am "chore(release): open dev/0.2.0"`, `git push -u origin dev/0.2.0`.
+  Or undo locally and rerun: `git checkout main && git reset --hard origin/main && git tag -d v0.1.0`,
+  then `mise exec -- just release 0.1.0` (only if nothing was pushed: check
+  `git ls-remote origin main refs/tags/v0.1.0`).
+- After the push (step 5 failed): fix forward by hand as above. Deleting a pushed tag needs
+  `git push origin :refs/tags/v0.1.0` and Danny's say-so.
