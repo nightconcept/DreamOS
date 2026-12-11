@@ -512,3 +512,5 @@ One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py`
 - 2026-12-10 21:43 | F8-02 | implementer | sonnet | item/F8-02 | started
 - 2026-12-10 22:18 | F8-02 | implementer | sonnet | item/F8-02 | done bbaf2cb (quick start walked on Linux, dark screenshot, CHANGELOG, release-0.1.0.md checklist); NEEDS_DANNY: macOS check, just release
 - 2026-12-10 22:18 | F8-02 | reviewer | opus | item/F8-02 | started r1; pushed item/F8-02 and started CI on bbaf2cb
+- 2026-12-10 22:25 | F8-02 | reviewer | opus | item/F8-02 | PASS r1 (release script checked; checklist notes: stop loop, fish, rerun, pages trigger)
+- 2026-12-10 22:25 | F8-02 | fixer | sonnet | item/F8-02 | started r1

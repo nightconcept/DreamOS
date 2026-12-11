@@ -677,7 +677,7 @@ anyone can try Dream.
   - Danny, 2026-12-10: "needs no changes. ux looks fine." No UX changes for 0.1.0; closed on his sign-off with no code work.
 
 ### F8-02 · Release v0.1.0
-- status: reviewing
+- status: fixing
 - deps: F8-01
 - model: sonnet
 - done when:
