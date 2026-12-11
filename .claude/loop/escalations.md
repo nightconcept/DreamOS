@@ -36,3 +36,9 @@ Every bullet is proven and the suite is green (110 Playwright tests, Chrome and 
   - A) Allow a round 5: one more Opus fixer for these two P1s, then review (recommended; both fixes look mechanical).
   - B) Accept both as documented browser limits now: fix the docs only, then review and merge; the two P1s go to the hardening backlog.
   - C) Something else.
+
+## 2026-12-10 · F7-03 (GitHub Pages) · reviews/F7-03-r1.md, docs/repo/ci.md
+F7-03 passed review. Its `pages` workflow deploys on each push to `dev/0.1.0`, which publishes the site at https://nightconcept.github.io/DreamOS/. The loop holds the dev push that would start the first deploy until you set these:
+- [ ] Settings > Pages > Source = GitHub Actions.
+- [ ] Settings > Environments > github-pages > Deployment branches: add `dev/0.1.0` (or `dev/*`); `main` is allowed by default.
+Tick both (or say "pages set") and the loop pushes dev, which runs the first deploy and its smoke test.
