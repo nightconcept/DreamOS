@@ -18,7 +18,7 @@ export default defineConfig({
     launchOptions: { args: GL_ARGS },
   },
   projects: [
-    { name: "chromium", testIgnore: /web\.(spec|setup)\.mjs$/ },
+    { name: "chromium", testIgnore: /(web\.(spec|setup)|pages\.spec)\.mjs$/ },
     { name: "web-build", testMatch: /web\.setup\.mjs$/, timeout: 30 * 60_000 },
     { name: "web-chromium", testMatch: /web\.spec\.mjs$/, dependencies: ["web-build"] },
     {
@@ -27,5 +27,6 @@ export default defineConfig({
       dependencies: ["web-build"],
       use: { ...devices["Desktop Firefox"], viewport: { width: 1280, height: 800 }, launchOptions: {} },
     },
+    ...(process.env.DREAM_PAGES_URL ? [{ name: "pages", testMatch: /pages\.spec\.mjs$/ }] : []),
   ],
 });

@@ -1,0 +1,120 @@
+# Build the static site (`just web-build`) and publish it to GitHub Pages,
+# then smoke-test the deployed URL. Policy: docs/repo/ci.md.
+name: pages
+
+on:
+  push:
+    branches: [main, 'dev/0.1.0']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+  DREAM_WASI_SDK_DIR: ${{ github.workspace }}/.wasi-sdk
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: jdx/mise-action@v3
+        with:
+          install_args: "rust just python"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: pages
+          cache-on-failure: true
+
+      - name: Fetch crates (all targets)
+        run: cargo fetch --locked
+
+      # wasi-sdk is downloaded once and checked against its pinned SHA-256
+      # (scripts/web_build.py); the same key as ci.yml, so they share it.
+      - name: Cache wasi-sdk
+        uses: actions/cache@v4
+        with:
+          path: .wasi-sdk/*.tar.gz
+          key: wasi-sdk-24.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web_build.py') }}
+
+      - name: Build the static site
+        run: just web-build
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: target/web
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: jdx/mise-action@v3
+        with:
+          install_args: "node"
+          cache: true
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: .playwright-browsers
+          key: playwright-${{ runner.os }}-chromium-${{ hashFiles('tests/browser/package-lock.json') }}
+
+      - name: Install Playwright
+        working-directory: tests/browser
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Smoke test the deployed site
+        working-directory: tests/browser
+        env:
+          DREAM_PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+        run: npx playwright test --project=pages --output ../../target/browser/test-results
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pages-smoke
+          path: target/browser/
+          if-no-files-found: ignore
