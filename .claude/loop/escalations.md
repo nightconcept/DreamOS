@@ -8,6 +8,7 @@ tick.
 ## 2026-12-05 · F3-06 (`;` separates commands) · reviews/F3-06-r1.md
 - Q1: what should a bare `;` inside `( )` and `{ }` do? Today it is a plain word character, so `(mkdir g; touch g/x)` silently makes folders `g;`, `touch`, `g`. A) parse error (recommended by reviewer) · B) statement separator as in Nushell · C) keep.
 - Q2: bullet 1 says output shows before the next pipeline runs; with `sleep` (which waits after the line) output appears only at the end. A) accept and reword the bullet (recommended) · B) error on a pipeline after `sleep` · C) redesign so the line pauses at `sleep`.
+- [x] Resolved 2026-12-05 (see the note under the next entry).
 
 ## 2026-12-05 · Hardening rows proposed for after the MVP (one batch)
 Each reviewer agreed to defer. Danny: "defer all" or name rows to fix now.
@@ -19,7 +20,7 @@ Each reviewer agreed to defer. Danny: "defer all" or name rows to fix now.
 6. Stuck-call cap can overshoot (bounded by the 64-session cap)
 7. Blank headless WebGL screenshot at DPR 2–3 (headless quirk); plus a one-time manual check on a real Retina screen and phone, or drop it
 
-### Resolved 2026-12-05: Danny took the orchestrator's recommendations. F3-06: Q1 → B (`;` separates statements in `( )` and `{ }`), Q2 → A (output in order at line end; bullet reworded). After-MVP batch: all 7 deferred (row files record it).
+- [x] Resolved 2026-12-05: Danny took the orchestrator's recommendations. F3-06: Q1 → B (`;` separates statements in `( )` and `{ }`), Q2 → A (output in order at line end; bullet reworded). After-MVP batch: all 7 deferred (row files record it).
 
 ## 2026-12-10 · F7-01 (spike: TypeScript apps in the browser) · reviews/F7-01-r2.md, docs/decisions/0014 on item/F7-01
 - [x] Which engine runs TypeScript apps in the browser build (F7-02), and which browsers must it support?
