@@ -15,8 +15,8 @@ you left off. Apollo is the first distribution, the creator's own build of the e
 
 ## Status
 
-Early. v0.1.0, the MVP, is in progress on `dev/0.1.0`: the web terminal, drsh and its Rust builtins,
-persistence, an interface for agents, and userland TypeScript apps built inside Dream. AI agents build Dream from [docs/ROADMAP.md](docs/ROADMAP.md).
+Early. v0.1.0 is the MVP: the web terminal, drsh and its Rust builtins, persistence, an interface for agents,
+and userland TypeScript apps built inside Dream (see [CHANGELOG.md](CHANGELOG.md)). AI agents build Dream from [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Why
 
@@ -30,6 +30,9 @@ actors, a replaceable WASM microkernel, replay of any failure) is in [docs/PRD.m
 1. Install the toolchain: `mise install`
 2. Build and run: `just build`, then `target/debug/dream`
 3. Your browser opens at `http://localhost:7777`. Type `help`.
+
+   ![Dream in the browser, in the dark theme: the version, the system table and the root folders](docs/assets/quickstart.png)
+
 4. For live reload while you work on Dream: `just dev`
 5. To let an AI agent drive Dream, connect it to `dream mcp`.
 6. To talk to Claude Code from inside Dream, run `target/debug/dream chat`
