@@ -45,7 +45,7 @@ function parseArgs(argv) {
         opts.url = a;
     }
   }
-  if (!opts.url) fail("usage: screenshot.mjs <url> [--out <path>] [--type <text>]... [--key <Key>]... [--wait-for <text>] [--width N --height N] [--full-page]");
+  if (!opts.url) fail("usage: screenshot.mjs <url> [--out <path>] [--type <text>]... [--key <Key>]... [--wait-for <text>] [--width N --height N] [--full-page] [--dark]");
   if (!(opts.width > 0 && opts.height > 0)) fail("--width and --height must be positive numbers");
   return opts;
 }
