@@ -27,6 +27,6 @@ export default defineConfig({
       dependencies: ["web-build"],
       use: { ...devices["Desktop Firefox"], viewport: { width: 1280, height: 800 }, launchOptions: {} },
     },
-    ...(process.env.DREAM_PAGES_URL ? [{ name: "pages", testMatch: /pages\.spec\.mjs$/ }] : []),
+    { name: "pages", testMatch: /pages\.spec\.mjs$/ },
   ],
 });

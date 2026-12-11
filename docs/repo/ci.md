@@ -63,8 +63,8 @@ scoped to the path (F7-02). Pages serves https, which the site requires.
 2. `deploy` (`pages: write`, `id-token: write`, environment `github-pages`):
    `deploy-pages`; its `page_url` output goes to the next job.
 3. `smoke`: Playwright (Chromium) runs `tests/browser/pages.spec.mjs` in the
-   `pages` project against `DREAM_PAGES_URL`. That project exists only when
-   the variable is set, so `just test` never runs it. Locally: serve
+   `pages` project against `DREAM_PAGES_URL`. Without the variable
+   the spec skips itself, so `just test` runs nothing of it. Locally: serve
    `target/web/` and run `DREAM_PAGES_URL=<url> npx playwright test
    --project=pages` in `tests/browser/`.
 
