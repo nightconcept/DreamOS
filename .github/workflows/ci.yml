@@ -35,7 +35,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
         with:
           install_args: "rust just python"
           cache: true
@@ -80,7 +80,7 @@ jobs:
           [ -f tests/browser/package.json ] && echo "browser=true" >> "$GITHUB_OUTPUT" || echo "browser=false" >> "$GITHUB_OUTPUT"
 
       # Pinned tools from mise.toml. Host-only tools (colima, docker-cli, watchexec) are skipped.
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
         if: steps.has.outputs.rust == 'true'
         with:
           install_args: "rust just node python"
@@ -172,7 +172,7 @@ jobs:
       - uses: actions/checkout@v5
 
       # Only what `just docker-test` needs: cargo builds the harness, just runs it.
-      - uses: jdx/mise-action@v3
+      - uses: jdx/mise-action@v5
         with:
           install_args: "rust just"
           cache: true
