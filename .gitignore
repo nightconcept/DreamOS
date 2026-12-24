@@ -1,0 +1,11 @@
+# All build and test outputs live in target/ (cargo, Playwright, screenshots, logs).
+/target/
+node_modules/
+.env
+.claude/worktrees/
+.claude/loop/heavy.lock*
+.claude/settings.local.json
+__pycache__/
+.playwright-browsers/
+.wasi-sdk/
+.claude/loop/merge-in-progress.*

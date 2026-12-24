@@ -1,0 +1,77 @@
+[workspace]
+resolver = "3"
+members = ["crates/dream", "crates/dream-kernel", "crates/drsh", "crates/drsh-quickjs", "tests/e2e"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+# QuickJS's C code, optimized in dev builds too, so an app's time limit
+# means the same in `just test` as in a release.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3
+
+# SHA-256, optimized in dev builds too, so a dev `dream` hashes a supervisor
+# binary for an upgrade (F9-06) in about the time a release does.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# Wasmtime's compiler, optimized in dev builds too, so the build script
+# compiles kernel.wasm and shell.wasm (crates/dream/build.rs) and a dev
+# `dream` compiles a stored kernel in about the time a release does.
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3
+
+# The build script runs Wasmtime as a build dependency, which a release
+# builds unoptimized unless these say otherwise.
+[profile.release.package.cranelift-codegen]
+opt-level = 3
+
+[profile.release.package.cranelift-frontend]
+opt-level = 3
+
+[profile.release.package.cranelift-entity]
+opt-level = 3
+
+[profile.release.package.cranelift-bforest]
+opt-level = 3
+
+[profile.release.package.regalloc2]
+opt-level = 3
+
+[profile.release.package.wasmparser]
+opt-level = 3
+
+[profile.release.package.wasmtime-environ]
+opt-level = 3
+
+[profile.release.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.release.package.wasmtime]
+opt-level = 3

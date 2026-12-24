@@ -1,0 +1,30 @@
+[package]
+name = "dream-kernel"
+description = "The DreamKernel: the system's rules, behind the versioned syscall ABI, with no host I/O"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Build the exports and imports of kernel.wasm (with --target wasm32-unknown-unknown).
+module = []
+# Test fixtures (F9-04): kernels that differ from this one in one way, for
+# the e2e tests of kernel swaps. No product build enables them.
+fixture-small-files = ["module"]
+fixture-old-abi = ["module"]
+fixture-diverge = ["module"]
+fixture-unhealthy = ["module"]
+fixture-host-calls = ["module"]
+fixture-bad-migrate = ["module"]
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order", "unbounded_depth"] }
+
+[lints.clippy]
+unwrap_used = "deny"
+arithmetic_side_effects = "deny"
+cast_precision_loss = "deny"
+indexing_slicing = "deny"
+print_stdout = "deny"
+print_stderr = "deny"

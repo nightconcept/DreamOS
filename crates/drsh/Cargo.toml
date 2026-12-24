@@ -1,0 +1,30 @@
+[package]
+name = "drsh"
+description = "The drsh shell: a Nushell-style pipeline language"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Build the exports and imports of shell.wasm (with --target wasm32-unknown-unknown).
+module = []
+# A test fixture (F9-04): a shell that differs from this one only in what
+# `version` gives, for the e2e tests of shell swaps. No product build
+# enables it.
+fixture-marked = ["module"]
+
+[dependencies]
+dream-kernel = { path = "../dream-kernel" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+toml = { version = "1.2.3", features = ["preserve_order"] }
+unicode-width = "0.2.3"
+
+[build-dependencies]
+serde_json = "1.0.154"
+
+[lints.clippy]
+unwrap_used = "deny"
+arithmetic_side_effects = "deny"
+cast_precision_loss = "deny"
+indexing_slicing = "deny"

@@ -1,0 +1,520 @@
+# Loop runs
+
+One line per agent run, appended by `.claude/skills/orchestrate/scripts/loop.py` (start, merge, log) with the machine's time.
+`time | item | role | model | branch | result`
+
+- 2026-12-04 19:33 | F1-01 | implementer | sonnet | item/F1-01 | started
+- 2026-12-04 19:34 | F1-01 | implementer | sonnet | item/F1-01 | done 02c3d70
+- 2026-12-04 19:34 | F1-01 | reviewer | opus | item/F1-01 | started r1
+- 2026-12-04 19:35 | F1-01 | reviewer | opus | item/F1-01 | PASS r1, merged
+- 2026-12-04 19:35 | F1-02 | implementer | opus | item/F1-02 | started
+- 2026-12-04 19:39 | F1-02 | implementer | opus | item/F1-02 | done 12586b5
+- 2026-12-04 19:39 | F1-02 | reviewer | opus | item/F1-02 | started r1
+- 2026-12-04 19:42 | F1-02 | reviewer | opus | item/F1-02 | PASS r1, merged
+- 2026-12-04 19:42 | F1-03 | implementer | opus | item/F1-03 | started
+- 2026-12-04 19:49 | F1-03 | implementer | opus | item/F1-03 | done d8139b0
+- 2026-12-04 19:49 | F1-03 | reviewer | opus | item/F1-03 | started r1
+- 2026-12-04 19:52 | F1-03 | reviewer | opus | item/F1-03 | CHANGES_REQUESTED r1 (mechanical)
+- 2026-12-04 19:52 | F1-03 | fixer | sonnet | item/F1-03 | started r1
+- 2026-12-04 19:54 | F1-03 | fixer | sonnet | item/F1-03 | done 3687cf8
+- 2026-12-04 19:54 | F1-03 | reviewer | opus | item/F1-03 | started r2
+- 2026-12-04 19:56 | F1-03 | reviewer | opus | item/F1-03 | CHANGES_REQUESTED r2 (mechanical, docs)
+- 2026-12-04 19:56 | F1-03 | fixer | sonnet | item/F1-03 | started r2
+- 2026-12-04 19:57 | F1-03 | fixer | sonnet | item/F1-03 | done 54c32ec
+- 2026-12-04 19:57 | F1-03 | reviewer | opus | item/F1-03 | started r3
+- 2026-12-04 19:58 | F1-03 | reviewer | opus | item/F1-03 | PASS r3, merged
+- 2026-12-04 20:04 | design | colors | opus | design/colors | merged b224433
+- 2026-12-04 20:04 | F1-04 | implementer | opus | item/F1-04 | started
+- 2026-12-04 20:11 | F1-04 | implementer | opus | item/F1-04 | done 277fd2b
+- 2026-12-04 20:11 | F1-04 | reviewer | opus | item/F1-04 | started r1
+- 2026-12-04 20:17 | F1-04 | reviewer | opus | item/F1-04 | CHANGES_REQUESTED r1 (mechanical)
+- 2026-12-04 20:17 | F1-04 | fixer | sonnet | item/F1-04 | started r1
+- 2026-12-04 20:19 | F1-04 | fixer | sonnet | item/F1-04 | done 6f1c696
+- 2026-12-04 20:19 | F1-04 | reviewer | opus | item/F1-04 | started r2
+- 2026-12-04 20:24 | F1-04 | reviewer | opus | item/F1-04 | CHANGES_REQUESTED r2 (mechanical, Windows probe)
+- 2026-12-04 20:24 | F1-04 | fixer | sonnet | item/F1-04 | started r2
+- 2026-12-04 20:25 | F1-04 | fixer | sonnet | item/F1-04 | done 8a32c45
+- 2026-12-04 20:25 | F1-04 | reviewer | opus | item/F1-04 | started r3
+- 2026-12-04 20:28 | F1-04 | reviewer | opus | item/F1-04 | CHANGES_REQUESTED r3 (IPv6 restart)
+- 2026-12-04 20:28 | F1-04 | fixer | opus | item/F1-04 | started r3 (opus: last round before escalation)
+- 2026-12-04 20:31 | F1-04 | fixer | opus | item/F1-04 | done 0d1ddb2
+- 2026-12-04 20:31 | F1-04 | reviewer | opus | item/F1-04 | started r4 (last)
+- 2026-12-04 20:35 | F1-04 | reviewer | opus | item/F1-04 | PASS r4, merged
+- 2026-12-04 20:35 | F1-05 | implementer | sonnet | item/F1-05 | started
+- 2026-12-04 20:35 | F1-07 | implementer | sonnet | item/F1-07 | started
+- 2026-12-04 20:37 | F1-07 | implementer | sonnet | item/F1-07 | done 986b26e
+- 2026-12-04 20:37 | F1-07 | reviewer | opus | item/F1-07 | started r1
+- 2026-12-04 20:38 | F1-05 | implementer | sonnet | item/F1-05 | done 34949cb
+- 2026-12-04 20:38 | F1-05 | reviewer | opus | item/F1-05 | started r1
+- 2026-12-04 20:40 | F1-07 | reviewer | opus | item/F1-07 | CHANGES_REQUESTED r1 (docs)
+- 2026-12-04 20:40 | F1-07 | fixer | sonnet | item/F1-07 | started r1
+- 2026-12-04 20:41 | F1-07 | fixer | sonnet | item/F1-07 | done 3077f13
+- 2026-12-04 20:41 | F1-07 | reviewer | opus | item/F1-07 | started r2
+- 2026-12-04 20:42 | F1-05 | reviewer | opus | item/F1-05 | PASS r1, merged
+- 2026-12-04 20:42 | F1-06 | implementer | opus | item/F1-06 | started
+- 2026-12-04 20:43 | F1-07 | reviewer | opus | item/F1-07 | PASS r2, merged
+- 2026-12-04 20:43 | F2-01 | implementer | opus | item/F2-01 | started
+- 2026-12-04 20:45 | CI | windows | - | dev/0.1.0 | FAIL run 47479793943: wildcard 0.0.0.0 fallback; opened F1-08
+- 2026-12-04 20:49 | design | terminal-look | opus | design/terminal-look | merged (recommends B)
+- 2026-12-04 21:02 | F1-06 | implementer | opus | item/F1-06 | done 4c4e5b6 (image 7.07 MB)
+- 2026-12-04 21:02 | F1-06 | reviewer | opus | item/F1-06 | started r1
+- 2026-12-04 21:06 | F2-01 | implementer | opus | item/F2-01 | done d4818eb
+- 2026-12-04 21:06 | F2-01 | reviewer | opus | item/F2-01 | started r1
+- 2026-12-04 21:07 | F1-06 | reviewer | opus | item/F1-06 | CHANGES_REQUESTED r1 (stale literal, LAN warning)
+- 2026-12-04 21:07 | F1-06 | fixer | sonnet | item/F1-06 | started r1
+- 2026-12-04 21:08 | F1-06 | fixer | sonnet | item/F1-06 | done 58cd5ce
+- 2026-12-04 21:08 | F1-06 | reviewer | opus | item/F1-06 | started r2
+- 2026-12-04 21:10 | F2-01 | reviewer | opus | item/F2-01 | CHANGES_REQUESTED r1 (scrollback ❯ stays accent)
+- 2026-12-04 21:10 | F2-01 | fixer | sonnet | item/F2-01 | started r1
+- 2026-12-04 21:11 | F1-06 | reviewer | opus | item/F1-06 | PASS r2, merged
+- 2026-12-04 21:11 | F1-08 | implementer | opus | item/F1-08 | started
+- 2026-12-04 21:12 | F2-01 | fixer | sonnet | item/F2-01 | done cb07060
+- 2026-12-04 21:12 | F2-01 | reviewer | opus | item/F2-01 | started r2
+- 2026-12-04 21:17 | F2-01 | reviewer | opus | item/F2-01 | PASS r2, merged
+- 2026-12-04 21:17 | F1-09 | implementer | opus | item/F1-09 | started
+- 2026-12-04 21:25 | F1-08 | implementer | opus | item/F1-08 | done 6afafd4, CI green run 47483282668
+- 2026-12-04 21:25 | F1-08 | reviewer | opus | item/F1-08 | started r1
+- 2026-12-04 21:31 | F1-09 | implementer | opus | item/F1-09 | done ee497b7
+- 2026-12-04 21:31 | F1-09 | reviewer | opus | item/F1-09 | started r1
+- 2026-12-04 21:38 | F1-09 | reviewer | opus | item/F1-09 | PASS r1, merged
+- 2026-12-04 21:38 | F1-08 | reviewer | opus | item/F1-08 | PASS r1, merged; opened F1-10 (flake)
+- 2026-12-04 21:38 | F2-02 | implementer | opus | item/F2-02 | started
+- 2026-12-04 21:38 | F1-10 | implementer | sonnet | item/F1-10 | started
+- 2026-12-04 21:41 | F1-10 | implementer | sonnet | item/F1-10 | done 2501289 (0/90 after, 20/90 before)
+- 2026-12-04 21:41 | F1-10 | reviewer | opus | item/F1-10 | started r1
+- 2026-12-04 21:45 | F1-10 | reviewer | opus | item/F1-10 | PASS r1, merged
+- 2026-12-04 21:45 | F1 | feature | - | dev/0.1.0 | DONE, pushed
+- 2026-12-04 22:05 | F2-02 | implementer | opus | item/F2-02 | done c1df517
+- 2026-12-04 22:05 | F2-02 | reviewer | opus | item/F2-02 | started r1 (CI dispatched on item branch)
+- 2026-12-04 22:15 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r1 (P0 parse stack abort; clock, BigInt, var budget)
+- 2026-12-04 22:15 | F2-02 | fixer | opus | item/F2-02 | started r1 (opus: sandbox + process crash)
+- 2026-12-04 22:44 | F2-02 | fixer | opus | item/F2-02 | done cd5481d, CI green 47490034410
+- 2026-12-04 22:44 | F2-02 | reviewer | opus | item/F2-02 | started r2
+- 2026-12-04 22:54 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r2 (Object.is, enum panic, budget hole)
+- 2026-12-04 22:54 | F2-02 | fixer | opus | item/F2-02 | started r2
+- 2026-12-05 23:13 | F2 | redesign | - | - | drsh native pipeline language + Rust builtins; TS apps only. Old F2-02 branch kept as app-runtime/base (reviews F2-06-pre-r1/r2)
+- 2026-12-05 23:13 | F2-02 | implementer | opus | item/F2-02 | started (pipeline language)
+- 2026-12-05 23:29 | F2-02 | implementer | opus | item/F2-02 | done 85de138
+- 2026-12-05 23:29 | F2-02 | reviewer | opus | item/F2-02 | started r1
+- 2026-12-05 23:39 | F2-02 | reviewer | opus | item/F2-02 | CHANGES_REQUESTED r1 (operator-chain depth, rem overflow, key-length memory, int ==)
+- 2026-12-05 23:39 | F2-02 | fixer | sonnet | item/F2-02 | started r1
+- 2026-12-05 23:47 | F2-02 | fixer | sonnet | item/F2-02 | done 13e0e02
+- 2026-12-05 23:47 | F2-02 | reviewer | opus | item/F2-02 | started r2
+- 2026-12-05 00:00 | F2-02 | reviewer | opus | item/F2-02 | PASS r2, merged; P2s to backlog
+- 2026-12-05 00:00 | F2-03 | implementer | opus | item/F2-03 | started
+- 2026-12-05 05:54 | F2-03 | implementer | opus | item/F2-03 | hung 2h with no edits; stopped; retry 1
+- 2026-12-05 08:07 | F2-03 | implementer | opus | item/F2-03 | done 4273b22 (retry)
+- 2026-12-05 08:07 | F2-03 | reviewer | opus | item/F2-03 | started r1
+- 2026-12-05 08:15 | F2-03 | reviewer | opus | item/F2-03 | PASS r1, merged; P2s to backlog
+- 2026-12-05 08:15 | F2-04 | implementer | opus | item/F2-04 | started
+- 2026-12-05 08:36 | F2-04 | implementer | opus | item/F2-04 | done 530e4c8
+- 2026-12-05 08:36 | F2-04 | reviewer | opus | item/F2-04 | started r1
+- 2026-12-05 08:44 | F2-04 | reviewer | opus | item/F2-04 | CHANGES_REQUESTED r1 (P0 waiting line overwrites other sessions)
+- 2026-12-05 08:44 | F2-04 | fixer | opus | item/F2-04 | started r1 (opus: concurrency + data loss)
+- 2026-12-05 08:56 | F2-04 | fixer | opus | item/F2-04 | done 923d723
+- 2026-12-05 08:56 | F2-04 | reviewer | opus | item/F2-04 | started r2
+- 2026-12-05 08:59 | F2-07 | implementer | sonnet | item/F2-07 | started
+- 2026-12-05 09:02 | F2-07 | implementer | sonnet | item/F2-07 | done f5a2bb1 (msvc check ok, run by orchestrator)
+- 2026-12-05 09:02 | F2-07 | reviewer | opus | item/F2-07 | started r1
+- 2026-12-05 09:03 | F2-04 | reviewer | opus | item/F2-04 | CHANGES_REQUESTED r2 (mark-cap false files_changed)
+- 2026-12-05 09:03 | F2-04 | fixer | sonnet | item/F2-04 | started r2
+- 2026-12-05 09:04 | F2-07 | reviewer | opus | item/F2-07 | CHANGES_REQUESTED r1 (test not strict, stale role)
+- 2026-12-05 09:04 | F2-07 | fixer | sonnet | item/F2-07 | started r1
+- 2026-12-05 09:05 | F2-04 | fixer | sonnet | item/F2-04 | done 5f3597e
+- 2026-12-05 09:05 | F2-04 | reviewer | opus | item/F2-04 | started r3
+- 2026-12-05 09:06 | F2-07 | fixer | sonnet | item/F2-07 | done 201721a
+- 2026-12-05 09:06 | F2-07 | reviewer | opus | item/F2-07 | started r2
+- 2026-12-05 09:08 | F2-07 | reviewer | opus | item/F2-07 | PASS r2, merged
+- 2026-12-05 09:12 | F2-04 | reviewer | opus | item/F2-04 | PASS r3, merged; P2s to backlog
+- 2026-12-05 09:12 | F2-05 | implementer | opus | item/F2-05 | started
+- 2026-12-05 09:31 | F2-05 | implementer | opus | item/F2-05 | done 09cf4dd
+- 2026-12-05 09:31 | F2-05 | reviewer | opus | item/F2-05 | started r1
+- 2026-12-05 09:38 | F2-05 | reviewer | opus | item/F2-05 | PASS r1, merged; P2s to backlog
+- 2026-12-05 09:38 | F2-06 | implementer | opus | item/F2-06 | started
+- 2026-12-05 10:16 | F2-06 | implementer | opus | item/F2-06 | done cc771a6, CI green 47551933038
+- 2026-12-05 10:16 | F2-06 | reviewer | opus | item/F2-06 | started r1
+- 2026-12-05 10:26 | F2-06 | reviewer | opus | item/F2-06 | CHANGES_REQUESTED r1 (clock proxy, native time limit, keyword names, docs)
+- 2026-12-05 10:26 | F2-06 | fixer | opus | item/F2-06 | started r1 (opus: sandbox)
+- 2026-12-05 10:45 | F2-06 | fixer | opus | item/F2-06 | done da1a77c, CI green 47555036544
+- 2026-12-05 10:45 | F2-06 | reviewer | opus | item/F2-06 | started r2
+- 2026-12-05 10:54 | F2-06 | reviewer | opus | item/F2-06 | PASS r2, merged; P2s to backlog
+- 2026-12-05 10:54 | F2 | feature | - | dev/0.1.0 | DONE, pushed
+- 2026-12-05 10:54 | F3-01 | implementer | opus | item/F3-01 | started
+- 2026-12-05 11:12 | F3-01 | implementer | opus | item/F3-01 | done 0e4bab1
+- 2026-12-05 11:12 | F3-01 | reviewer | opus | item/F3-01 | started r1 (CI dispatched)
+- 2026-12-05 11:21 | F3-01 | reviewer | opus | item/F3-01 | PASS r1, merged; P2s to backlog
+- 2026-12-05 11:21 | F3-02 | implementer | opus | item/F3-02 | started
+- 2026-12-05 11:57 | F3-02 | implementer | opus | item/F3-02 | done 886d824, CI green 47561644548
+- 2026-12-05 11:57 | F3-02 | reviewer | opus | item/F3-02 | started r1
+- 2026-12-05 13:12 | F3-02 | reviewer | opus | item/F3-02 | stalled ~75 min, no file; stopped; retry 1
+- 2026-12-05 13:21 | F3-02 | reviewer | opus | item/F3-02 | CHANGES_REQUESTED r1 (docs image size only)
+- 2026-12-05 13:21 | F3-02 | fixer | sonnet | item/F3-02 | started r1
+- 2026-12-05 13:22 | F3-02 | fixer | sonnet | item/F3-02 | done 4e5d6d6
+- 2026-12-05 13:22 | F3-02 | reviewer | opus | item/F3-02 | started r2
+- 2026-12-05 13:24 | F3-02 | reviewer | opus | item/F3-02 | PASS r2, merged; P2s to backlog
+- 2026-12-05 13:25 | F3-03 | split | - | - | 57 backlog rows split into F3-03a..d by area
+- 2026-12-05 13:25 | F3-03a | implementer | opus | item/F3-03a | started
+- 2026-12-05 13:25 | F3-03b | implementer | opus | item/F3-03b | started
+- 2026-12-05 13:52 | F3-03a | implementer | opus | item/F3-03a | done b50250c (17 fixed, 4 proposed after MVP), CI green 47572897407
+- 2026-12-05 13:52 | F3-03a | reviewer | opus | item/F3-03a | started r1
+- 2026-12-05 14:02 | F3-03a | reviewer | opus | item/F3-03a | CHANGES_REQUESTED r1 ($in in command args)
+- 2026-12-05 14:02 | F3-03a | fixer | sonnet | item/F3-03a | started r1
+- 2026-12-05 14:12 | F3-03a | fixer | sonnet | item/F3-03a | done 4ec0734, CI green 47574884564
+- 2026-12-05 14:12 | F3-03a | reviewer | opus | item/F3-03a | started r2
+- 2026-12-05 14:17 | F3-03a | reviewer | opus | item/F3-03a | PASS r2, merged; P2s to backlog
+- 2026-12-05 14:17 | F3-03c | implementer | opus | item/F3-03c | started
+- 2026-12-05 14:23 | F3-03b | implementer | opus | item/F3-03b | done 3707c89 (14 fixed, 1 proposed), CI green 47574632438 (Windows needed a re-run: flaky stuck-call test)
+- 2026-12-05 14:23 | F3-03b | reviewer | opus | item/F3-03b | started r1
+- 2026-12-05 14:38 | F3-03b | reviewer | opus | item/F3-03b | CHANGES_REQUESTED r1 (merge conflict in backlog table only)
+- 2026-12-05 14:38 | F3-03b | fixer | opus | item/F3-03b | started r1 (rebase)
+- 2026-12-05 14:48 | F3-03c | implementer | opus | item/F3-03c | done 0c250ae (12 fixed, 4 proposed, kill row moved to F3-03d), CI green 47578012140
+- 2026-12-05 14:48 | F3-03c | reviewer | opus | item/F3-03c | started r1
+- 2026-12-05 14:49 | F3-03b | fixer | opus | item/F3-03b | rebased 604c965, CI green 47578240227
+- 2026-12-05 14:49 | F3-03b | reviewer | opus | item/F3-03b | started r2
+- 2026-12-05 14:55 | F3-03b | reviewer | opus | item/F3-03b | PASS r2, merged; P2s to backlog
+- 2026-12-05 14:55 | F3-03d | implementer | sonnet | item/F3-03d | started
+- 2026-12-05 14:57 | F3-03c | reviewer | opus | item/F3-03c | CHANGES_REQUESTED r1 (4 P1: flag=$var, switch=bool, Ctrl-C case, merge conflict)
+- 2026-12-05 14:57 | F3-03c | fixer | opus | item/F3-03c | started r1 (+ SGR reset, monotonic 10 s budget)
+- 2026-12-05 15:16 | F3-03c | fixer | opus | item/F3-03c | done 5cccb67 (rebased; 4 P1 + SGR reset + monotonic budget), CI green 47580734211
+- 2026-12-05 15:16 | F3-03c | reviewer | opus | item/F3-03c | started r2
+- 2026-12-05 15:18 | F3-03d | implementer | sonnet | item/F3-03d | done 3104e13 (5 fixed, DPR closed by test, 1 proposed), CI green 47580972521
+- 2026-12-05 15:18 | F3-03d | reviewer | opus | item/F3-03d | started r1
+- 2026-12-05 15:29 | F3-03c | reviewer | opus | item/F3-03c | PASS r2, merged (1 of 4 post-merge runs had one failure; flake logged); P2s to backlog
+- 2026-12-05 15:29 | F3-04 | implementer | opus | item/F3-04 | started
+- 2026-12-05 15:34 | F3-03d | reviewer | opus | item/F3-03d | CHANGES_REQUESTED r1 (repaint off-by-one at exact widths; merge conflicts)
+- 2026-12-05 15:34 | F3-03d | fixer | opus | item/F3-03d | started r1 (+ atomic port file, report write errors)
+- 2026-12-05 16:04 | F3-04 | implementer | opus | item/F3-04 | done eee7566, CI green 47585043662
+- 2026-12-05 16:04 | F3-04 | reviewer | opus | item/F3-04 | started r1
+- 2026-12-05 16:10 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r1 (zsh $V, orphan dream after killed helper, wrong persistence proof)
+- 2026-12-05 16:10 | F3-04 | fixer | sonnet | item/F3-04 | started r1
+- 2026-12-05 16:12 | F3-03d | fixer | opus | item/F3-03d | pushed 5486182, CI green (fixer did not report; proceeding)
+- 2026-12-05 16:12 | F3-03d | reviewer | opus | item/F3-03d | started r2
+- 2026-12-05 16:22 | F3-03d | reviewer | opus | item/F3-03d | PASS r2, merged; P2s to backlog
+- 2026-12-05 16:22 | F3-04 | fixer | sonnet | item/F3-04 | done f85a3da, CI green 47586745683
+- 2026-12-05 16:22 | F3-04 | reviewer | opus | item/F3-04 | started r2
+- 2026-12-05 16:22 | F3-05 | implementer | sonnet | item/F3-05 | started
+- 2026-12-05 16:30 | F3-04 | reviewer | opus | item/F3-04 | CHANGES_REQUESTED r2 (stale 'no port file' sentence after F3-03d)
+- 2026-12-05 16:30 | F3-04 | fixer | sonnet | item/F3-04 | started r2
+- 2026-12-05 16:38 | F3-05 | implementer | sonnet | item/F3-05 | done 42476cf, CI green on rerun 47587681308 (pixel-ratio.spec.mjs:36 flaked once)
+- 2026-12-05 16:38 | F3-05 | reviewer | opus | item/F3-05 | started r1
+- 2026-12-05 16:40 | F3-04 | fixer | sonnet | item/F3-04 | done b4eea54 (rebased, port sentence, two-session note), CI green 47588256051
+- 2026-12-05 16:40 | F3-04 | reviewer | opus | item/F3-04 | started r3
+- 2026-12-05 19:19 | F3-04 | reviewer | opus | item/F3-04 | r3 died (machine slept); retry
+- 2026-12-05 19:19 | F3-05 | reviewer | opus | item/F3-05 | r1 stalled (machine slept); stopped, retry
+- 2026-12-05 19:24 | F3-04 | reviewer | opus | item/F3-04 | PASS r3, merged; post-merge just test: 1 flaky pixel-ratio failure, 5/5 reruns green; P2s held in pending-backlog.md
+- 2026-12-05 19:24 | F3-07 | implementer | sonnet | item/F3-07 | started
+- 2026-12-05 19:27 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r1 (adjacent-row table conflicts need a re-render merge rule; rebase + 4 F3-03d rows)
+- 2026-12-05 19:27 | F3-05 | fixer | sonnet | item/F3-05 | started r1 (+ pending-backlog rows)
+- 2026-12-05 19:44 | F3-05 | fixer | sonnet | item/F3-05 | done 6d1f075 (rebased, 91 rows, self-repairing table), CI green 47604074526
+- 2026-12-05 19:44 | F3-05 | reviewer | opus | item/F3-05 | started r2
+- 2026-12-05 19:51 | F3-05 | reviewer | opus | item/F3-05 | CHANGES_REQUESTED r2 ('take either side' loses edits; marker guard untested)
+- 2026-12-05 19:51 | F3-05 | fixer | sonnet | item/F3-05 | started r2
+- 2026-12-05 20:03 | F3-05 | fixer | sonnet | item/F3-05 | done 52324f4 (marker-keeping merge rule, guard tests, 92 rows), CI green 47605649811
+- 2026-12-05 20:03 | F3-05 | reviewer | opus | item/F3-05 | started r3
+- 2026-12-05 20:06 | F3-07 | implementer | sonnet | item/F3-07 | done eb91c5f (root cause: late echo overwrote blocks), CI green 47605972806
+- 2026-12-05 20:06 | F3-07 | reviewer | opus | item/F3-07 | started r1
+- 2026-12-05 20:08 | F3-05 | reviewer | opus | item/F3-05 | PASS r3, merged; P2s as backlog files
+- 2026-12-05 20:08 | F3-06 | implementer | sonnet | item/F3-06 | started
+- 2026-12-05 20:19 | F3-06 | implementer | sonnet | item/F3-06 | done ed9c595 (atomic line on error; ; literal inside brackets), CI 47607593789 running
+- 2026-12-05 20:19 | F3-06 | reviewer | opus | item/F3-06 | started r1
+- 2026-12-05 20:21 | F3-07 | reviewer | opus | item/F3-07 | PASS r1, merged
+- 2026-12-05 20:21 | F3-08 | implementer | opus | item/F3-08 | started
+- 2026-12-05 20:25 | F3-06 | reviewer | opus | item/F3-06 | NEEDS_DANNY r1 (; in brackets; output with sleep) + P1 second clear
+- 2026-12-05 20:39 | F3-10 | implementer | opus | item/F3-10 | started (from retro-2026-12-06.md)
+- 2026-12-05 20:57 | F3-06 | fixer | opus | item/F3-06 | queued r1, then started
+- 2026-12-05 21:08 | F3-08 | implementer | opus | item/F3-08 | done 273ca35 (3 flakes fixed at the cause, 1 closed with evidence), CI green 47610919484
+- 2026-12-05 21:08 | F3-08 | reviewer | opus | item/F3-08 | started r1
+- 2026-12-05 21:21 | F3-08 | reviewer | opus | item/F3-08 | PASS r1, merged (log target/loop/merge-F3-08.log); P2s as files
+- 2026-12-05 21:21 | F3-06 | fixer | opus | item/F3-06 | started r1 (; in blocks per Danny 1B; second clear)
+- 2026-12-05 21:35 | F3-06 | fixer | opus | item/F3-06 | done 614b232 (; in blocks, second clear, install hint), CI green 47613315643
+- 2026-12-05 21:35 | F3-06 | reviewer | opus | item/F3-06 | started r2
+- 2026-12-05 21:42 | F3-06 | reviewer | opus | item/F3-06 | PASS r2, merged (log target/loop/merge-F3-06.log); P2s as files
+- 2026-12-05 21:47 | F3-10 | implementer | opus | item/F3-10 | done b16fe40 (just ready, loop.py, CI during review, lock), CI green 47613517264 (Windows rerun)
+- 2026-12-05 21:47 | F3-10 | reviewer | opus | item/F3-10 | started r1
+- 2026-12-05 22:03 | F3-10 | reviewer | opus | item/F3-10 | CHANGES_REQUESTED r1 (P0 interrupted merge; 5 P1)
+- 2026-12-05 22:03 | F3-10 | fixer | opus | item/F3-10 | started r1
+- 2026-12-05 22:29 | loop | orchestrator | - | - | paused by Danny; cron 7df7764f deleted
+- 2026-12-06 08:19 | loop | orchestrator | - | - | resumed; cron 4d435801
+- 2026-12-06 08:19 | F3-10 | fixer | opus | item/F3-10 | pushed c54d8d8 but never reported; CI 47616966269 red on Windows (new test unwrap at loop_tooling.rs:1385)
+- 2026-12-06 08:19 | F3-10 | fixer | sonnet | item/F3-10 | started (Windows test failure)
+- 2026-12-06 08:31 | F3-10 | fixer | sonnet | item/F3-10 | done 3cc1626 (CRLF in test), CI green 47672698117
+- 2026-12-06 08:31 | F3-10 | reviewer | opus | item/F3-10 | started r2
+- 2026-12-06 08:42 | F3-10 | reviewer | opus | item/F3-10 | PASS r2, merged by hand (log target/loop/merge-F3-10.log); P2s as files
+- 2026-12-06 08:42 | F3-09 | implementer | opus | item/F3-09 | started
+- 2026-12-06 09:36 | F3-09 | reviewer | opus | item/F3-09 | started r1; CI already success on 49837f5: https://github.com/nightconcept/DreamOS/actions/runs/47679108490
+- 2026-12-06 09:50 | F3-09 | fixer | sonnet | item/F3-09 | started r1
+- 2026-12-06 10:00 | F3-09 | reviewer | opus | item/F3-09 | started r2; pushed item/F3-09 and started CI on af21724
+- 2026-12-06 10:14 | F3-09 | merge | - | item/F3-09 | PASS r2, merged 7866882; 4 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F3-09-20261206-101222.log
+- 2026-12-06 10:15 | F4-01 | implementer | opus | item/F4-01 | started
+- 2026-12-06 10:33 | F4-01 | reviewer | opus | item/F4-01 | started r1; pushed item/F4-01 and started CI on f476d55
+- 2026-12-06 11:06 | F4-01 | fixer | sonnet | item/F4-01 | started r1
+- 2026-12-06 11:36 | F4-01 | reviewer | opus | item/F4-01 | started r2; CI already in_progress on 6612f8f: https://github.com/nightconcept/DreamOS/actions/runs/47690706755
+- 2026-12-06 12:06 | F4-01 | merge | - | item/F4-01 | PASS r2, merged 88c7c49; 12 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-01-20261206-120411.log
+- 2026-12-06 12:06 | F4-04 | implementer | opus | item/F4-04 | started
+- 2026-12-06 12:16 | F4-04 | reviewer | opus | item/F4-04 | started r1; pushed item/F4-04 and started CI on c7c608d
+- 2026-12-06 12:32 | F4-04 | fixer | sonnet | item/F4-04 | started r1
+- 2026-12-06 12:40 | F4-04 | reviewer | opus | item/F4-04 | started r2; pushed item/F4-04 and started CI on e9302ff
+- 2026-12-06 12:50 | F4-04 | fixer | sonnet | item/F4-04 | started r2
+- 2026-12-06 12:54 | F4-04 | reviewer | opus | item/F4-04 | started r3; pushed item/F4-04 and started CI on eea29b7
+- 2026-12-06 13:06 | F4-04 | merge | - | item/F4-04 | PASS r3, merged 1c2dd88; 0 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-04-20261206-130423.log
+- 2026-12-06 13:07 | F4-02 | implementer | opus | item/F4-02 | started
+- 2026-12-06 13:25 | F4-02 | reviewer | opus | item/F4-02 | started r1; pushed item/F4-02 and started CI on a2a91cd
+- 2026-12-06 13:36 | F4-02 | fixer | sonnet | item/F4-02 | started r1
+- 2026-12-06 13:46 | F4-02 | reviewer | opus | item/F4-02 | started r2; pushed item/F4-02 and started CI on deacdcc
+- 2026-12-06 14:04 | F4-02 | fixer | sonnet | item/F4-02 | started r2
+- 2026-12-06 14:09 | F4-02 | reviewer | opus | item/F4-02 | started r3; pushed item/F4-02 and started CI on c3fc849
+- 2026-12-06 14:19 | F4-02 | orchestrator | - | item/F4-02 | merge refused: Windows CI red on c3fc849 (mcp.rs:549 message differs on Windows); status set to fixing by hand (loop.py gap, fixed in dstack)
+- 2026-12-06 14:19 | F4-02 | fixer | sonnet | item/F4-02 | started r3
+- 2026-12-06 14:33 | F4-02 | reviewer | opus | item/F4-02 | started r4; CI already success on a323aba: https://github.com/nightconcept/DreamOS/actions/runs/47709827402
+- 2026-12-06 14:38 | F4-02 | merge | - | item/F4-02 | PASS r4, merged 179c748; 11 P2 rows; log /Users/danny/Documents/GitHub/DreamOS/target/loop/merge-F4-02-20261206-143525.log
+- 2026-12-06 14:38 | F4-03 | implementer | opus | item/F4-03 | started
+- 2026-12-06 14:50 | F5-01 | implementer | opus | item/F5-01 | started
+- 2026-12-06 15:14 | F5-01 | reviewer | opus | item/F5-01 | started r1; pushed item/F5-01 and started CI on 79ed71b
+- 2026-12-06 15:18 | F4-03 | reviewer | opus | item/F4-03 | started r1; pushed item/F4-03 and started CI on e879ee9
+- 2026-12-06 15:30 | loop | orchestrator | - | - | paused by Danny for a move to another computer; cron 5d263ae6 deleted; F4-03 and F5-01 panel seats stopped; HANDOFF.md written
+- 2026-12-07 21:13 | F4-03 | reviewer | opus | item/F4-03 | r1 panel restarted on tidus: opus, fable, sonnet seats
+- 2026-12-07 21:13 | F5-01 | reviewer | opus | item/F5-01 | r1 panel restarted on tidus: opus, sonnet seats (fable done)
+- 2026-12-07 21:19 | F4-03 | reviewer | opus | item/F4-03 | seat opus r1: PASS (6 P2)
+- 2026-12-07 21:22 | F4-03 | reviewer | fable | item/F4-03 | seat fable r1: CHANGES_REQUESTED (2 P1: phone cannot close box; relative DREAM_HOME gives no tools)
+- 2026-12-07 21:25 | F4-03 | reviewer | sonnet | item/F4-03 | seat sonnet r1: PASS (1 P2)
+- 2026-12-07 21:29 | F5-01 | reviewer | opus | item/F5-01 | seat opus r1: CHANGES_REQUESTED (P1 apps hides busy/time errors)
+- 2026-12-07 21:29 | F5-01 | reviewer | sonnet | item/F5-01 | seat sonnet r1: CHANGES_REQUESTED (P1 confirmed)
+- 2026-12-07 21:29 | F4-03 | reviewer | opus | item/F4-03 | CHANGES_REQUESTED r1 (panel: phone cannot close box; relative DREAM_HOME gives no tools)
+- 2026-12-07 21:29 | F5-01 | reviewer | opus | item/F5-01 | CHANGES_REQUESTED r1 (panel: apps reports working tools as broken; symlink move folded in)
+- 2026-12-07 21:29 | F4-03 | fixer | sonnet | item/F4-03 | started r1
+- 2026-12-07 21:29 | F5-01 | fixer | sonnet | item/F5-01 | started r1
+- 2026-12-07 21:45 | F4-03 | fixer | sonnet | item/F4-03 | done 81f09eb (both P1s fixed; just ready READY)
+- 2026-12-07 21:45 | F4-03 | reviewer | opus | item/F4-03 | started r2; pushed item/F4-03 and started CI on 81f09eb
+- 2026-12-07 21:49 | F5-01 | fixer | sonnet | item/F5-01 | done 3d31fb5 (P1 and symlink fixed; just ready READY)
+- 2026-12-07 21:49 | F5-01 | reviewer | opus | item/F5-01 | started r2; pushed item/F5-01 and started CI on 3d31fb5
+- 2026-12-07 21:52 | F5-01 | reviewer | opus | item/F5-01 | PASS r2
+- 2026-12-07 21:54 | F4-03 | reviewer | opus | item/F4-03 | PASS r2
+- 2026-12-07 22:00 | F4-03 | merge | - | item/F4-03 | PASS r2, merged 461081d; 14 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F4-03-20261207-215730.log
+- 2026-12-07 22:21 | F5-01 | orchestrator | - | item/F5-01 | merge refused: Windows CI red on 611ef89 (rebased on F4-03): chat.spec EPERM removing temp home in 3 tests, twice; each item alone was green; status set to fixing by hand
+- 2026-12-07 22:21 | F5-01 | fixer | opus | item/F5-01 | started r2
+- 2026-12-07 22:41 | F5-01 | fixer | opus | item/F5-01 | done 078575f (Windows: dream chat kill-on-close job object; CI 0158e93 green)
+- 2026-12-07 22:41 | F5-01 | reviewer | opus | item/F5-01 | started r3; CI already in_progress on 078575f: https://github.com/nightconcept/DreamOS/actions/runs/48004252129
+- 2026-12-07 22:44 | F5-01 | reviewer | opus | item/F5-01 | PASS r3
+- 2026-12-07 23:06 | F5-01 | merge | - | item/F5-01 | PASS r3, merged b384961; 10 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F5-01-20261207-230216.log; flaky kept: ci-2026-12-06-02.md
+- 2026-12-07 23:06 | F5-02 | implementer | opus | item/F5-02 | started
+- 2026-12-07 23:25 | F5-02 | implementer | opus | item/F5-02 | done 3ea85a7 (just ready READY)
+- 2026-12-07 23:25 | F5-02 | reviewer | opus | item/F5-02 | started r1; pushed item/F5-02 and started CI on 3ea85a7
+- 2026-12-07 23:30 | F5-02 | reviewer | opus | item/F5-02 | PASS r1
+- 2026-12-07 23:56 | F5-02 | merge | - | item/F5-02 | PASS r1, merged da3eb34; 4 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F5-02-20261207-235307.log; flaky kept: ci-2026-12-06-02.md
+- 2026-12-07 23:56 | F9-01 | implementer | opus | item/F9-01 | started
+- 2026-12-07 23:56 | F6-01 | implementer | opus | item/F6-01 | started
+- 2026-12-07 23:56 | F6-01 | orchestrator | - | item/F6-01 | start undone: held to todo until F9-01 lands (same code)
+- 2026-12-08 00:22 | F9-01 | implementer | opus | item/F9-01 | done d9e1820 (just ready READY; 2 commits)
+- 2026-12-08 00:22 | F9-01 | reviewer | opus | item/F9-01 | started r1; pushed item/F9-01 and started CI on d9e1820
+- 2026-12-08 00:23 | F9-01 | reviewer | opus | item/F9-01 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 00:46 | F9-01 | reviewer | sonnet | item/F9-01 | seat sonnet r1: CHANGES_REQUESTED (P1: no test covers the capability check or the version refusal)
+- 2026-12-08 00:49 | F9-01 | reviewer | opus | item/F9-01 | seat opus r1: CHANGES_REQUESTED (P1: host-call version check runs backwards)
+- 2026-12-08 00:54 | F9-01 | reviewer | fable | item/F9-01 | seat fable r1: CHANGES_REQUESTED (P1: host-call version check backwards; no test covers caps or versions)
+- 2026-12-08 00:55 | F9-01 | reviewer | opus | item/F9-01 | CHANGES_REQUESTED r1 (panel: host-call version check backwards; no test of caps or version refusal)
+- 2026-12-08 00:55 | F9-01 | fixer | sonnet | item/F9-01 | started r1
+- 2026-12-08 00:59 | F9-01 | fixer | sonnet | item/F9-01 | done cecdc3b (version check fixed; 9 kernel tests)
+- 2026-12-08 00:59 | F9-01 | reviewer | opus | item/F9-01 | started r2; pushed item/F9-01 and started CI on cecdc3b
+- 2026-12-08 01:03 | F9-01 | reviewer | opus | item/F9-01 | CHANGES_REQUESTED r2 (P1: kernel tests never check that a denied call is refused; record-then-Ok mutation survives)
+- 2026-12-08 01:03 | F9-01 | fixer | sonnet | item/F9-01 | started r2
+- 2026-12-08 01:08 | F9-01 | fixer | sonnet | item/F9-01 | done 4909622 (denied calls asserted refused; denyok mutation red)
+- 2026-12-08 01:08 | F9-01 | reviewer | opus | item/F9-01 | started r3; pushed item/F9-01 and started CI on 4909622
+- 2026-12-08 01:11 | F9-01 | reviewer | opus | item/F9-01 | PASS r3
+- 2026-12-08 01:22 | F9-01 | merge | - | item/F9-01 | PASS r3, merged f3fd31e; 11 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-01-20261208-011909.log
+- 2026-12-08 01:22 | F9-02 | implementer | opus | item/F9-02 | started
+- 2026-12-08 02:49 | F9-02 | implementer | opus | item/F9-02 | done 9e32af6 (just ready READY; fuel caps unmeasured)
+- 2026-12-08 02:49 | F9-02 | reviewer | opus | item/F9-02 | started r1; pushed item/F9-02 and started CI on 9e32af6
+- 2026-12-08 02:50 | F9-02 | reviewer | opus | item/F9-02 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 03:12 | F9-02 | orchestrator | - | item/F9-02 | CI red on 9e32af6: Windows cannot start the built-in shell (all fuel consumed); kept for the r1 merge as P0
+- 2026-12-08 03:14 | F9-02 | reviewer | sonnet | item/F9-02 | seat sonnet r1: PASS (boot 0.15s -> 1.3s dev P2)
+- 2026-12-08 03:28 | F9-02 | reviewer | opus | item/F9-02 | seat opus r1: CHANGES_REQUESTED (P1: a kernel trap fails a waiting line in another session as files_changed)
+- 2026-12-08 03:29 | F9-02 | reviewer | fable | item/F9-02 | seat fable r1: CHANGES_REQUESTED (P1: fault fails whole paste; silent loss of waiting line; rescue reads stored kernel; docs)
+- 2026-12-08 03:31 | F9-02 | reviewer | opus | item/F9-02 | CHANGES_REQUESTED r1 (panel + CI: Windows cannot boot (fuel); trap breaks other sessions' waiting lines; paste; rescue reads stored kernel)
+- 2026-12-08 03:31 | F9-02 | fixer | opus | item/F9-02 | started r1
+- 2026-12-08 04:53 | F9-02 | fixer | opus | item/F9-02 | done r1 3c08756 (CI green incl. Windows after 2 reruns of the known app time-limit flake)
+- 2026-12-08 04:54 | F9-02 | reviewer | opus | item/F9-02 | started r2; CI already success on 3c08756: https://github.com/nightconcept/DreamOS/actions/runs/48055757726
+- 2026-12-08 05:10 | F9-02 | reviewer | opus | item/F9-02 | PASS r2
+- 2026-12-08 05:20 | F9-02 | merge | - | item/F9-02 | the merge of F9-02 was interrupted during its suite; dev/0.1.0 reset to 16fe750; log /home/danny/git/DreamOS/target/loop/merge-F9-02-20261208-051051.log
+- 2026-12-08 05:34 | F9-02 | merge | - | item/F9-02 | PASS r2, merged d9e818f; 14 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-02-20261208-052052.log
+- 2026-12-08 05:34 | F9-03 | implementer | opus | item/F9-03 | started
+- 2026-12-08 06:38 | F9-03 | implementer | opus | item/F9-03 | done 1c6937b (just ready READY)
+- 2026-12-08 06:38 | F9-03 | reviewer | opus | item/F9-03 | started r1; pushed item/F9-03 and started CI on 1c6937b
+- 2026-12-08 06:38 | F9-03 | reviewer | opus | item/F9-03 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 06:54 | F9-03 | reviewer | opus | item/F9-03 | seat opus r1: CHANGES_REQUESTED (6 P1: interactive app freezes other sessions via fs lock; help --source fails 7 builtins; audit erasable; proc.kill own session; ...)
+- 2026-12-08 07:10 | F9-03 | reviewer | sonnet | item/F9-03 | seat sonnet r1: CHANGES_REQUESTED (help --source 7 builtins; call-limit test load-sensitive)
+- 2026-12-08 07:13 | F9-03 | reviewer | fable | item/F9-03 | seat fable r1: CHANGES_REQUESTED (term skips kernel; child limits; audit erase/hide; sys.fs /sys)
+- 2026-12-08 07:13 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r1 (panel merged; 11 P1; fs lock freeze is a redesign)
+- 2026-12-08 07:13 | F9-03 | fixer | opus | item/F9-03 | started r1
+- 2026-12-08 08:49 | F9-03 | fixer | opus | item/F9-03 | done r1 e0bb645 (12 P1 fixed; MAX_CALLS 10000->1000; paste group commit; Windows red only on known apps.rs flakes)
+- 2026-12-08 08:49 | F9-03 | reviewer | opus | item/F9-03 | started r2; CI already queued on e0bb645: https://github.com/nightconcept/DreamOS/actions/runs/48104180767
+- 2026-12-08 09:35 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r2 (P1: per-call budgets kill a replacement shell after 500 keys; paste group commit leaves the connection at NORMAL for another session's commit)
+- 2026-12-08 09:35 | F9-03 | fixer | sonnet | item/F9-03 | started r2
+- 2026-12-08 10:30 | F9-03 | fixer | sonnet | item/F9-03 | done r2 355e3b4 (per-turn budgets; restore FULL sync after lazy commit)
+- 2026-12-08 10:30 | F9-03 | reviewer | opus | item/F9-03 | started r3; pushed item/F9-03 and started CI on 355e3b4
+- 2026-12-08 10:52 | F9-03 | reviewer | opus | item/F9-03 | CHANGES_REQUESTED r3 (P1: app starts its own turns via ESC[6n answered by xterm.js, escapes every limit; time-limit docs stale)
+- 2026-12-08 10:52 | F9-03 | fixer | sonnet | item/F9-03 | started r3
+- 2026-12-08 12:01 | F9-03 | fixer | opus | item/F9-03 | done r3 62a1417 (term.write whitelist; line time per turn; r3 P2s fixed; CI green)
+- 2026-12-08 12:01 | F9-03 | reviewer | opus | item/F9-03 | started r4; CI already success on 62a1417: https://github.com/nightconcept/DreamOS/actions/runs/48140871869
+- 2026-12-08 12:27 | F9-03 | reviewer | opus | item/F9-03 | PASS r4
+- 2026-12-08 12:42 | F9-03 | merge | - | item/F9-03 | PASS r4, merged 9d2f5b0; 20 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-03-20261208-122754.log
+- 2026-12-08 12:42 | F9-04 | implementer | opus | item/F9-04 | started
+- 2026-12-08 13:57 | F9-04 | implementer | opus | item/F9-04 | done 7f5788a (just ready READY; override and host-call check untested; kernel-release not rerun after fixes)
+- 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | started r1; pushed item/F9-04 and started CI on 7f5788a
+- 2026-12-08 13:57 | F9-04 | reviewer | opus | item/F9-04 | r1 panel started: opus, fable, sonnet seats
+- 2026-12-08 14:01 | F9-04 | reviewer | sonnet | item/F9-04 | seat sonnet r1: CHANGES_REQUESTED (code-read only, lock busy; P1 override/host-call/migrate untested; kernel-release untested)
+- 2026-12-08 14:29 | F9-04 | reviewer | opus | item/F9-04 | seat opus r1: CHANGES_REQUESTED (P1 agent erases admin audit; shadow replay misses write lines; override and host-call untested)
+- 2026-12-08 14:44 | F9-04 | reviewer | fable | item/F9-04 | seat fable r1: CHANGES_REQUESTED (double stage poisons last-good; rollback races stage; watch window lost on restart; rollback needs no credential; tests)
+- 2026-12-08 14:46 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r1 (panel merged; 8 P1: double stage poisons last-good, rollback/stage race, watch lost on restart, replay misses writes, audit erasable, rollback docs, tests, recipe)
+- 2026-12-08 14:46 | F9-04 | fixer | opus | item/F9-04 | started r1
+- 2026-12-08 17:11 | F9-04 | fixer | opus | item/F9-04 | r1 fixer stopped at the weekly usage limit (reset 17:00); resumed at 17:11 with its 21 uncommitted changes
+- 2026-12-08 17:35 | F9-04 | fixer | opus | item/F9-04 | done r1 dad9c72 (all 8 P1; replay from pre-state via undo table; staged/ watch survives restart; one busy lock)
+- 2026-12-08 17:35 | F9-04 | reviewer | opus | item/F9-04 | started r2; pushed item/F9-04 and started CI on dad9c72
+- 2026-12-08 18:11 | F9-04 | orchestrator | - | item/F9-04 | CI red on dad9c72: Windows a_kernel_that_traps_in_its_watch_window_is_rolled_back_automatically (still staged); held for the r2 verdict
+- 2026-12-08 18:31 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r2 (P1 kernel rollback lets the next line run on the old kernel; + Windows CI auto-rollback still staged)
+- 2026-12-08 18:31 | F9-04 | fixer | sonnet | item/F9-04 | started r2
+- 2026-12-08 19:36 | F9-04 | fixer | opus | item/F9-04 | done r2 71574da (rollback holds next input; trap updates record on its thread; Windows blocked by known apps.rs flakes x4)
+- 2026-12-08 19:37 | F9-04 | reviewer | opus | item/F9-04 | started r3; pushed item/F9-04 and started CI on 71574da
+- 2026-12-08 20:13 | F9-04 | reviewer | opus | item/F9-04 | CHANGES_REQUESTED r3 (P1 kernel rollback + trap in one line rolls back twice: status names a kernel not running, files deleted; orchestrator rerun 3/3)
+- 2026-12-08 20:13 | F9-04 | fixer | opus | item/F9-04 | started r3
+- 2026-12-08 22:12 | F9-04 | fixer | opus | item/F9-04 | done r3 166ec61 (one idempotent rollback function; reservation guard; CI green)
+- 2026-12-08 22:12 | F9-04 | reviewer | opus | item/F9-04 | started r4; CI already success on 166ec61: https://github.com/nightconcept/DreamOS/actions/runs/48239391849
+- 2026-12-08 22:13 | F9-04 | reviewer | opus | item/F9-04 | r4 started: opus reviewer + codex seat (gpt-6.2-sol, medium)
+- 2026-12-08 22:58 | F9-04 | reviewer | opus | item/F9-04 | PASS r4
+- 2026-12-09 05:10 | F9-08 | implementer | opus | item/F9-08 | started
+- 2026-12-09 06:56 | F9-08 | implementer | opus | item/F9-08 | done 0e3a91b (cause: kernel/shell compiled at every boot; now precompiled at build; Windows e2e 990s->293s; CI green)
+- 2026-12-09 06:56 | F9-08 | reviewer | opus | item/F9-08 | started r1; CI already success on 0e3a91b: https://github.com/nightconcept/DreamOS/actions/runs/48327289907
+- 2026-12-09 07:17 | F9-08 | reviewer | opus | item/F9-08 | CHANGES_REQUESTED r1 (P1 vm.rs drops a refused precompiled module silently and recompiles every boot)
+- 2026-12-09 07:17 | F9-08 | fixer | sonnet | item/F9-08 | started r1
+- 2026-12-09 07:58 | F9-08 | fixer | sonnet | item/F9-08 | done r1 5ecf122 (refusal warning + test; share test failed once in first just ready)
+- 2026-12-09 07:58 | F9-08 | reviewer | opus | item/F9-08 | started r2; pushed item/F9-08 and started CI on 5ecf122
+- 2026-12-09 08:45 | F9-08 | reviewer | opus | item/F9-08 | CHANGES_REQUESTED r2 (2 backlog P1s: reopen f9-01-r3-11, add prompt-flake row; contract proof 30/30 passed)
+- 2026-12-09 08:45 | F9-08 | fixer | sonnet | item/F9-08 | started r2
+- 2026-12-09 08:51 | F9-08 | fixer | sonnet | item/F9-08 | done r2 8797e87 (backlog rows; first just ready failed 5 apps.rs timing tests, second clean)
+- 2026-12-09 08:51 | F9-08 | reviewer | opus | item/F9-08 | started r3; pushed item/F9-08 and started CI on 8797e87
+- 2026-12-09 09:19 | F9-08 | reviewer | opus | item/F9-08 | PASS r3 (load failures = writeback of fresh 1 GB build; P2s to backlog)
+- 2026-12-09 09:27 | F9-08 | merge | - | item/F9-08 | PASS r3, merged a7b6f70; 8 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-08-20261209-091937.log
+- 2026-12-09 09:27 | F9-04 | fixer | opus | item/F9-04 | started r4
+- 2026-12-09 09:48 | F9-04 | fixer | opus | item/F9-04 | done r4 rebase f919ae8 (doc conflict only; vm.rs already on wasm_config)
+- 2026-12-09 09:48 | F9-04 | reviewer | opus | item/F9-04 | started r5; pushed item/F9-04 and started CI on d87973a
+- 2026-12-09 09:56 | F9-04 | reviewer | opus | item/F9-04 | PASS r5 (rebase only changed context; test-full 511+71 green)
+- 2026-12-09 10:21 | F9-04 | merge | - | item/F9-04 | `just test-full` is red after the merge of F9-04; dev/0.1.0 reset to 2905bd0; log /home/danny/git/DreamOS/target/loop/merge-F9-04-20261209-101115.log
+- 2026-12-09 10:27 | F9-04 | merge | - | item/F9-04 | `just test-full` is red after the merge of F9-04; dev/0.1.0 reset to 2fca414; log /home/danny/git/DreamOS/target/loop/merge-F9-04-20261209-102131.log
+- 2026-12-09 10:31 | F9-04 | fixer | opus | item/F9-04 | started r5
+- 2026-12-09 11:02 | F9-04 | fixer | opus | item/F9-04 | done r5 c84f265 (cause: writeback of ~5 GB test binaries; test/test-full now build, sync, then run)
+- 2026-12-09 11:02 | F9-04 | reviewer | opus | item/F9-04 | started r6; pushed item/F9-04 and started CI on c84f265
+- 2026-12-09 11:09 | F9-04 | reviewer | opus | item/F9-04 | PASS r6 (sync-before-tests fix; fresh test-full green)
+- 2026-12-09 11:38 | F9-04 | merge | - | item/F9-04 | PASS r6, merged e2bae6e; 33 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-04-20261209-113157.log
+- 2026-12-09 11:38 | F9-06 | implementer | opus | item/F9-06 | started
+- 2026-12-09 11:38 | F9-07 | implementer | opus | item/F9-07 | started
+- 2026-12-09 12:04 | F9-07 | implementer | opus | item/F9-07 | done b8262cb (repo mode via dream chat --repo; dream stage + just kernel-stage added; open: kernel-release > Bash timeout)
+- 2026-12-09 12:04 | F9-07 | reviewer | opus | item/F9-07 | started r1; pushed item/F9-07 and started CI on b8262cb
+- 2026-12-09 12:28 | F9-07 | reviewer | opus+opus+sonnet | item/F9-07 | CHANGES_REQUESTED r1 panel (P1: Bash(just *) admits just --command, any program; rerun confirmed)
+- 2026-12-09 12:28 | F9-07 | fixer | opus | item/F9-07 | started r1
+- 2026-12-09 12:57 | F9-07 | fixer | opus | item/F9-07 | done r1 ed13a01 (exact just commands + disallow options; stand-in matches; docs; 3 P2s)
+- 2026-12-09 12:57 | F9-07 | reviewer | opus | item/F9-07 | started r2; pushed item/F9-07 and started CI on ed13a01
+- 2026-12-09 13:13 | F9-07 | reviewer | opus | item/F9-07 | CHANGES_REQUESTED r2 (r1 P1 closed; new P1: Claude Code auto-allows read-only host commands like ps -ef, echo $HOME; docs claim refused)
+- 2026-12-09 13:13 | F9-07 | fixer | opus | item/F9-07 | started r2
+- 2026-12-09 13:31 | F9-06 | implementer | opus | item/F9-06 | done 8c8b774 (launcher + re-exec child, fd/WSADuplicateSocket handover; CI green Win+Ubuntu)
+- 2026-12-09 13:31 | F9-06 | reviewer | opus | item/F9-06 | started r1; CI already success on f89d9ad: https://github.com/nightconcept/DreamOS/actions/runs/48407277426
+- 2026-12-09 13:35 | F9-07 | fixer | opus | item/F9-07 | done r2 a81ce78 (125 host-reader deny rules + $/backtick; gap documented)
+- 2026-12-09 13:35 | F9-07 | reviewer | opus | item/F9-07 | started r3; pushed item/F9-07 and started CI on a81ce78
+- 2026-12-09 13:47 | F9-07 | reviewer | opus | item/F9-07 | PASS r3 (deny list complete for 2.1.336 Bash; docs match)
+- 2026-12-09 13:49 | F9-06 | reviewer | opus | item/F9-06 | CHANGES_REQUESTED r1 (P0 timing test; P1 rollback to deleted binary, keys lost in drain, audit flood, 2nd upgrade drops unreclaimed sessions)
+- 2026-12-09 13:49 | F9-06 | fixer | opus | item/F9-06 | started r1
+- 2026-12-09 13:57 | F9-07 | merge | - | item/F9-07 | PASS r3, merged bfa12b8; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-07-20261209-135155.log
+- 2026-12-09 16:08 | F9-06 | fixer | opus | item/F9-06 | done r1 3778e55 (gate app; kept copy rollback; key hold; audit coalesce; park unclaimed; CI green)
+- 2026-12-09 16:08 | F9-06 | reviewer | opus | item/F9-06 | started r2; CI already success on 3778e55: https://github.com/nightconcept/DreamOS/actions/runs/48433506363
+- 2026-12-09 16:17 | F9-06 | reviewer | opus | item/F9-06 | CHANGES_REQUESTED r2 (r1 all fixed; P1 cross-process audit race erases upgraded record)
+- 2026-12-09 16:17 | F9-06 | fixer | sonnet | item/F9-06 | started r2
+- 2026-12-09 16:30 | F9-06 | fixer | sonnet | item/F9-06 | done r2 6eb6984 (log.lock file around audit read-edit-write; flood test; 0/5 lost)
+- 2026-12-09 16:30 | F9-06 | reviewer | opus | item/F9-06 | started r3; pushed item/F9-06 and started CI on 6eb6984
+- 2026-12-09 16:42 | F9-06 | reviewer | opus | item/F9-06 | PASS r3 (log.lock fixes race; suite green)
+- 2026-12-09 17:20 | F9-06 | merge | - | item/F9-06 | PASS r3, merged 1963b6e; 9 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-06-20261209-171115.log
+- 2026-12-09 17:20 | F9-05 | implementer | opus | item/F9-05 | started
+- 2026-12-09 17:57 | F9-05 | implementer | opus | item/F9-05 | done 2d8a8c3 (scripted stand-in demo; kernel-release-start/wait; real release receipt failed on share-time-limit flake)
+- 2026-12-09 17:57 | F9-05 | reviewer | opus | item/F9-05 | started r1; pushed item/F9-05 and started CI on 2d8a8c3
+- 2026-12-09 18:11 | F9-05 | reviewer | opus | item/F9-05 | CHANGES_REQUESTED r1 (P1 kernel_release.py skips build-sync-run, real receipt fails on writeback flake)
+- 2026-12-09 18:11 | F9-05 | fixer | sonnet | item/F9-05 | started r1
+- 2026-12-09 18:32 | F9-05 | fixer | sonnet | item/F9-05 | done r1 35b46ed (run_suite build-sync-run; real release passed 528/0)
+- 2026-12-09 18:32 | F9-05 | reviewer | opus | item/F9-05 | started r2; CI already in_progress on 35b46ed: https://github.com/nightconcept/DreamOS/actions/runs/48457285808
+- 2026-12-09 18:46 | F9-05 | reviewer | opus | item/F9-05 | PASS r2 (real release passed 528/0; order verified)
+- 2026-12-09 18:58 | F9-05 | merge | - | item/F9-05 | PASS r2, merged 51bd5a8; 3 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F9-05-20261209-185156.log
+- 2026-12-09 18:59 | F6-01 | implementer | opus | item/F6-01 | started
+- 2026-12-09 19:42 | F6-01 | implementer | opus | item/F6-01 | done d705fe3 (app() over 3 new syscalls, ABI 1.2; state in /apps/<name>/state.json)
+- 2026-12-09 19:43 | F6-01 | reviewer | opus | item/F6-01 | started r1; pushed item/F6-01 and started CI on d705fe3
+- 2026-12-09 19:51 | F6-01 | reviewer | opus | item/F6-01 | PASS r1 (539+77 green; test changes follow ABI bump)
+- 2026-12-09 20:19 | F6-01 | merge | - | item/F6-01 | PASS r1, merged bc42bdd; 5 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-01-20261209-201118.log
+- 2026-12-09 20:19 | F6-02 | implementer | opus | item/F6-02 | started
+- 2026-12-09 21:00 | F6-02 | implementer | opus | item/F6-02 | done 3b4214f (surface/1, drsh validation, pane+tabs, diffed nodes, events journaled)
+- 2026-12-09 21:01 | F6-02 | reviewer | opus | item/F6-02 | started r1; pushed item/F6-02 and started CI on 3b4214f
+- 2026-12-09 21:09 | F6-02 | reviewer | opus | item/F6-02 | CHANGES_REQUESTED r1 (P1 table --interactive refuses folders with a<b or javascript: names; no injection found)
+- 2026-12-09 21:09 | F6-02 | fixer | sonnet | item/F6-02 | started r1
+- 2026-12-09 21:28 | F6-02 | fixer | sonnet | item/F6-02 | done r1 a3c0bff (table --interactive trees skip markup checks only; tests with hostile names)
+- 2026-12-09 21:28 | F6-02 | reviewer | opus | item/F6-02 | started r2; pushed item/F6-02 and started CI on a3c0bff
+- 2026-12-09 21:36 | F6-02 | reviewer | opus | item/F6-02 | CHANGES_REQUESTED r2 (docs only: surfaces.md still says table cells with HTML are refused)
+- 2026-12-09 21:36 | F6-02 | fixer | sonnet | item/F6-02 | started r2
+- 2026-12-09 21:47 | F6-02 | fixer | sonnet | item/F6-02 | done r2 b1ad4e1 (surfaces.md exception documented; check_data doc; NOT_RUNNING constant)
+- 2026-12-09 21:47 | F6-02 | reviewer | opus | item/F6-02 | started r3; pushed item/F6-02 and started CI on b1ad4e1
+- 2026-12-09 21:56 | F6-02 | reviewer | opus | item/F6-02 | PASS r3 (docs match code; suite green)
+- 2026-12-09 22:19 | F6-02 | merge | - | item/F6-02 | PASS r3, merged 3dfabb6; 6 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-02-20261209-221117.log
+- 2026-12-09 22:19 | F6-03 | implementer | opus | item/F6-03 | started
+- 2026-12-09 22:38 | F6-03 | implementer | opus | item/F6-03 | done 4c096a3 (Playwright+MCP demo, e2e twin, help agents tutorial; no product code)
+- 2026-12-09 22:38 | F6-03 | reviewer | opus | item/F6-03 | started r1; pushed item/F6-03 and started CI on 4c096a3
+- 2026-12-09 22:47 | F6-03 | reviewer | opus | item/F6-03 | PASS r1 (demo 20/20 stable; suite green)
+- 2026-12-09 23:18 | F6-03 | merge | - | item/F6-03 | PASS r1, merged 1c19fc7; 4 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F6-03-20261209-231115.log
+- 2026-12-09 23:18 | F7-01 | implementer | opus | item/F7-01 | started
+- 2026-12-09 23:49 | F7-01 | implementer | opus | item/F7-01 | NEEDS_DANNY 1de65be (decision 0014 proposed; recommends A QuickJS wasm32-wasip1; PoC in target/spike/F7-01)
+- 2026-12-09 23:49 | F7-01 | reviewer | opus | item/F7-01 | started r1; pushed item/F7-01 and started CI on 1de65be
+- 2026-12-10 00:01 | F7-01 | reviewer | opus | item/F7-01 | CHANGES_REQUESTED r1 (record text: B effort missing, COI service-worker/JSPI, untested B terminate, B clock/memory rows)
+- 2026-12-10 00:01 | F7-01 | fixer | sonnet | item/F7-01 | started r1
+- 2026-12-10 00:08 | F7-01 | fixer | sonnet | item/F7-01 | done r1 c37811a (record corrected: B effort, COI/JSPI, terminate untested, Intl/memory rows)
+- 2026-12-10 00:08 | F7-01 | reviewer | opus | item/F7-01 | started r2; pushed item/F7-01 and started CI on c37811a
+- 2026-12-10 00:09 | F7-01 | reviewer | opus | item/F7-01 | NEEDS_DANNY r2 (record correct; A vs B and target browsers)
+- 2026-12-10 06:06 | F7-01 | fixer | sonnet | item/F7-01 | started r2
+- 2026-12-10 06:13 | F7-01 | fixer | sonnet | item/F7-01 | done r2 f2bc913 (0014 Accepted: A, Chrome+Firefox)
+- 2026-12-10 06:13 | F7-01 | reviewer | opus | item/F7-01 | started r3; pushed item/F7-01 and started CI on f2bc913
+- 2026-12-10 06:14 | F7-01 | reviewer | opus | item/F7-01 | PASS r3 (0014 Accepted: A, Chrome+Firefox)
+- 2026-12-10 06:38 | F7-01 | merge | - | item/F7-01 | PASS r3, merged aa30553; 3 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F7-01-20261210-063155.log
+- 2026-12-10 06:39 | F7-02 | implementer | opus | item/F7-02 | started
+- 2026-12-10 07:46 | F7-02 | implementer | opus | item/F7-02 | done 1ad9f8b (web-build, Worker+real kernel, IndexedDB, QuickJS engine, chromium+firefox)
+- 2026-12-10 07:46 | F7-02 | reviewer | opus | item/F7-02 | started r1; pushed item/F7-02 and started CI on 1ad9f8b
+- 2026-12-10 08:08 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r1 panel (P0 no lock on insecure origin; P1 recursion parity; P1 Ctrl-C frees tab lock; all reproduced)
+- 2026-12-10 08:08 | F7-02 | fixer | opus | item/F7-02 | started r1
+- 2026-12-10 08:29 | F7-02 | fixer | opus | item/F7-02 | done r1 450b5cd (no-locks refuse; page holds lock; QuickJS stack 384K native/128K wasm, ~509/448 depth; scoped store names)
+- 2026-12-10 08:29 | F7-02 | reviewer | opus | item/F7-02 | started r2; pushed item/F7-02 and started CI on 450b5cd
+- 2026-12-10 08:47 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r2 (built-in deep nesting JSON/flat still traps engine.wasm; drsh.md stack doc stale)
+- 2026-12-10 08:47 | F7-02 | fixer | opus | item/F7-02 | started r2
+- 2026-12-10 09:31 | F7-02 | fixer | opus | item/F7-02 | done r2 99ff4a4 (wasm stack.h reserves shadow stack in recursive built-ins; 22 nest parity cases; oxc >800-level main.ts bound documented)
+- 2026-12-10 09:31 | F7-02 | reviewer | opus | item/F7-02 | started r3; pushed item/F7-02 and started CI on 99ff4a4
+- 2026-12-10 09:46 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r3 (iterator-helper chains kill engine.wasm; oxc nesting doc wrong: fn exprs at 350)
+- 2026-12-10 09:46 | F7-02 | fixer | opus | item/F7-02 | started r3
+- 2026-12-10 11:10 | F7-02 | fixer | opus | item/F7-02 | done r3 e971cbd (48B per C frame + JS_IteratorNext2 check; 136K limit; nesting guard 256 both builds; stack.h name check)
+- 2026-12-10 11:10 | F7-02 | reviewer | opus | item/F7-02 | started r4; pushed item/F7-02 and started CI on e971cbd
+- 2026-12-10 11:33 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r4 (127-level value walk throws on web; nesting guard bypassable, kills engine at load); escalated: round 4 without PASS
+- 2026-12-10 12:48 | F7-02 | fixer | opus | item/F7-02 | started r4
+- 2026-12-10 13:43 | F7-02 | fixer | opus | item/F7-02 | done r4 0844dc4 (engine stack 170K: 127-level walks ok in both browsers; nesting guard over-counts only)
+- 2026-12-10 13:43 | F7-02 | reviewer | opus | item/F7-02 | started r5; pushed item/F7-02 and started CI on 0844dc4
+- 2026-12-10 13:53 | F7-02 | reviewer | opus | item/F7-02 | PASS r5 (both r4 P1s fixed; no engine kill; docs accurate; suite green)
+- 2026-12-10 14:11 | F7-02 | fixer | opus | item/F7-02 | started r5
+- 2026-12-10 14:47 | F7-02 | fixer | opus | item/F7-02 | done r5 6fd893b (native MAX_STACK back to 1 MiB; parity tests result-or-RangeError; docs)
+- 2026-12-10 14:47 | F7-02 | reviewer | opus | item/F7-02 | started r6; pushed item/F7-02 and started CI on 6fd893b
+- 2026-12-10 14:58 | F7-02 | reviewer | opus | item/F7-02 | CHANGES_REQUESTED r6 (RESULT_OR_RANGE_ERROR accepts Chromium's engine-kill text; test-only)
+- 2026-12-10 14:58 | F7-02 | fixer | sonnet | item/F7-02 | started r6
+- 2026-12-10 15:16 | F7-02 | fixer | sonnet | item/F7-02 | done r6 e1c96fe (engine-kill text now fails the parity checks; proven against r3 site)
+- 2026-12-10 15:16 | F7-02 | reviewer | opus | item/F7-02 | started r7; pushed item/F7-02 and started CI on e1c96fe
+- 2026-12-10 15:20 | F7-02 | reviewer | opus | item/F7-02 | PASS r7 (engine-kill text rejected; web projects 25 passed)
+- 2026-12-10 15:59 | F7-02 | merge | - | item/F7-02 | `just test-full` is red after the merge of F7-02; dev/0.1.0 reset to 450cf3b; log /home/danny/git/DreamOS/target/loop/merge-F7-02-20261210-155155.log
+- 2026-12-10 16:10 | F7-02 | merge | - | item/F7-02 | PASS r7, merged 7658e61; 18 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F7-02-20261210-155951.log
+- 2026-12-10 16:10 | F7-03 | implementer | sonnet | item/F7-03 | started
+- 2026-12-10 17:12 | F7-03 | implementer | sonnet | item/F7-03 | done a67903d (pages.yml build/deploy/smoke, README link, pages.spec); NEEDS_DANNY: Pages source=Actions, env branches
+- 2026-12-10 17:12 | F7-03 | reviewer | opus | item/F7-03 | started r1; pushed item/F7-03 and started CI on a67903d
+- 2026-12-10 17:24 | F7-03 | reviewer | opus | item/F7-03 | PASS r1 (actionlint 0 errors; smoke passes under /DreamOS/; NEEDS_DANNY: Pages source=Actions, env allows dev/0.1.0)
+- 2026-12-10 18:00 | F7-03 | merge | - | item/F7-03 | PASS r1, merged 6b202de; 6 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F7-03-20261210-175155.log
+- 2026-12-10 21:43 | F8-02 | implementer | sonnet | item/F8-02 | started
+- 2026-12-10 22:18 | F8-02 | implementer | sonnet | item/F8-02 | done bbaf2cb (quick start walked on Linux, dark screenshot, CHANGELOG, release-0.1.0.md checklist); NEEDS_DANNY: macOS check, just release
+- 2026-12-10 22:18 | F8-02 | reviewer | opus | item/F8-02 | started r1; pushed item/F8-02 and started CI on bbaf2cb
+- 2026-12-10 22:25 | F8-02 | reviewer | opus | item/F8-02 | PASS r1 (release script checked; checklist notes: stop loop, fish, rerun, pages trigger)
+- 2026-12-10 22:25 | F8-02 | fixer | sonnet | item/F8-02 | started r1
+- 2026-12-10 22:36 | F8-02 | fixer | sonnet | item/F8-02 | done r1 000c672 (stop-loop step, fish-safe notes, recovery, pages dev/**, --dark usage)
+- 2026-12-10 22:36 | F8-02 | reviewer | opus | item/F8-02 | started r2; pushed item/F8-02 and started CI on 000c672
+- 2026-12-10 22:38 | F8-02 | reviewer | opus | item/F8-02 | PASS r2 (recovery tested on a throwaway repo; fish/bash notes ok; actionlint 0)
+- 2026-12-10 23:00 | F8-02 | merge | - | item/F8-02 | PASS r2, merged 676f8bb; 0 P2 rows; log /home/danny/git/DreamOS/target/loop/merge-F8-02-20261210-225156.log

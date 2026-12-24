@@ -1,0 +1,222 @@
+# Build and run the e2e suite (protocol + browser) on Linux and Windows,
+# build the container image and run its e2e tests on Linux, and run the lint
+# and format gates (docs/decisions/0013-lint-gates-for-architecture.md).
+# Policy: docs/repo/ci.md.
+name: ci
+
+on:
+  push:
+    branches: [main, 'dev/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+  PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.playwright-browsers
+  DREAM_WASI_SDK_DIR: ${{ github.workspace }}/.wasi-sdk
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The full history: the allowlists in scripts/lint/allow/ may only
+      # shrink against the dev branch at the merge base.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: "rust just python"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+          cache-on-failure: true
+
+      # The crate check runs `cargo metadata --offline`, which needs every
+      # target's crates. A branch with a cold cache has only the host's.
+      - name: Fetch crates (all targets)
+        run: cargo fetch --locked
+
+      - name: Rust components
+        run: rustup component add clippy rustfmt
+
+      - name: Format (cargo fmt --check)
+        run: cargo fmt --all --check
+
+      - name: Lint (just lint)
+        if: success() || failure()
+        run: just lint
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Detect project parts
+        id: has
+        run: |
+          [ -f Cargo.toml ] && echo "rust=true" >> "$GITHUB_OUTPUT" || echo "rust=false" >> "$GITHUB_OUTPUT"
+          [ -f tests/browser/package.json ] && echo "browser=true" >> "$GITHUB_OUTPUT" || echo "browser=false" >> "$GITHUB_OUTPUT"
+
+      # Pinned tools from mise.toml. Host-only tools (colima, docker-cli, watchexec) are skipped.
+      - uses: jdx/mise-action@v5
+        if: steps.has.outputs.rust == 'true'
+        with:
+          install_args: "rust just node python"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.has.outputs.rust == 'true'
+        with:
+          shared-key: ci
+          cache-on-failure: true
+
+      - name: Fetch crates (all targets)
+        if: steps.has.outputs.rust == 'true'
+        run: cargo fetch --locked
+
+      - uses: taiki-e/install-action@v2
+        if: steps.has.outputs.rust == 'true'
+        with:
+          tool: cargo-nextest
+
+      # tests/e2e/tests/lint_gates.rs runs Clippy on fixture crates.
+      - name: Rust components
+        if: steps.has.outputs.rust == 'true'
+        run: rustup component add clippy
+
+      - name: Cache Playwright browsers
+        if: steps.has.outputs.browser == 'true'
+        uses: actions/cache@v4
+        with:
+          path: .playwright-browsers
+          key: playwright-${{ runner.os }}-chromium-firefox-${{ hashFiles('tests/browser/package-lock.json') }}
+
+      # The static site's tests (tests/browser/web.spec.mjs) run in Chromium
+      # and Firefox, on Linux only: the browser build pins wasi-sdk there.
+      - name: Install Playwright browsers
+        if: steps.has.outputs.browser == 'true'
+        working-directory: tests/browser
+        run: |
+          npm ci
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            npx playwright install --with-deps chromium firefox
+          else
+            npx playwright install --with-deps chromium
+          fi
+
+      # `just web-build` (run by the web-build Playwright project) builds
+      # QuickJS for wasm32-wasip1 with wasi-sdk 24, downloaded once and
+      # checked against its pinned SHA-256 (scripts/web_build.py).
+      - name: Cache wasi-sdk
+        if: steps.has.outputs.rust == 'true' && runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .wasi-sdk/*.tar.gz
+          key: wasi-sdk-24.0-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web_build.py') }}
+
+      - name: Build
+        if: steps.has.outputs.rust == 'true'
+        run: just build
+
+      - name: Test (e2e)
+        if: steps.has.outputs.rust == 'true'
+        run: just test
+
+      # drsh must build for the browser (wasm32): it has no host I/O.
+      - name: Build drsh for wasm32
+        if: steps.has.outputs.rust == 'true' && runner.os == 'Linux'
+        run: just wasm-check
+
+      - name: Upload screenshots
+        if: always() && steps.has.outputs.browser == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: target/browser/
+          if-no-files-found: ignore
+
+      - name: Nothing to build yet
+        if: steps.has.outputs.rust != 'true'
+        run: echo "No Cargo.toml yet (ROADMAP F1-01)."
+
+  # The Alpine image (docker/Dockerfile) and its container e2e tests.
+  container:
+    name: container
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      # Only what `just docker-test` needs: cargo builds the harness, just runs it.
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: "rust just"
+          cache: true
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: container
+          cache-on-failure: true
+
+      - name: Build info
+        id: build
+        run: |
+          echo "sha=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "date=$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Layers (including the cargo-chef dependency layer) cache in GitHub Actions.
+      - name: Build image (dream:dev)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          tags: dream:dev
+          load: true
+          build-args: |
+            DREAM_BUILD_SHA=${{ steps.build.outputs.sha }}
+            DREAM_BUILD_DATE=${{ steps.build.outputs.date }}
+          cache-from: type=gha,scope=dream-image
+          cache-to: type=gha,scope=dream-image,mode=max
+
+      - name: Image size
+        run: |
+          bytes=$(docker image inspect dream:dev --format '{{.Size}}')
+          mb=$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1000000 }')
+          if [ "$bytes" -lt 30000000 ]; then verdict="under the 30 MB target"; else verdict="OVER the 30 MB target"; fi
+          echo "dream:dev is $mb MB ($bytes bytes), $verdict."
+          {
+            echo "### Container image"
+            echo
+            echo "| Image | Size | Target |"
+            echo "|---|---|---|"
+            echo "| \`dream:dev\` | $mb MB ($bytes bytes) | under 30 MB: $verdict |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test (container e2e)
+        run: just docker-test

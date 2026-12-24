@@ -1,9 +1,9 @@
 # Dream OS — Product Requirements Document
 
-**Version:** 0.1.0 — Architecture baseline  
-**First distribution:** Apollo  
-**Status:** Proposed implementation specification  
-**Primary deployment:** Docker-hosted, browser-accessible
+**Revision:** 4 (2026-12-05). Architecture baseline, plus the v0.1.0 MVP scope (§23). The product version is separate and stays 0.1.0 until the MVP ships.
+**First distribution:** Apollo
+**Status:** Implementation specification. The MVP is in progress; see `ROADMAP.md`.
+**Primary deployment:** a native `dream` binary that serves a browser UI on localhost (MVP). Docker follows (§16).
 
 ## 1. Executive summary
 
@@ -58,14 +58,14 @@ The supervisor is the smallest practical trusted computing base, not a promise o
 | Microkernel | Rust, compiled to WASM module |
 | Native runtime | Wasmtime |
 | Userspace | Restricted TypeScript, source authoritative |
-| Interpreter | QuickJS compiled to WASM; quickjs-wasi candidate |
-| Toolchain | Pinned TypeScript checker/transpiler, source maps |
+| Interpreter | QuickJS, for userland apps. The shell (drsh) and its builtins are native Rust and do not use it. In the MVP it is embedded natively (rquickjs) with a fresh context for each app call, and there is no ambient I/O. QuickJS compiled to WASM (quickjs-wasi candidate) replaces it in M0/M1. |
+| Toolchain | oxc type stripping for userland apps in the MVP. A pinned TypeScript checker and source maps come later. |
 | State | SQLite, WAL, FULL synchronous on supported native storage |
 | History | Append-only journal, content-addressed source/blob store, checkpoints |
 | API | Typed schemas, RPC, CLI and MCP adapter |
-| UI | Declarative surface protocol, trusted browser renderer |
+| UI | A web terminal (xterm.js; JetBrains Mono, with Symbols Nerd Font Mono as fallback), plus the declarative surface protocol (`surface/1`) drawn by the trusted browser renderer |
 | Media | Host bridge, WebRTC candidate |
-| Packaging | OCI/Docker, persistent volume, web client |
+| Packaging | MVP: a single native binary with embedded web assets, and data in `DREAM_HOME`. Later: OCI/Docker with a persistent volume. |
 
 Rust/WASM binaries are trusted platform artifacts, not ordinary userspace packages. Transpilation to JS and internal interpreter bytecode are permitted implementation details; no opaque userspace executable is authoritative. Dependency choices are candidates to validate rather than claims of tested interoperability. Do not introduce Lua, Gleam, a custom language or arbitrary WASM userspace modules in MVP.
 
@@ -210,9 +210,22 @@ Guarantees assume a correct trusted supervisor, runtime, storage stack and uncom
 
 ## 12. Shell, SDK and live workspace
 
-Retain familiar vocabulary: files, directories, processes, ports, packages, environment, signals, logs and core dumps. Shell is an ordinary source-based Dream actor; structured values are the primary pipeline representation with text formatting for compatibility. Commands may return data, references, charts and surfaces. Native command syntax and TypeScript REPL share kernel operations; no unmediated host shell.
+Retain familiar vocabulary: files, directories, processes, ports, packages, environment, signals, logs and core dumps.
 
-Base command families: ls, cat, pwd, cd, mkdir, cp, mv, rm, echo, grep, find, sort, head, tail, ps, kill, ports, connect, inspect, logs, edit, build/check, test, install, reload, diff, snapshot, fork, replay, rollback, export. Exact command compatibility is not POSIX. Destructive commands are capability checked and versioned.
+**drsh** is the shell. It is a Nushell-style pipeline language, parsed and evaluated natively in Rust. It is a shell grammar to connect commands (`ls | where size > 1kb | sort-by name`), not a general-purpose language: it has no loops, function definitions or modules. So it is the native command syntax, not a custom language (§4). Real programs are TypeScript apps. Structured values (records, lists, tables) are the primary pipeline representation. Text appears only when a value is rendered. In a row condition, a bare identifier means a column of the current row, and a variable is always written `$name`. Session variables are `Value`s kept in Rust.
+
+**The coreutils are sealed builtins.** They are Rust functions compiled into the release, so they are sealed by construction. `help <cmd>` shows their help text. They cannot be edited, extended or shadowed by users, agents or apps, and no app may take a builtin's name. New behavior comes from new apps with new names (for example `exa`, used as `ls | exa`). The builtins are a trusted reference, alongside the toolchain and the renderer.
+
+**Userland apps are TypeScript.** `/apps/<name>/main.ts` exports a command. drsh runs it on QuickJS when a pipeline calls it, in a fresh sandboxed context for each call, with limits and no ambient I/O. It gets copies of its args and input and returns a value.
+
+**Dream's filesystem layout is its own, not POSIX:**
+- `/home`: user files
+- `/apps`: userland tools and apps, one folder each, on the command path
+- `/sys`: live, read-only views (procs, history, info, generated type definitions)
+- `/config`: configuration
+- `/tmp`: scratch space, cleared at boot Commands may return data, references, charts and surfaces. Native command syntax and TypeScript apps share kernel operations; no unmediated host shell.
+
+Base command families: ls, cat, pwd, cd, mkdir, cp, mv, rm, echo, grep, find, sort, head, tail, ps, kill, ports, connect, inspect, logs, edit, build/check, test, install, reload, diff, snapshot, fork, replay, rollback, export. The MVP command set is listed in `docs/repo/drsh.md`. The rest follow after the MVP. Exact command compatibility is not POSIX. Destructive commands are capability checked and versioned.
 
 SDK supplies typed process definitions, schema validation, effects, port discovery, UI constructors, test harness, migrations and source registry. Ship machine-readable API schemas, concise agent guide, examples and error codes. Source checker/transpiler runs as controlled toolchain service; source changes and activation are distinct operations. CLI outside Dream exposes equivalent operations plus rescue.
 
@@ -265,13 +278,15 @@ Manifest example is illustrative. Distro includes source bundles, lock manifest,
 
 ## 16. Deployment and portability
 
-P0 Linux Docker service with durable mounted volume, unprivileged container, authenticated browser workspace and CLI. Browser is initially a thin client, not the execution host. P1 browser-contained mode using WebAssembly workers, OPFS or equivalent storage adapter and explicit support matrix; browser persistence and background execution guarantees may differ. P1 native executable; P2 minimal Alpine Linux VM appliance. VM guest kernel handles hardware and networking; Docker shares host kernel. Distributed nodes deferred. Virtual device contracts cover compute, storage, clock, display, audio, network, inference and input. Host adapter capability discovery prevents pretending unsupported features exist.
+MVP: a native `dream` binary for macOS, Linux and Windows. It serves the browser workspace on localhost and opens it, and it keeps state in `DREAM_HOME` (default `~/.config/dream/`, or `%APPDATA%\\dream\\` on Windows). Agent RPC needs a bearer token. The browser UI is localhost only and has no token in the MVP. Next: a Linux Docker service with a durable mounted volume, an unprivileged container, an authenticated browser workspace and the CLI. Browser is initially a thin client, not the execution host. P1 browser-contained mode using WebAssembly workers, OPFS or equivalent storage adapter and explicit support matrix; browser persistence and background execution guarantees may differ. P1 native executable; P2 minimal Alpine Linux VM appliance. VM guest kernel handles hardware and networking; Docker shares host kernel. Distributed nodes deferred. Virtual device contracts cover compute, storage, clock, display, audio, network, inference and input. Host adapter capability discovery prevents pretending unsupported features exist.
 
 ## 17. Performance and operational requirements
 
 Proposed initial engineering targets, not measured claims: on a documented local reference machine, simple actor transition p95 <= 50 ms including durable commit under light load; 100 small actors; 10 accepted small events/sec sustained for 10 minutes without unbounded backlog; ordinary userspace swap <= 2 s for small actors; recovery <= 10 s for a bounded test journal. Measure cold/warm interpreter overhead and storage sync latency. Tune only after correctness. Specify queue, state, event, execution and disk quotas in configuration; reject excessive workloads gracefully. Record metrics for latency, queue depth, commit failures, interpreter limits, effect backlog, disk usage and recovery. Media performance is separately benchmarked and not tied to logical transaction rate. Targets may be revised with evidence.
 
 ## 18. Milestones and deliverables
+
+The v0.1.0 MVP (§23) comes before M0. It delivers a usable system on the simplified runtime. M0–M8 then replace the internals (a WASM interpreter, a microkernel, replay) behind the same seams.
 
 | Phase | Priority | Exit deliverable |
 |---|---|---|
@@ -344,8 +359,71 @@ Boot Dream Base. Connect a fresh external agent using public docs. Have it creat
 | Secrets in historical data | Secret references, redaction, access controls and explicit retention policy |
 | Scope creep into conventional OS | Base/coreutils first; Apollo built from common primitives; host drivers out of scope |
 
-Open implementation choices: exact QuickJS integration and WASM ABI; schema/serialization format; content-addressed blob layout; shell grammar; widget protocol version; authorization defaults; retention quotas; distribution update conflict policy; license; final product branding beyond Dream/Apollo. These are not blockers to M0. Rust/TypeScript/SQLite are leading candidates; strict actors, reference distribution and unified persistence are confirmed design decisions. Performance targets, priorities and specific Apollo default tools are proposed assumptions. No external implementation or benchmark was validated in preparing this specification.
+Open implementation choices: exact QuickJS WASM integration and ABI; schema/serialization format; content-addressed blob layout; widget protocol beyond `surface/1`; authorization defaults; retention quotas; distribution update conflict policy; license; final product branding beyond Dream/Apollo. These are not blockers to M0. Rust/TypeScript/SQLite are leading candidates; strict actors, reference distribution and unified persistence are confirmed design decisions. Performance targets, priorities and specific Apollo default tools are proposed assumptions. No external implementation or benchmark was validated in preparing this specification.
 
 ## 22. Release definition
 
 Dream succeeds when a human or unfamiliar AI can operate and evolve a running computer using documented primitives, recover its last committed logical state after a crash, reproduce a failure outside the machine and safely install a repair. Apollo demonstrates the usefulness of this architecture as a personal computing environment, while Base proves that the platform is independent of any particular desktop, AI or distribution.
+
+## 23. v0.1.0 MVP scope (added in revision 2)
+
+**Definition (revision 4, decision 0007).** The MVP is not a shippable
+product. It is the self-hosting threshold: the point where Dream can start to
+be built from inside itself.
+
+- **Claude Code runs outside Dream.** Its session is shown in Dream's chat
+  box, and it works only through Dream's port (decision 0008).
+- **Userspace:** through the port, it can build and install userland apps.
+- **Kernel:** it can change the kernel, which is drsh and session dispatch
+  compiled to WASM and run on Wasmtime under the native supervisor. It builds
+  and tests the kernel on the host, then stages it through the port.
+- **The swap:** the supervisor swaps the kernel live, or refuses it or rolls
+  it back, without losing sessions or state.
+
+This pulls a small part of M1 and M7 into the MVP. Release polish is out of
+it.
+
+The MVP is UX first. It proves that the system can be used and built by agents before the full architecture lands. Its scope:
+
+1. **Walking skeleton.** `dream` prints a banner like vite's (version, ready time, local URL, data path) and opens the browser to a full-window web terminal. `dream up --dev` serves the web assets from disk with live reload.
+2. **drsh** (§12). It is a Nushell-style pipeline language, parsed and evaluated natively in Rust. It renders tables and errors in Nushell's style, and its coreutils are sealed Rust builtins.
+3. **Filesystem and persistence.** It uses the layout in §12. Each line commits atomically to SQLite (WAL, `synchronous=FULL`) before its output is sent. Files, history, session state and app state survive a kill.
+4. **Agent interface** (§13). JSON-RPC at `/rpc` (with a token), `dream run`, and `dream mcp` (stdio MCP). Agents use the same shell actor and journal as humans.
+5. **Userland apps.** `/apps/<name>/main.ts` are TypeScript commands that run on QuickJS when a pipeline calls them. Each call runs in a fresh sandbox with time and memory limits and no ambient I/O. It is a pure transform: copies of the args and input in, a value out. Agents build them inside Dream through MCP. This is how Dream dogfoods itself.
+6. **Apps and surfaces** (§5, §12). `app({ init, update, view })` actors keep persisted state and hot reload. `view` returns a validated `surface/1` tree (text, button, input, list, table, row, column, panel), which the trusted renderer draws in panes beside the terminal. UI events become recorded messages.
+7. **First demo** (§20, reduced). A scripted agent builds a counter app through MCP, changes it live, and it survives a restart.
+
+**Deferred past the MVP:**
+- the WASM interpreter and microkernel, and the supervisor split
+- capabilities and roles (beyond the RPC token)
+- crash bundles, replay and fork
+- quotas beyond the time and memory limits on each call
+- Docker, the Apollo desktop, and foreign bridges
+
+**Testing.** All tests are e2e against the real binary: a Rust protocol harness, plus Playwright browser tests with screenshots. CI runs build and test on Linux and Windows. Lint and format are never gates.
+
+**Development.** AI agents build the MVP from `ROADMAP.md` in an implement, review, fix loop (`docs/repo/loop.md`). The work happens on `dev/0.1.0`, which merges into `main` with one merge commit at release.
+
+### Changes in revision 2
+
+- Added drsh, a Nushell-style shell with sealed coreutils (§12).
+- Added Dream's own filesystem layout (§12).
+- The MVP is a native binary with a localhost browser UI. Docker moves to after the MVP (§16).
+- The MVP interpreter is native QuickJS. QuickJS in WASM moves to M0/M1 (§4).
+- Settled the shell grammar and `surface/1` (§21).
+- Added the font stack (§4).
+- Added §23, the MVP scope.
+
+### Changes in revision 3
+
+- drsh is a native pipeline language. drsh parses and evaluates each line in Rust, and no shell line touches the JS engine (§12).
+- The coreutils are Rust builtins, sealed by construction because they are compiled in (§12).
+- Session variables are `Value`s kept in Rust (§12).
+- TypeScript, QuickJS and oxc are for userland apps only. drsh runs an app in a fresh sandbox when a pipeline calls it (§4, §12, §23).
+- `/sys` no longer holds shell source (§12).
+
+### Changes in revision 4
+
+- The MVP is redefined as the self-hosting threshold (§23; decisions 0007, 0008).
+- A small WASM kernel with live swap and rollback is in the MVP.
+- Claude Code works outside Dream, shown in the chat box, through ports only.

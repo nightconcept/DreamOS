@@ -1,0 +1,15 @@
+[tools]
+rust = { version = "1.100.1", targets = "wasm32-unknown-unknown,wasm32-wasip1" } # latest stable on 2026-12-04; pinned for reproducible builds; wasm32 for kernel.wasm and shell.wasm, wasip1 for the browser build's engine.wasm
+python = "3.13.14"    # shared with other repos (ledger) to save space
+node = "24.18.0"      # Playwright browser tests only
+just = "latest"
+watchexec = "latest"  # just dev: rebuild on Rust changes
+colima = "latest"     # host-only: Docker engine (container image and tests)
+lima = "latest"       # host-only: VM runtime colima needs
+docker-cli = "latest" # host-only
+
+[env]
+# Rust on macOS: link with Apple's cc, not a Nix gcc earlier on PATH (cannot find libiconv).
+# Only darwin targets read these, so Linux and Windows are unaffected.
+CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER = "/usr/bin/cc"
+CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER = "/usr/bin/cc"

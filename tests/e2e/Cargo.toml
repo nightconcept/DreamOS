@@ -1,0 +1,27 @@
+[package]
+name = "dream-e2e"
+description = "End-to-end tests that drive the real dream binary"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.22"
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+serde_json = "1.0.154"
+sha2 = "0.11"
+tempfile = "3.27.0"
+tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+ureq = { version = "3.5.2", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console", "Win32_System_Threading"] }
+
+[dev-dependencies]
+drsh = { path = "../../crates/drsh" }
+# The store conformance suite reads dream.db to check the retention policy.
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
